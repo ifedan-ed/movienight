@@ -1,6 +1,19 @@
 # Self-hosting
 
-This guide takes you from an empty server to Movie Night running at your own address, with accounts for your people. Plan on about 20 minutes.
+This guide takes you from an empty server to Movie Night running at your own address, with accounts for your people. Plan on about 20 minutes, most of it spent on your reverse proxy and your settings.
+
+## Quick start
+
+```sh
+mkdir movienight && cd movienight
+curl -fsSLO https://raw.githubusercontent.com/ifedan-ed/movienight/main/compose/docker-compose.yml
+curl -fsSL -o .env https://raw.githubusercontent.com/ifedan-ed/movienight/main/compose/.env.example
+chmod 600 .env && nano .env    # step 1
+docker compose up -d           # step 2
+docker compose exec api admin user add yourname --name "Your Name"
+```
+
+Then put your reverse proxy in front (step 3), open your address, sign in and add your libraries (step 5). The steps below explain each part.
 
 ## What you need
 
@@ -11,45 +24,41 @@ This guide takes you from an empty server to Movie Night running at your own add
 - About 30 GB of disk for TMDB's posters and backdrops, which Movie Night keeps and serves itself, filling them in over the first couple of days (at most `IMAGE_STORE_MAX_GB`, 50 GB by default).
 - Optional: Radarr and Sonarr (requests), MDBList (lists and outside scores), an OpenAI-compatible AI endpoint (AI rows and search guesses) and SMTP (digest emails).
 
-## 1. Get the code and settings
+## 1. Get the compose file and settings
+
+Movie Night comes as one ready-made image, `ghcr.io/ifedan-ed/movienight`, for amd64 and arm64. In an empty folder:
 
 ```sh
-git clone https://github.com/ifedan-ed/movienight.git
-cd movienight
-cp .env.example .env
+curl -fsSLO https://raw.githubusercontent.com/ifedan-ed/movienight/main/compose/docker-compose.yml
+curl -fsSL -o .env https://raw.githubusercontent.com/ifedan-ed/movienight/main/compose/.env.example
 chmod 600 .env
 ```
 
-Open `.env` and set at least:
+Open `.env` and fill in the first part:
 
 | Setting | What to put |
 |---|---|
-| `SECRET_KEY` | A long random string: `openssl rand -base64 48`. Keep it: it encrypts each person's Jellyfin token. |
-| `POSTGRES_PASSWORD` | Another long random string. |
-| `MEILI_MASTER_KEY`, `MEILI_API_KEY` | One more random string, the same in both. |
-| `TMDB_API_KEY` | Your TMDB key. |
-| `MEDIA_FOLDER` | The folder that holds your films and shows, e.g. `/srv/media` (or the media service on another machine: step 5). |
-| `MEDIA_SECRET` | One more random string: `openssl rand -base64 32`. |
+| `MOVIENIGHT_VERSION` | `latest`, or a release such as `1.2.3` to stay on it. |
 | `PUBLIC_URL` | Your address, e.g. `https://movies.example.com`. |
 | `OWNER_USERNAME` | Your own username (you'll make it below). The owner is always an admin. |
 | `TIMEZONE` | Your time zone, e.g. `Europe/London`: the clock the background jobs run on. Each person's own dates follow the zone their browser or phone reports, or one they pick in Profile. |
-| `TRUSTED_PROXY` | Your reverse proxy's address as Movie Night sees it (step 3). |
-| `PASSWORD_SIGNIN` | `true` to sign in with a username and password (see [Sign-in](sign-in.md) for OIDC). |
+| `TMDB_API_KEY` | Your TMDB key. |
+| `SECRET_KEY`, `POSTGRES_PASSWORD`, `MEILI_MASTER_KEY`, `MEDIA_SECRET` | A different random string for each: `openssl rand -hex 32`. Keep them. `SECRET_KEY` encrypts each person's Jellyfin token. |
+| `PASSWORD_SIGNIN` | `true` (already set) to sign in with a username and password. See [Sign-in](sign-in.md) for OIDC. |
+| `MOVIENIGHT_SUBNET`, `TRUSTED_PROXY` | Leave them as they are unless step 3 says otherwise. |
+| `MEDIA_FOLDER` | The folder that holds your films and shows, e.g. `/srv/media` (or the media service on another machine: step 5). |
 
-Every other setting is in the [configuration reference](configuration.md). A required setting left empty stops the server with a message naming it, so a mistake shows at once in `docker compose logs api`.
+Every other setting is in the [configuration reference](configuration.md); add the lines you need to `.env`. A required setting left empty stops the server with a message naming it, so a mistake shows at once in `docker compose logs api`.
 
 ## 2. Start it
 
-The Compose file joins a Docker network for an optional AI container. Create it once, even if you don't use AI:
-
 ```sh
-docker network create movienight-ai
-docker compose up -d --build
-docker compose ps                         # migrate exited 0, api healthy, worker running
+docker compose up -d
+docker compose ps                         # migrate exited 0, api healthy, worker and media running
 curl -s http://127.0.0.1:8137/healthz     # {"status":"ok"}
 ```
 
-The first build takes a few minutes (it also builds the Jellyfin plugin). The stack is:
+The stack is:
 
 | Container | What it does |
 |---|---|
@@ -73,13 +82,13 @@ movies.example.com {
 
 With nginx, proxy `/` to `http://127.0.0.1:8137` and pass `Host`, `X-Forwarded-For` and `X-Forwarded-Proto`.
 
-Movie Night counts wrong passwords and TV sign-in codes per visitor address, and believes the `X-Forwarded-For` header only from the address in `TRUSTED_PROXY`. A proxy on the host reaching `127.0.0.1:8137` arrives from the gateway of the Compose network:
+Movie Night counts wrong passwords and TV sign-in codes per visitor address, and believes the `X-Forwarded-For` header only from the address in `TRUSTED_PROXY`. A proxy on the host reaching `127.0.0.1:8137` arrives from the gateway of the Compose network, the first address of `MOVIENIGHT_SUBNET`, which is what `.env.example` puts in `TRUSTED_PROXY`. Check it with:
 
 ```sh
 docker network inspect movienight_default --format '{{(index .IPAM.Config 0).Gateway}}'
 ```
 
-Put that address in `TRUSTED_PROXY` (for a proxy running as a container on that network, its own address; with nothing in front, `none`) and run `docker compose up -d`. Until it is set, `api` and `worker` stop at start with a message naming it; the network exists from the first `docker compose up`.
+If `docker compose up` said the range overlaps another network, pick a free one and change both lines. For a proxy running as a container on that network, put its own address in `TRUSTED_PROXY`; with nothing in front, `none`. Run `docker compose up -d` after a change.
 
 ## 4. Make your accounts
 
@@ -112,7 +121,14 @@ The player's Quality choice (1080p at 8 Mbps, 720p at 4 Mbps, 480p at 1.5 Mbps) 
 
 The media service can run on the machine that holds the files, with the rest of Movie Night elsewhere. Only Movie Night's api and worker call it, so it needs no database and no other settings; browsers get the video through Movie Night, or straight from that machine (below).
 
-On the machine with the files, copy `docker-compose.media-host.yml` from the repository and the server image (`docker save movienight-server:latest | ssh files docker load`, or build it there with `docker build -f server/Dockerfile -t movienight-server:latest .`). Next to the compose file, write a `.env` with three lines:
+On the machine with the files, copy `docker-compose.media-host.yml` from the repository and get the same image under the name it uses:
+
+```sh
+docker pull ghcr.io/ifedan-ed/movienight:latest
+docker tag ghcr.io/ifedan-ed/movienight:latest movienight-server:latest
+```
+
+Use the same version as the Movie Night machine. Next to the compose file, write a `.env` with three lines:
 
 ```sh
 MEDIA_SECRET=...           # the same as on the Movie Night machine
@@ -124,7 +140,7 @@ Then start it with `docker compose -f docker-compose.media-host.yml up -d`. It l
 
 On the Movie Night machine, in `.env`:
 
-- remove `:docker-compose.media.yml` from `COMPOSE_FILE` (or the whole line), so no local media service starts and `MEDIA_FOLDER` isn't needed;
+- empty `COMPOSE_PROFILES`, so no local media service starts (with a build from source: remove `:docker-compose.media.yml` from `COMPOSE_FILE`);
 - set `MEDIA_URL=http://100.64.0.7:8100` and the same `MEDIA_SECRET`;
 - run `docker compose up -d`.
 
@@ -197,6 +213,20 @@ app version and the page's path without its query string. It has no
 names, emails, tokens or request bodies, and the collector never sees a
 visitor's IP address. `ERROR_REPORTS_ENVIRONMENT` changes the environment
 reports are filed under (`production` by default).
+
+## Build from source
+
+Instead of the ready-made image, the repository's own `docker-compose.yml` builds it:
+
+```sh
+git clone https://github.com/ifedan-ed/movienight.git
+cd movienight
+cp .env.example .env && chmod 600 .env    # the same settings, plus MEILI_API_KEY = MEILI_MASTER_KEY
+docker network create movienight-ai       # once; it joins this network for an optional AI container
+docker compose up -d --build
+```
+
+The first build takes a few minutes (it also builds the Jellyfin plugin). Its network has no fixed range, so `TRUSTED_PROXY` is the gateway that the `docker network inspect` command in step 3 prints; until it is set, `api` and `worker` stop at start with a message naming it.
 
 ## Next steps
 

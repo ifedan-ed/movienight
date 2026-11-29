@@ -334,7 +334,10 @@ func (s *Service) Watch(ctx context.Context, u store.User, media string, tmdbID 
 				continue
 			}
 			out.Segments = append(out.Segments, Stretch{Kind: kind, Start: secs(sg.StartTicks), End: secs(sg.EndTicks)})
-			if kind == "credits" && (credits == 0 || jfplay.Seconds(sg.StartTicks) < credits) {
+			// The end credits: the first credits segment in the second half
+			// (an opening-credits one would mark the watch minutes in).
+			if kind == "credits" && 2*jfplay.Seconds(sg.StartTicks) >= jfplay.Seconds(runtime) &&
+				(credits == 0 || jfplay.Seconds(sg.StartTicks) < credits) {
 				credits = jfplay.Seconds(sg.StartTicks)
 			}
 		}
@@ -735,12 +738,15 @@ type Report struct {
 // WatchedAtEnd is the rule for recording the watch when a play stops: past
 // scrobble.DoneShare (90 %) of the runtime, or into the credits when their
 // start is known (Jellyfin's credits segment, or a library file's chapter
-// named for the credits).
+// named for the credits). A credits start in the first half of a known
+// runtime is opening credits (a chapter such as "Country-bound Credits"
+// two minutes in), never the end: it is ignored, so stopping early keeps
+// the place instead of recording the watch and clearing it.
 func WatchedAtEnd(position, runtime, credits float64) bool {
 	if position <= 0 {
 		return false
 	}
-	if credits > 0 && position >= credits {
+	if credits > 0 && (runtime <= 0 || credits >= runtime/2) && position >= credits {
 		return true
 	}
 	return runtime > 0 && position >= scrobble.DoneShare*runtime

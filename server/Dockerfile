@@ -4,19 +4,26 @@
 # Run: `api` by default; `migrate` as its own deploy step first; `worker`
 # and `media` (the media libraries' scans and playback, next to the files)
 # as their own services; `admin user add NAME` for accounts.
+# Multi-platform builds (docker buildx --platform linux/amd64,linux/arm64)
+# compile on the builder's own platform: the plugin is a platform-neutral
+# .NET assembly and Go cross-compiles, so only the last stage's apt-get
+# runs under emulation.
+#
 # The Jellyfin plugin (jellyfin-plugin/), served from /jellyfin/ for
 # Jellyfin's plugin catalog.
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS jellyfin-plugin
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0 AS jellyfin-plugin
 WORKDIR /src
 COPY jellyfin-plugin/Jellyfin.Plugin.MovieNight ./Jellyfin.Plugin.MovieNight
 RUN dotnet publish Jellyfin.Plugin.MovieNight -c Release -o /out
 
-FROM golang:1.27.3-trixie AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.3-trixie AS build
+# Set by buildx to the platform being built (amd64 or arm64).
+ARG TARGETOS TARGETARCH
 WORKDIR /src/server
 COPY server/go.mod server/go.sum ./
 RUN go mod download
 COPY server/ ./
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/ ./cmd/api ./cmd/worker ./cmd/migrate ./cmd/admin ./cmd/media
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/ ./cmd/api ./cmd/worker ./cmd/migrate ./cmd/admin ./cmd/media
 
 # Static binaries on Debian slim with ffmpeg and ffprobe, which the media
 # command runs. The version is pinned (and the same in

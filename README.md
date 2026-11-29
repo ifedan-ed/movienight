@@ -20,6 +20,25 @@ History, ratings, lists, requests and what to watch next, on the web, iPhone, An
 </p>
 <p align="center"><sub>The screenshots use a made-up demo catalog. Every title and picture in them is invented.</sub></p>
 
+## Get started
+
+You need a Linux server with Docker and Compose, a free [TMDB API key](https://www.themoviedb.org/settings/api), and a domain with a reverse proxy for TLS. The image runs on amd64 and arm64.
+
+```sh
+mkdir movienight && cd movienight
+curl -fsSLO https://raw.githubusercontent.com/ifedan-ed/movienight/main/compose/docker-compose.yml
+curl -fsSL -o .env https://raw.githubusercontent.com/ifedan-ed/movienight/main/compose/.env.example
+chmod 600 .env && nano .env    # your address, username, TMDB key, media folder and four secrets
+docker compose up -d
+docker compose exec api admin user add yourname --name "Your Name"   # your OWNER_USERNAME: the admin
+```
+
+Point your reverse proxy at `127.0.0.1:8137`, open your address and sign in. Under Profile, Libraries, add your film and show folders (`/media/...`).
+
+Optional parts, each switched on in `.env`: [Jellyfin](https://ifedan-ed.github.io/movienight/jellyfin/), [the media service on another machine](https://ifedan-ed.github.io/movienight/self-hosting/#the-media-service-on-another-machine), [OIDC sign-in](https://ifedan-ed.github.io/movienight/sign-in/), [requests to Radarr and Sonarr](https://ifedan-ed.github.io/movienight/requests/), and iPhone notifications ([configuration](docs/configuration.md#notifications)). The [self-hosting guide](https://ifedan-ed.github.io/movienight/self-hosting/) has every step.
+
+To upgrade: `docker compose pull && docker compose up -d`.
+
 ## What it does
 
 - A watch diary for each person: films and episodes watched, ratings from 1 to 10 with a short comment, a watchlist, favourites, liked and rated episodes, and their own lists.
@@ -41,9 +60,9 @@ History, ratings, lists, requests and what to watch next, on the web, iPhone, An
 
 Movie Night plays only files you already have: the folders you point its libraries at, and a Jellyfin server you control if you connect one. It does not host, download or index films or TV for anyone else. It keeps what your people enter and reads titles and artwork from [TMDB](https://www.themoviedb.org/).
 
-## Quick start
+## Build from source
 
-You need Docker with Compose, a folder of films and shows (or a Jellyfin server), a free [TMDB API key](https://www.themoviedb.org/settings/api), and a domain name with a TLS reverse proxy.
+The same stack, built from this repository instead of pulled:
 
 ```sh
 git clone https://github.com/ifedan-ed/movienight.git
@@ -54,8 +73,6 @@ docker network create movienight-ai     # once; for an optional AI container
 docker compose up -d --build
 docker compose exec api admin user add alice --name "Alice"
 ```
-
-Then point your reverse proxy at `127.0.0.1:8137` and open your address. The [self-hosting guide](https://ifedan-ed.github.io/movienight/self-hosting/) covers each step: the settings, the reverse proxy, sign-in, Jellyfin, the apps, Kodi, backups and upgrades.
 
 Coming from the Python version? Read [Upgrading from the Python version](https://ifedan-ed.github.io/movienight/operations/#upgrading-from-the-python-version) first. There is one new setting and one new container, and everyone signs in once more.
 

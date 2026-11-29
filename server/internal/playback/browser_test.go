@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"movienight/server/internal/jfplay"
+	"movienight/server/internal/media/probe"
 )
 
 func TestWatchedAtEnd(t *testing.T) {
@@ -19,6 +20,10 @@ func TestWatchedAtEnd(t *testing.T) {
 		{0, 100, 0, false},
 		{50, 0, 0, false}, // no runtime and no marker: never by guess
 		{50, 0, 45, true},
+		// Opening credits (a marker in the first half): ignored, the 90 % rule decides.
+		{2200, 6082, 144.8, false},
+		{5500, 6082, 144.8, true},
+		{6000, 6082, 5964, true}, // the end credits marker
 	} {
 		if got := WatchedAtEnd(c.pos, c.runtime, c.credits); got != c.want {
 			t.Errorf("WatchedAtEnd(%v, %v, %v) = %v", c.pos, c.runtime, c.credits, got)
@@ -74,5 +79,20 @@ func TestCheckTracks(t *testing.T) {
 		if checkTracks(src, c[0], c[1]) == nil {
 			t.Errorf("%s accepted", name)
 		}
+	}
+}
+
+// A chapter named for credits early in the file is the opening credits:
+// an intro, so it never marks the end of the film (Funny Farm's
+// "Country-bound Credits" at 2:25 recorded watches minutes in).
+func TestChapterSegmentsOpeningCredits(t *testing.T) {
+	segs := ChapterSegments([]probe.Chapter{
+		{Start: 0, End: 144.8, Title: "This move is for Keeps"},
+		{Start: 144.8, End: 342.7, Title: "Country-bound Credits"},
+		{Start: 342.7, End: 5964, Title: "Found home, lost Movers"},
+		{Start: 5964, End: 6082, Title: "End Credits"},
+	})
+	if len(segs) != 2 || segs[0].Kind != "intro" || segs[1].Kind != "credits" || segs[1].Start != 5964 {
+		t.Fatalf("segments = %+v, want the opening credits as an intro and the end credits at 5964", segs)
 	}
 }

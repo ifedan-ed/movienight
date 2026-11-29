@@ -1,0 +1,184 @@
+# Movie Night from the ready-made image: no clone, no build.
+#
+#   curl -fsSLO https://raw.githubusercontent.com/ifedan-ed/movienight/main/compose/docker-compose.yml
+#   curl -fsSL -o .env https://raw.githubusercontent.com/ifedan-ed/movienight/main/compose/.env.example
+#   chmod 600 .env        # then fill it in
+#   docker compose up -d
+#
+# The containers:
+#   migrate      brings the database up to date on every start, then exits
+#   api          the website, the API and sign-in, on 127.0.0.1:8137
+#   worker       scheduled jobs (scans, syncs, the search catalog, emails)
+#                and the work the api queues
+#   media        scans your folders and plays the files (ffmpeg); only api
+#                and worker talk to it. On with COMPOSE_PROFILES=media
+#   postgres     everyone's data and the sign-in sessions
+#   meilisearch  the search indexes
+#   valkey       caches, sign-in limits and queues; nothing to keep
+#
+# migrate, api, worker and media are one image (ghcr.io/ifedan-ed/movienight),
+# each started with its own command. Settings are in .env; every one is
+# described in docs/configuration.md.
+
+# The project name fixes the volume and network names (movienight_...)
+# whatever folder this file is in.
+name: movienight
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+# What migrate, api and worker share.
+x-server: &server
+  image: ghcr.io/ifedan-ed/movienight:${MOVIENIGHT_VERSION:?set MOVIENIGHT_VERSION in .env (latest, or a version such as 1.2.3)}
+  restart: unless-stopped
+  env_file:
+    - .env
+  environment:
+    # Built here from .env, so the addresses inside this project and the
+    # passwords are written once.
+    DATABASE_URL: postgresql://movienight:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/movienight
+    VALKEY_URL: redis://valkey:6379/0
+    MEILI_BASE_URL: http://meilisearch:7700
+    MEILI_API_KEY: ${MEILI_MASTER_KEY:?set MEILI_MASTER_KEY in .env}
+    # TMDB's pictures are kept in the movienight-images volume.
+    IMAGE_DIR: /images
+  logging: *logging
+
+services:
+  migrate:
+    <<: *server
+    entrypoint: ["/usr/local/bin/migrate"]
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *server
+    # uid 1000 owns the image's /images folder, so a new volume is writable.
+    user: "1000:1000"
+    volumes:
+      - movienight-images:/images
+    # Only this machine: your reverse proxy (TLS) sits in front.
+    ports:
+      - "127.0.0.1:8137:8000"
+    # Requests in flight get time to finish on a stop or an upgrade.
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/api", "-healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      valkey:
+        condition: service_healthy
+      meilisearch:
+        condition: service_started
+
+  worker:
+    <<: *server
+    entrypoint: ["/usr/local/bin/worker"]
+    user: "1000:1000"
+    volumes:
+      - movienight-images:/images
+    # A job under way gets time to stop at its next check.
+    stop_grace_period: 60s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      valkey:
+        condition: service_healthy
+      meilisearch:
+        condition: service_started
+
+  # The media libraries. It needs no database: only MEDIA_SECRET, shared
+  # with api and worker, and your folder, mounted read-only as /media.
+  # With the media service on the machine that holds the files instead,
+  # empty COMPOSE_PROFILES and point MEDIA_URL at it (docs/self-hosting.md);
+  # MEDIA_FOLDER must still hold a value, which is then not used.
+  media:
+    image: ghcr.io/ifedan-ed/movienight:${MOVIENIGHT_VERSION:?set MOVIENIGHT_VERSION in .env}
+    profiles: ["media"]
+    entrypoint: ["/usr/local/bin/media"]
+    restart: unless-stopped
+    user: "1000:1000"
+    environment:
+      MEDIA_SECRET: ${MEDIA_SECRET:?set MEDIA_SECRET in .env (openssl rand -hex 32)}
+      MEDIA_LIBRARIES: /media
+      MEDIA_CACHE_DIR: /cache
+      MEDIA_MAX_TRANSCODES: ${MEDIA_MAX_TRANSCODES:-2}
+      MEDIA_HWACCEL: ${MEDIA_HWACCEL:-none}
+    volumes:
+      - ${MEDIA_FOLDER:?set MEDIA_FOLDER in .env to the folder that holds your films and shows}:/media:ro
+      - movienight-media-cache:/cache
+    # A conversion in flight is dropped on stop; the player starts it again.
+    stop_grace_period: 15s
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/media", "-healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    logging: *logging
+
+  postgres:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: movienight
+      POSTGRES_USER: movienight
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - movienight-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U movienight -d movienight"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    logging: *logging
+
+  meilisearch:
+    image: getmeili/meilisearch:v1.54.3
+    restart: unless-stopped
+    environment:
+      MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:?set MEILI_MASTER_KEY in .env}
+      MEILI_NO_ANALYTICS: "true"
+    volumes:
+      - meilisearch-v154:/meili_data
+    logging: *logging
+
+  valkey:
+    image: valkey/valkey:9.1.2-alpine
+    restart: unless-stopped
+    # A cache and short-lived queues: nothing written to disk. The memory
+    # cap evicts only keys with a lifetime (the caches), never the queues.
+    command: ["valkey-server", "--save", "", "--appendonly", "no",
+              "--maxmemory", "256mb", "--maxmemory-policy", "volatile-lru"]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    logging: *logging
+
+volumes:
+  movienight-pg:          # everyone's data: back this one up
+  meilisearch-v154:       # rebuilt from Postgres and TMDB; no backup needed
+  movienight-images:      # TMDB's pictures, up to IMAGE_STORE_MAX_GB; a cache
+  movienight-media-cache: # conversions, subtitles and fonts; a cache
+
+networks:
+  # A fixed range, so a reverse proxy on this machine is always seen from
+  # its gateway (the first address) and TRUSTED_PROXY can be set before
+  # the first start. If Docker says the range overlaps another network,
+  # pick a free one and change both MOVIENIGHT_SUBNET and TRUSTED_PROXY.
+  default:
+    ipam:
+      config:
+        - subnet: ${MOVIENIGHT_SUBNET:?set MOVIENIGHT_SUBNET in .env, e.g. 172.30.137.0/24}

@@ -1,40 +1,71 @@
 name: Docker image
 
-# A version tag (v1.2.3) publishes ghcr.io/<owner>/movienight:1.2.3 and :latest:
-# the Go server's one image (api, worker, migrate, admin).
+# Builds the server image for linux/amd64 and linux/arm64 and pushes it to
+# GitHub's container registry as ghcr.io/<owner>/movienight. One image runs
+# every part of Movie Night (api, worker, migrate, media and admin; api also
+# serves the website), so there is nothing else to build.
+#
+# Tags:
+#   latest          each push to main
+#   <short sha>     each build, e.g. 3f2a9c1
+#   1.2.3 and 1.2   a version tag v1.2.3
+#
+# A pull request builds the image for amd64 as a check and pushes nothing.
 on:
   push:
+    branches: [main]
     tags: ["v*"]
+  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
-  packages: write
+  packages: write   # lets GITHUB_TOKEN push to this repository's packages
+
+# A newer push to the same branch or tag replaces a build still running.
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   image:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      # QEMU runs the arm64 image's apt-get; Go and .NET compile on the
+      # runner itself and cross-compile (see server/Dockerfile).
+      - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+
+      - if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
+      # The tag list and the OCI labels (source, revision, licence).
+      # metadata-action lower-cases the image name, as the registry requires.
       - id: meta
         uses: docker/metadata-action@v5
         with:
           images: ghcr.io/${{ github.repository_owner }}/movienight
           tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,format=short,prefix=
             type=semver,pattern={{version}}
-            type=raw,value=latest
+            type=semver,pattern={{major}}.{{minor}}
+
       - uses: docker/build-push-action@v6
         with:
           context: .
           file: server/Dockerfile
-          push: true
+          platforms: ${{ github.event_name == 'pull_request' && 'linux/amd64' || 'linux/amd64,linux/arm64' }}
+          push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          # Layers are kept in GitHub Actions' cache between runs, so a
+          # change to the website alone rebuilds little more than its layer.
           cache-from: type=gha
           cache-to: type=gha,mode=max

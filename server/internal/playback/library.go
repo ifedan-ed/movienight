@@ -242,12 +242,23 @@ func (c BrowserCaps) plan() plan.Caps {
 // Credits", ...), which many releases have. Finding an intro without such
 // a chapter (by matching the audio of a show's episodes, as Jellyfin's
 // Intro Skipper does) is a later step.
+//
+// A chapter named for credits in the first half of the file is the opening
+// credits ("Country-bound Credits" at 2:25 in Funny Farm): it is an intro,
+// so its Skip button says so and it never counts as the end of the film.
 func ChapterSegments(chapters []probe.Chapter) []Stretch {
 	out := []Stretch{}
+	length := 0.0 // the file's length as its chapters give it
+	for _, c := range chapters {
+		length = max(length, c.End)
+	}
 	for _, c := range chapters {
 		kind := chapterKind(c.Title)
 		if kind == "" || c.End <= c.Start {
 			continue
+		}
+		if kind == "credits" && 2*c.Start < length {
+			kind = "intro"
 		}
 		out = append(out, Stretch{Kind: kind, Start: c.Start, End: c.End})
 	}

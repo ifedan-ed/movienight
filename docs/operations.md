@@ -2,19 +2,21 @@
 
 ## Upgrading
 
-Take a backup first (below), then:
+Take a backup first (below), then, with the ready-made image:
 
 ```sh
 cd movienight
-git pull
-docker compose up -d --build --remove-orphans
+docker compose pull                # the version MOVIENIGHT_VERSION names
+docker compose up -d --remove-orphans
 docker compose ps                  # migrate exited 0, api healthy
 docker compose logs --tail=50 api worker
 ```
 
+With `MOVIENIGHT_VERSION=latest` each pull takes the newest build; a release number stays on that release until you change it. Built from source instead, replace the first two commands with `git pull` and `docker compose up -d --build --remove-orphans`.
+
 `migrate` runs before `api` and `worker` on every start and applies any new database migrations. `api` and `worker` refuse to start on a schema they weren't built for, so a failed migration stops the upgrade instead of running new code on an old database.
 
-Rolling back: migrations go forward only. To go back to an older version after an upgrade that added migrations (new files in `server/db/migrations/`), restore the backup you took before it, then check out the older commit and `docker compose up -d --build`. Without new migrations, checking out the older commit and rebuilding is enough.
+Rolling back: migrations go forward only. To go back to an older version after an upgrade that added migrations (new files in `server/db/migrations/`), restore the backup you took before it, then set the older `MOVIENIGHT_VERSION` and run `docker compose up -d` (built from source: check out the older commit and `docker compose up -d --build`). Without new migrations, going back to the older version is enough.
 
 ## Upgrading from the Python version
 
