@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"movienight/server/internal/arr"
 	"movienight/server/internal/store"
 	"movienight/server/internal/testbase"
 	"movienight/server/internal/testenv"
@@ -330,70 +331,202 @@ func TestARequestInDryRun(t *testing.T) {
 		t.Fatal(r)
 	}
 	var n int
-	_ = e.s.Pool.QueryRow(context.Background(), `SELECT count(*) FROM requests WHERE tmdb_id = 550 AND dry_run`).Scan(&n)
+	_ = e.s.Pool.QueryRow(context.Background(), `SELECT count(*) FROM requests WHERE tmdb_id = 550 AND status = 'dry_run'`).Scan(&n)
 	if n != 1 {
 		t.Fatal("no request recorded", n)
 	}
 	// Seasons are taken for shows; their count is a setting.
 	ok(t, e.alice, "POST", "/api/v1/title/tv/1399/request", `{"seasons": [1, 2]}`)
 	call(t, e.alice, 422, "POST", "/api/v1/title/tv/1399/request", `{"seasons": [-1]}`)
+	// Nothing reached Radarr or Sonarr.
+	if e.f.Radarr.Count("POST") != 0 || e.f.Sonarr.Count("POST") != 0 || len(e.f.Radarr.Movies) != 0 {
+		t.Fatal(e.f.Radarr.Calls(), e.f.Sonarr.Calls())
+	}
 }
 
-func TestARequestForRealGoesToSeerrAsThePerson(t *testing.T) {
+// live is an install that sends requests (DRY_RUN off) to the fakes.
+func live(t *testing.T) (*testenv.Server, *testenv.Fakes) {
 	ev := testbase.BaseEnv(t)
 	ev["DRY_RUN"] = "false"
-	s, f := testenv.StartFaked(t, ev)
-	alice, owner := s.Client("alice", true), s.Client("owner", true)
-	// Without a Jellyfin account (so no Seerr user of her own): refused, in words.
-	if r := call(t, alice, 409, "POST", "/api/v1/title/movie/550/request"); !strings.Contains(r["detail"].(string), "Connect your Jellyfin account") {
-		t.Fatal(r)
-	}
-	// The cards' shared Seerr map is warm (pulled once, before the request).
-	ok(t, owner, "GET", "/api/v1/title/movie/550/status")
+	return testenv.StartFaked(t, ev)
+}
+
+func TestAFilmRequestAddsItToRadarrAndShowsAtOnce(t *testing.T) {
+	s, f := live(t)
+	alice := s.Client("alice", true)
+	// Anyone signed in may request: no Jellyfin link is needed any more.
+	// The cards' shared map is warm (pulled once, before the request).
 	if _, err := s.App.RW.State.Load(context.Background(), store.User{ID: 2}, []string{"movie:550"}); err != nil {
 		t.Fatal(err)
 	}
-	// The install's admins may request as the API key's user.
-	f.Seerr.SetInfo("movie:550", fakes.JSON{"status": 2, "requests": []fakes.JSON{{"createdAt": "2026-11-01T10:00:00.000Z"}}})
-	r := ok(t, owner, "POST", "/api/v1/title/movie/550/request")
+	r := ok(t, alice, "POST", "/api/v1/title/movie/550/request")
 	st := r["state"].(map[string]any)
-	if st["request"] != "pending" || st["requested_at"] != "2026-11-01T10:00:00.000Z" {
+	if st["request"] != "pending" || r["already"] != false || st["requested_at"] == nil {
 		t.Fatal(r)
 	}
-	if f.Seerr.Count("POST /api/v1/request") != 1 {
-		t.Fatal(f.Seerr.Calls())
+	// Added as the settings say: monitored, the root folder and the
+	// profile, searched for at once.
+	m := f.Radarr.Movie(550)
+	opts, _ := m["addOptions"].(map[string]any)
+	if m == nil || m["monitored"] != true || m["rootFolderPath"] != "/data/media/movies" || m["qualityProfileId"] != 4.0 ||
+		opts["searchForMovie"] != true || m["minimumAvailability"] != "released" {
+		t.Fatal(m)
 	}
 	// Every card shows it at once (the shared map was updated).
 	st2, err := s.App.RW.State.Load(context.Background(), store.User{ID: 2}, []string{"movie:550"})
-	if err != nil || st2.Of("movie", 550).Request == nil {
-		t.Fatal("the shared Seerr map does not have the new request", err)
+	if err != nil || st2.Of("movie", 550).Request == nil || *st2.Of("movie", 550).Request != "pending" {
+		t.Fatal("the shared map does not have the new request", err)
+	}
+	// Kept as hers.
+	var n int
+	_ = s.Pool.QueryRow(context.Background(), `SELECT count(*) FROM requests r JOIN users u ON u.id = r.user_id
+		WHERE u.username = 'alice' AND r.tmdb_id = 550 AND r.status = 'requested'`).Scan(&n)
+	if n != 1 {
+		t.Fatal("not kept", n)
+	}
+	// Asking again changes nothing and keeps nothing more.
+	if again := ok(t, alice, "POST", "/api/v1/title/movie/550/request"); again["already"] != true {
+		t.Fatal(again)
+	}
+	_ = s.Pool.QueryRow(context.Background(), `SELECT count(*) FROM requests WHERE tmdb_id = 550`).Scan(&n)
+	if n != 1 || f.Radarr.Count("POST /api/v3/movie") != 1 {
+		t.Fatal(n, f.Radarr.Calls())
 	}
 }
 
-func TestSeerrStatusIsAskedOncePerWindowWhateverThePolling(t *testing.T) {
+func TestAFilmRadarrStoppedWantingIsWantedAgain(t *testing.T) {
+	s, f := live(t)
+	f.Radarr.Have(603, false, false)
+	r := ok(t, s.Client("alice", true), "POST", "/api/v1/title/movie/603/request")
+	if r["already"] != false || r["state"].(map[string]any)["request"] != "pending" {
+		t.Fatal(r)
+	}
+	if f.Radarr.Movie(603)["monitored"] != true || len(f.Radarr.Commands) != 1 || f.Radarr.Commands[0]["name"] != "MoviesSearch" {
+		t.Fatal(f.Radarr.Movie(603), f.Radarr.Commands)
+	}
+	if f.Radarr.Count("POST /api/v3/movie") != 0 {
+		t.Fatal("added twice", f.Radarr.Calls())
+	}
+}
+
+func TestAShowRequestMonitorsTheAskedSeasonsInSonarr(t *testing.T) {
+	s, f := live(t)
+	alice := s.Client("alice", true)
+	r := ok(t, alice, "POST", "/api/v1/title/tv/1399/request", `{"seasons": [2]}`)
+	if r["already"] != false || r["state"].(map[string]any)["request"] != "pending" {
+		t.Fatal(r)
+	}
+	show := f.Sonarr.Show(1399)
+	if show == nil || show["tvdbId"] != float64(fakes.TVDBOf(1399)) || show["rootFolderPath"] != "/data/media/tv" || show["qualityProfileId"] != 4.0 {
+		t.Fatal(show)
+	}
+	monitored := map[float64]bool{}
+	for _, x := range show["seasons"].([]any) {
+		season := x.(map[string]any)
+		monitored[season["seasonNumber"].(float64)] = season["monitored"] == true
+	}
+	if !monitored[2] || monitored[1] || monitored[3] || monitored[0] {
+		t.Fatal("only season 2 was asked for", monitored)
+	}
+	// The season's own status, on the show's page.
+	d := ok(t, alice, "GET", "/api/v1/title/tv/1399")
+	for _, x := range d["seasons"].([]any) {
+		season := x.(map[string]any)
+		want := map[float64]any{2: "pending"}[season["number"].(float64)]
+		if season["status"] != want {
+			t.Fatal(season)
+		}
+	}
+	// Asking for season 3 later monitors it and searches for that season
+	// only; asking for 2 again is "already".
+	ok(t, alice, "POST", "/api/v1/title/tv/1399/request", `{"seasons": [3]}`)
+	if len(f.Sonarr.Commands) != 1 || f.Sonarr.Commands[0]["name"] != "SeasonSearch" || f.Sonarr.Commands[0]["seasonNumber"] != 3.0 {
+		t.Fatal(f.Sonarr.Commands)
+	}
+	if again := ok(t, alice, "POST", "/api/v1/title/tv/1399/request", `{"seasons": [2]}`); again["already"] != true {
+		t.Fatal(again)
+	}
+	if f.Sonarr.Count("POST /api/v3/series") != 1 {
+		t.Fatal("added twice", f.Sonarr.Calls())
+	}
+	// A whole-show request asks for every season but the specials.
+	ok(t, alice, "POST", "/api/v1/title/tv/1400/request")
+	for _, x := range f.Sonarr.Show(1400)["seasons"].([]any) {
+		season := x.(map[string]any)
+		if (season["seasonNumber"].(float64) > 0) != (season["monitored"] == true) {
+			t.Fatal(season)
+		}
+	}
+}
+
+func TestRadarrRefusingIsSaidInItsWords(t *testing.T) {
+	s, f := live(t)
+	f.Radarr.Override("POST /api/v3/movie", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(400)
+		fmt.Fprint(w, `[{"propertyName":"Path","errorMessage":"Folder is not writable by user abc"}]`)
+	})
+	r := call(t, s.Client("alice", true), 400, "POST", "/api/v1/title/movie/550/request")
+	if r["detail"] != "Radarr: Folder is not writable by user abc" {
+		t.Fatal(r)
+	}
+	f.Radarr.Fail("/api/v3/movie", 500)
+	call(t, s.Client("alice", true), 502, "POST", "/api/v1/title/movie/551/request")
+	var n int
+	_ = s.Pool.QueryRow(context.Background(), `SELECT count(*) FROM requests`).Scan(&n)
+	if n != 0 {
+		t.Fatal("a refused request was kept", n)
+	}
+}
+
+func TestAKindWithoutItsServiceCantBeRequested(t *testing.T) {
+	ev := testbase.BaseEnv(t)
+	ev["DRY_RUN"] = "false"
+	for _, k := range []string{"SONARR_URL", "SONARR_API_KEY", "SONARR_ROOT_FOLDER", "SONARR_QUALITY_PROFILE"} {
+		ev[k] = ""
+	}
+	s, _ := testenv.StartFaked(t, ev)
+	r := call(t, s.Client("alice", true), 503, "POST", "/api/v1/title/tv/1399/request")
+	if r["detail"] != "Shows can't be requested on this install" {
+		t.Fatal(r)
+	}
+}
+
+func TestLiveStatusIsReadOncePerWindowWhateverThePolling(t *testing.T) {
 	e := start(t)
-	e.f.Seerr.SetInfo("movie:603", fakes.JSON{"status": 3, "downloadStatus": []fakes.JSON{{"size": 100, "sizeLeft": 40}}})
+	e.f.Radarr.Have(603, false, true)
+	e.f.Radarr.Download(603)
 	for i := 0; i < 10; i++ {
 		c := e.alice
 		if i%2 == 1 {
 			c = e.bob
 		}
 		st := ok(t, c, "GET", "/api/v1/title/movie/603/status")
-		if st["request"] != "processing" || st["progress"].(map[string]any)["percent"] != 60.0 {
+		if st["request"] != "processing" || st["progress"].(map[string]any)["percent"] != 40.0 {
 			t.Fatal(st)
 		}
 	}
-	if n := e.f.Seerr.Count("GET /api/v1/movie/603"); n != 1 {
-		t.Fatalf("Seerr asked %d times for ten polls", n)
+	if n := e.f.Radarr.Count("GET /api/v3/movie?tmdbId="); n != 1 {
+		t.Fatalf("Radarr asked %d times for ten polls: %v", n, e.f.Radarr.Calls())
+	}
+	// Done: available, and the shared map (every card) says so too.
+	e.f.Radarr.Finish(603)
+	time.Sleep(arr.LiveTTL + 100*time.Millisecond)
+	if st := ok(t, e.alice, "GET", "/api/v1/title/movie/603/status"); st["request"] != "available" || st["progress"] != nil {
+		t.Fatal(st)
+	}
+	st, err := e.s.App.RW.State.Load(context.Background(), store.User{ID: 2}, []string{"movie:603"})
+	if err != nil || st.Of("movie", 603).Request == nil || *st.Of("movie", 603).Request != "available" {
+		t.Fatal("the map wasn't updated from the live read", err)
 	}
 }
 
-func TestWhenSeerrStopsAnsweringTheButtonKeepsItsLastState(t *testing.T) {
+func TestWhenRadarrStopsAnsweringTheButtonKeepsItsLastState(t *testing.T) {
 	e := start(t)
-	e.f.Seerr.SetInfo("movie:603", fakes.JSON{"status": 3})
+	e.f.Radarr.Have(603, false, true)
+	e.f.Radarr.Download(603)
 	ok(t, e.alice, "GET", "/api/v1/title/movie/603/status")
-	e.f.Seerr.Fail("/api/v1/movie/603", 500)
-	time.Sleep(5100 * time.Millisecond) // past the shared window
+	e.f.Radarr.Fail("/api/v3/movie", 500)
+	time.Sleep(arr.LiveTTL + 100*time.Millisecond) // past the shared window
 	if st := ok(t, e.alice, "GET", "/api/v1/title/movie/603/status"); st["request"] != "processing" {
 		t.Fatal(st)
 	}
@@ -451,7 +584,17 @@ func TestTheResumePoint(t *testing.T) {
 		SELECT id, 'movie:603', 'movie', 603, 'Movie 603', 200000, 3000000, 'paused', $1, now() FROM users WHERE username = 'alice'`,
 		strings.Repeat("C", 300))
 	r := ok(t, e.alice, "GET", "/api/v1/title/movie/603")["resume"].(map[string]any)
-	if r["position_s"] != 200000.0 || r["percent"] != 7.0 || r["client"] != strings.Repeat("C", 300) {
+	if r["position_s"] != 200000.0 || r["percent"] != 7.0 || r["client"] != strings.Repeat("C", 300) || r["state"] != "paused" {
+		t.Fatal(r)
+	}
+	// A play nothing has reported on for a while (a browser closed without
+	// its stop) reads as stopped, not "Watching now" for ever.
+	e.s.Exec(t, `UPDATE watch_progress SET state = 'playing', updated_at = now() - interval '6 minutes'`)
+	if r := ok(t, e.alice, "GET", "/api/v1/title/movie/603")["resume"].(map[string]any); r["state"] != "stopped" {
+		t.Fatal(r)
+	}
+	e.s.Exec(t, `UPDATE watch_progress SET updated_at = now() - interval '1 minute'`)
+	if r := ok(t, e.alice, "GET", "/api/v1/title/movie/603")["resume"].(map[string]any); r["state"] != "playing" {
 		t.Fatal(r)
 	}
 }

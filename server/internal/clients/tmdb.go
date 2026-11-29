@@ -212,11 +212,12 @@ func (t *TMDB) Similar(ctx context.Context, media string, id, p int) ([]JSON, er
 }
 
 // Basic is the small details call for the title cache; nil when TMDB does
-// not know the title.
+// not know the title. It brings the certifications too (the title's age
+// rating, for kid profiles: internal/agerating), in the same call.
 func (t *TMDB) Basic(ctx context.Context, media string, id int) (JSON, error) {
-	params := map[string]string{}
+	params := map[string]string{"append_to_response": "release_dates"}
 	if media == "tv" {
-		params["append_to_response"] = "external_ids"
+		params["append_to_response"] = "external_ids,content_ratings"
 	}
 	data, err := t.get(ctx, fmt.Sprintf("/%s/%d", media, id), params)
 	if data != nil {

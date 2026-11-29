@@ -11,7 +11,7 @@ type SubtitleLanguage struct {
 // SubtitleLanguagesOut is the languages, and the person's own.
 type SubtitleLanguagesOut struct {
 	Enabled   bool               `json:"enabled" doc:"false: no subtitle source is set up, and the player hides Search online"`
-	Default   string             `json:"default" doc:"the person's subtitle language (Profile → Players), else en"`
+	Default   string             `json:"default" doc:"the person's subtitle language (Profile → Subtitles), else en"`
 	Languages []SubtitleLanguage `json:"languages"`
 }
 
@@ -68,4 +68,15 @@ type OnlineSubtitlesOut struct {
 type SubtitleDelayIn struct {
 	_      struct{} `additionalProperties:"true"`
 	DelayS float64  `json:"delay_s" minimum:"-600" maximum:"600"`
+}
+
+// SubtitleChoiceIn is a subtitle picked in the player, kept for the title.
+type SubtitleChoiceIn struct {
+	_      struct{} `additionalProperties:"true"`
+	Ticket string   `json:"ticket" minLength:"1" maxLength:"2000" doc:"the play's stream ticket: which file it was picked on"`
+	Track  string   `json:"track" pattern:"^([0-9]{1,6}|o[0-9]{1,18})?$" doc:"the file's stream index, o<id> for a stored online subtitle, empty for Off"`
+	// What the track is, so another file or episode gets the one most like it.
+	Language        string `json:"language,omitempty" required:"false" maxLength:"10"`
+	Forced          bool   `json:"forced,omitempty" required:"false"`
+	HearingImpaired bool   `json:"hearing_impaired,omitempty" required:"false"`
 }

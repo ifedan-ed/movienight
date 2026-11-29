@@ -1,0 +1,30 @@
+# seek-walk.yml on e2e builds made earlier, without building. Started by
+# scripts/e2e.sh <token-file> .eas/workflows/seek-walk-rerun.yml -F android_build_id=<id> -F ios_build_id=<id>
+name: seek-walk-rerun
+on:
+  workflow_dispatch:
+    inputs:
+      android_build_id:
+        type: string
+        required: true
+        description: An Android e2e build of the app
+      ios_build_id:
+        type: string
+        required: true
+        description: An iPhone-simulator e2e build of the app
+jobs:
+  android:
+    name: Seek walk (Android)
+    type: maestro
+    environment: development
+    params:
+      build_id: ${{ inputs.android_build_id }}
+      flow_path: ['.maestro/player/seek.yaml']
+  iphone:
+    name: Seek walk (iPhone)
+    type: maestro
+    environment: development
+    params:
+      build_id: ${{ inputs.ios_build_id }}
+      flow_path: ['.maestro/player/seek.yaml']
+      device_identifier: 'iPhone 16 Pro'

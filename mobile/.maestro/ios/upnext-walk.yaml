@@ -1,0 +1,16 @@
+# Up next on its own (upnext.yaml), signed in as the screenshot user.
+appId: com.example.movienight
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "Movie Night"
+    timeout: 60000
+- runFlow:
+    file: link.yaml
+    env:
+      LINK: "movienight://e2e-signin?token=${MAESTRO_E2E_ACCESS}&server=https%3A%2F%2Fmovienight.example.com"
+- extendedWaitUntil:
+    visible: "For You"
+    timeout: 60000
+- runFlow: upnext.yaml

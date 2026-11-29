@@ -13,18 +13,18 @@ import (
 	"movienight/server/internal/clients"
 	"movienight/server/internal/crypto"
 	"movienight/server/internal/playback"
-	"movienight/server/internal/players"
 	"movienight/server/internal/rw"
 	"movienight/server/internal/rw/schema"
 	"movienight/server/internal/status"
 	"movienight/server/internal/store"
+	"movienight/server/internal/subprefs"
 )
 
 // account holds the account routes' services.
 type account struct {
-	d       *rw.Deps
-	players *players.Service
-	status  *status.Service
+	d      *rw.Deps
+	subs   *subprefs.Service
+	status *status.Service
 }
 
 // deviceID is the person's own Jellyfin "device" (one rule for linking and
@@ -173,40 +173,34 @@ func (a *account) register() {
 			return rw.Out(schema.Ok{Ok: true}), nil
 		})
 
-	// ---- Players ----
+	// ---- Subtitles ----
 
-	huma.Register(h, rw.Op("get_players_api_v1_me_players_get", http.MethodGet, "/api/v1/me/players", "Get Players", "account"),
-		func(ctx context.Context, _ *struct{}) (*rw.Body[schema.PlayerSettingsOut], error) {
+	huma.Register(h, rw.Op("get_subtitles_api_v1_me_subtitles_get", http.MethodGet, "/api/v1/me/subtitles", "Get Subtitle Settings", "account",
+		"The person's subtitle language and when subtitles show by themselves."),
+		func(ctx context.Context, _ *struct{}) (*rw.Body[schema.SubtitlePrefs], error) {
 			id, err := d.User(ctx)
 			if err != nil {
 				return nil, err
 			}
-			out, err := a.players.Get(ctx, id.User.ID)
+			out, err := a.subs.Get(ctx, id.User.ID)
 			if err != nil {
 				return nil, d.Fail(ctx, err)
 			}
 			return rw.Out(out), nil
 		})
 
-	huma.Register(h, rw.Op("put_players_api_v1_me_players_put", http.MethodPut, "/api/v1/me/players", "Put Players", "account"),
-		func(ctx context.Context, in *rw.Body[schema.PlayerSettingsIn]) (*rw.Body[schema.PlayerSettingsOut], error) {
+	huma.Register(h, rw.Op("put_subtitles_api_v1_me_subtitles_put", http.MethodPut, "/api/v1/me/subtitles", "Put Subtitle Settings", "account"),
+		func(ctx context.Context, in *rw.Body[schema.SubtitlePrefsIn]) (*rw.Body[schema.SubtitlePrefs], error) {
 			id, err := d.User(ctx)
 			if err != nil {
 				return nil, err
 			}
-			custom := make([]players.Choice, len(in.Body.Custom))
-			for i, c := range in.Body.Custom {
-				custom[i] = players.Choice{Name: c.Name, Template: c.Template}
-			}
-			out, err := a.players.Save(ctx, id.User.ID, custom, in.Body.DefaultPlayer, in.Body.SubtitleLanguage,
-				in.Body.Enabled, in.Body.AskFinished)
+			out, err := a.subs.Save(ctx, id.User.ID, in.Body.Language, in.Body.Mode)
 			if err != nil {
 				return nil, d.Fail(ctx, err)
 			}
 			return rw.Out(out), nil
 		})
-	d.Limit("CustomPlayerIn", "name", rw.NameChars)
-	d.Limit("CustomPlayerIn", "template", rw.TextChars)
 
 	// ---- Scrobble token (Kodi add-on and other players) ----
 

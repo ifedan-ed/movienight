@@ -13,6 +13,7 @@ func base() map[string]string {
 		"PUBLIC_URL": "https://mn.example/", "TRUSTED_PROXY": "172.18.0.1", "WEB_DIR": "/app/web",
 		"OWNER_USERNAME": "Alice", "JELLYFIN_BASE_URL": "http://jellyfin:8096", "JELLYFIN_PUBLIC_URL": "https://jf.example",
 		"JELLYFIN_API_KEY": "k", "JELLYFIN_USER_ID": "u", "TMDB_API_KEY": "t", "MEILI_BASE_URL": "http://meili:7700", "TIMEZONE": "Europe/London",
+		"IMAGE_DIR": "/images",
 	}
 }
 
@@ -32,7 +33,7 @@ func TestACompleteInstallLoadsWithTheDocumentedDefaults(t *testing.T) {
 		c.OIDCRedirectURL != "https://mn.example/api/v1/auth/oidc/callback" || strings.Join(c.OIDCScopes, " ") != "openid email profile" {
 		t.Fatalf("%+v", c)
 	}
-	if !c.SecureCookies() || c.OIDCEnabled() || c.SigninEnabled() || c.SeerrEnabled() || c.AIEnabled() {
+	if !c.SecureCookies() || c.OIDCEnabled() || c.SigninEnabled() || c.RequestsEnabled() || c.AIEnabled() {
 		t.Fatalf("%+v", c)
 	}
 	if len(c.TrustedProxies) != 1 || c.TrustedProxies[0].String() != "172.18.0.1/32" {
@@ -46,7 +47,7 @@ func TestEveryMissingRequiredSettingIsNamedAtOnce(t *testing.T) {
 		t.Fatal("an empty environment loaded")
 	}
 	for _, name := range []string{"DATABASE_URL", "VALKEY_URL", "SECRET_KEY", "PUBLIC_URL", "TRUSTED_PROXY", "WEB_DIR",
-		"OWNER_USERNAME", "TMDB_API_KEY", "MEILI_BASE_URL", "TIMEZONE"} {
+		"OWNER_USERNAME", "TMDB_API_KEY", "MEILI_BASE_URL", "TIMEZONE", "IMAGE_DIR"} {
 		if !strings.Contains(err.Error(), name) {
 			t.Errorf("%s is not named in: %v", name, err)
 		}
@@ -55,12 +56,21 @@ func TestEveryMissingRequiredSettingIsNamedAtOnce(t *testing.T) {
 
 func TestNoGuessesAndNoHalfConfiguredServices(t *testing.T) {
 	cases := map[string]map[string]string{
-		"SQLAlchemy URL":       {"DATABASE_URL": "postgresql+psycopg://u:p@db/mn"},
-		"OIDC half":            {"OIDC_ISSUER": "https://sso"},
-		"Seerr half":           {"SEERR_API_KEY": "k"},
+		"SQLAlchemy URL": {"DATABASE_URL": "postgresql+psycopg://u:p@db/mn"},
+		"OIDC half":      {"OIDC_ISSUER": "https://sso"},
+		"Radarr half":    {"RADARR_URL": "http://radarr:7878", "RADARR_API_KEY": "k"},
+		"Sonarr profile name": {"SONARR_URL": "http://sonarr:8989", "SONARR_API_KEY": "k", "SONARR_ROOT_FOLDER": "/tv",
+			"SONARR_QUALITY_PROFILE": "HD-1080p"},
+		"Radarr folder relative": {"RADARR_URL": "http://radarr:7878", "RADARR_API_KEY": "k", "RADARR_ROOT_FOLDER": "movies",
+			"RADARR_QUALITY_PROFILE": "1"},
 		"Jellyfin half":        {"JELLYFIN_API_KEY": ""},
 		"media without secret": {"MEDIA_URL": "http://media:8100"},
 		"media secret short":   {"MEDIA_URL": "http://media:8100", "MEDIA_SECRET": "short"},
+		"media public alone":   {"MEDIA_PUBLIC_URL": "https://media.example"},
+		"media public path": {"MEDIA_URL": "http://media:8100", "MEDIA_SECRET": "0123456789abcdef",
+			"MEDIA_PUBLIC_URL": "https://media.example/films"},
+		"media public http": {"MEDIA_URL": "http://media:8100", "MEDIA_SECRET": "0123456789abcdef",
+			"MEDIA_PUBLIC_URL": "http://media.example"},
 		"LiteLLM without URL":  {"LITELLM_API_KEY": "k"},
 		"model without key":    {"LITELLM_MODEL": "m"},
 		"unknown time zone":    {"TIMEZONE": "Mars/Olympus"},
@@ -212,6 +222,17 @@ func TestNoJellyfinWithLibraries(t *testing.T) {
 	if c.JellyfinEnabled() || !c.Media.Enabled() || c.Media.URL != "http://media:8100" {
 		t.Fatalf("jellyfin %v media %+v", c.JellyfinEnabled(), c.Media)
 	}
+	// No MEDIA_PUBLIC_URL: library files go through the API's proxy.
+	if c.Media.Direct() || c.Media.PublicOrigin() != "" {
+		t.Fatalf("direct without MEDIA_PUBLIC_URL: %+v", c.Media)
+	}
+	m["MEDIA_PUBLIC_URL"] = "https://Media.Example:8443/"
+	if c, err = load(m); err != nil {
+		t.Fatal(err)
+	}
+	if !c.Media.Direct() || c.Media.PublicURL != "https://Media.Example:8443" || c.Media.PublicOrigin() != "https://media.example:8443" {
+		t.Fatalf("direct %+v origin %q", c.Media, c.Media.PublicOrigin())
+	}
 }
 
 func TestMediaServiceSettings(t *testing.T) {
@@ -223,14 +244,23 @@ func TestMediaServiceSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(c.Libraries) != 2 || c.Libraries[1] != "/mnt/films" || c.MaxTranscodes != 2 || c.ProbeWorkers != 4 ||
-		c.HWAccel != "none" || c.HWDevice != "/dev/dri/renderD128" || c.CacheDir == "" {
+		c.HWAccel != "none" || c.HWDevice != "/dev/dri/renderD128" || c.CacheDir == "" || c.AllowedOrigin != "" {
 		t.Fatalf("%+v", c)
+	}
+	c, err = LoadMediaService(env(map[string]string{"MEDIA_SECRET": "0123456789abcdef", "MEDIA_LIBRARIES": "/media",
+		"MEDIA_ALLOWED_ORIGIN": "https://Movies.Example/"}))
+	if err != nil || c.AllowedOrigin != "https://movies.example" {
+		t.Fatalf("allowed origin %+v %v", c, err)
 	}
 	for name, m := range map[string]map[string]string{
 		"nothing":       {},
 		"relative path": {"MEDIA_SECRET": "0123456789abcdef", "MEDIA_LIBRARIES": "media"},
 		"bad hwaccel":   {"MEDIA_SECRET": "0123456789abcdef", "MEDIA_LIBRARIES": "/media", "MEDIA_HWACCEL": "cuda"},
 		"short secret":  {"MEDIA_SECRET": "x", "MEDIA_LIBRARIES": "/media"},
+		"origin with a path": {"MEDIA_SECRET": "0123456789abcdef", "MEDIA_LIBRARIES": "/media",
+			"MEDIA_ALLOWED_ORIGIN": "https://movies.example/app"},
+		"origin not an address": {"MEDIA_SECRET": "0123456789abcdef", "MEDIA_LIBRARIES": "/media",
+			"MEDIA_ALLOWED_ORIGIN": "movies.example"},
 	} {
 		if _, err := LoadMediaService(env(m)); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -267,6 +297,54 @@ func TestSubtitleSources(t *testing.T) {
 		"listed without a key": {"SUBTITLE_SOURCES": "subdl"},
 		"username alone":       {"OPENSUBTITLES_API_KEY": "k", "OPENSUBTITLES_USERNAME": "u"},
 		"login without a key":  {"OPENSUBTITLES_USERNAME": "u", "OPENSUBTITLES_PASSWORD": "p"},
+	} {
+		if _, err := with(extra); err == nil {
+			t.Errorf("%s loaded", name)
+		}
+	}
+}
+
+// Radarr and Sonarr: each on its own, all four settings or none; the
+// quality profile is an id and the root folder a path, both as given.
+func TestRadarrAndSonarrSettings(t *testing.T) {
+	m := base()
+	m["RADARR_URL"] = "http://radarr:7878/"
+	m["RADARR_API_KEY"] = "k"
+	m["RADARR_ROOT_FOLDER"] = "/data/movies"
+	m["RADARR_QUALITY_PROFILE"] = "4"
+	c, err := load(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Arr{URL: "http://radarr:7878", APIKey: "k", RootFolder: "/data/movies", QualityProfile: 4}
+	if c.Radarr != want || c.Sonarr.Enabled() || !c.RequestsEnabled() {
+		t.Fatalf("%+v %+v", c.Radarr, c.Sonarr)
+	}
+}
+
+// The picture store: its folder named outright (absolute), the budget in
+// GB, the fill-in on at 3 a second unless told otherwise.
+func TestPictureStoreSettings(t *testing.T) {
+	with := func(extra map[string]string) (*Config, error) {
+		m := base()
+		for k, v := range extra {
+			m[k] = v
+		}
+		return load(m)
+	}
+	c, err := with(nil)
+	if err != nil || c.Images.Dir != "/images" || c.Images.MaxBytes != 50_000_000_000 || !c.Images.FillEnabled || c.Images.FillPerSecond != 3 {
+		t.Fatalf("defaults: %+v %v", c.Images, err)
+	}
+	c, err = with(map[string]string{"IMAGE_STORE_MAX_GB": "12", "IMAGE_FILL_ENABLED": "false", "IMAGE_FILL_PER_SECOND": "2"})
+	if err != nil || c.Images.MaxBytes != 12_000_000_000 || c.Images.FillEnabled || c.Images.FillPerSecond != 2 {
+		t.Fatalf("set: %+v %v", c.Images, err)
+	}
+	for name, extra := range map[string]map[string]string{
+		"relative folder": {"IMAGE_DIR": "images"},
+		"no budget":       {"IMAGE_STORE_MAX_GB": "0"},
+		"budget in words": {"IMAGE_STORE_MAX_GB": "50GB"},
+		"no rate":         {"IMAGE_FILL_PER_SECOND": "0"},
 	} {
 		if _, err := with(extra); err == nil {
 			t.Errorf("%s loaded", name)

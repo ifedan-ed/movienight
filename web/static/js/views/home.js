@@ -1,6 +1,7 @@
 // Home: For You / Movies / Shows, a hero, then the rows chosen in Home rows.
 import { get } from "../api.js";
 import { primaryButton } from "../actions.js";
+import { isKid } from "../profiles.js";
 import { setGlow, setQuery } from "../nav.js";
 import { fillPosters, remember, rowEl, rowHeader, skeletonRow, states } from "../ui.js";
 import { h, icon, img, store, swap } from "../util.js";
@@ -51,8 +52,9 @@ export default async function render(root, { query }) {
   const chips = h("div.chips", { role: "tablist" });
   const body = h("div");
   root.append(
+    // A kid's profile has no settings: no Home rows button.
     h("header.head", h("h1", "Movie Night"),
-      h("a.iconbtn", { href: "/settings/home", "aria-label": "Choose Home rows" }, icon("sliders"))),
+      isKid() ? null : h("a.iconbtn", { href: "/settings/home", "aria-label": "Choose Home rows" }, icon("sliders"))),
     chips, body);
 
   let token = 0;
@@ -82,7 +84,7 @@ export default async function render(root, { query }) {
     }).catch(() => swap(heroSlot));
 
     if (!spec.rows.length) {
-      rowsBox.append(h("div.empty", h("b", "No rows on this tab"), "Turn some on in ",
+      rowsBox.append(isKid() ? h("div.empty", h("b", "No rows on this tab")) : h("div.empty", h("b", "No rows on this tab"), "Turn some on in ",
         h("a", { href: "/settings/home", style: { color: "var(--accent)" } }, "Home rows"), "."));
       return;
     }

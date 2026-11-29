@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"movienight/server/internal/media/quality"
 )
 
 type call struct {
@@ -141,6 +143,37 @@ func TestPlaybackInfo(t *testing.T) {
 	if b["DeviceProfile"] == nil {
 		t.Fatal("no device profile sent")
 	}
+	if b["MaxStreamingBitrate"] != float64(MaxBitrate) {
+		t.Fatalf("Original asks for %v", b["MaxStreamingBitrate"])
+	}
+}
+
+// A Quality preset asks Jellyfin for its bitrate, and its size and audio
+// limits as codec profiles, which Jellyfin's transcode takes as ceilings.
+func TestPlaybackInfoWithAQuality(t *testing.T) {
+	f := newFake(t, map[string]any{"POST /Items/item/PlaybackInfo": map[string]any{"PlaySessionId": "ps",
+		"MediaSources": []map[string]any{{"Id": "src", "Bitrate": 20_000_000,
+			"MediaStreams": []map[string]any{{"Index": 0, "Type": "Video", "Width": 1920, "Height": 1080}}}}}})
+	q, _ := quality.Lookup("720p")
+	info, err := New(http.DefaultClient, f.URL, "k", false).PlaybackInfo(context.Background(), Auth{Device: "d"}, "item",
+		InfoRequest{Caps: Caps{HLSVideo: []string{"h264"}, HLSAudio: []string{"aac"}}, Quality: q})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Source.Bitrate != 20_000_000 || info.Source.MediaStreams[0].Height != 1080 {
+		t.Fatalf("source %+v", info.Source)
+	}
+	b := f.only(t).Body
+	if b["MaxStreamingBitrate"] != float64(4_128_000) {
+		t.Fatalf("asked for %v", b["MaxStreamingBitrate"])
+	}
+	raw, _ := json.Marshal(b["DeviceProfile"])
+	for _, want := range []string{`"MaxStreamingBitrate":4128000`, `"Property":"Width","Value":"1280"`, `"Property":"Height","Value":"720"`,
+		`"Property":"AudioBitrate","Value":"128000"`, `"Type":"VideoAudio"`} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("%s missing from the profile %s", want, raw)
+		}
+	}
 }
 
 func TestSegmentsNone(t *testing.T) {
@@ -169,7 +202,7 @@ func TestNextEpisode(t *testing.T) {
 
 func TestProfile(t *testing.T) {
 	p := Profile(Caps{DirectContainers: []string{"mp4", "webm"}, DirectVideo: []string{"h264", "vp9"}, DirectAudio: []string{"aac", "opus"},
-		HLSVideo: []string{"h264"}, HLSAudio: []string{"aac", "ac3", "opus"}})
+		HLSVideo: []string{"h264"}, HLSAudio: []string{"aac", "ac3", "opus"}}, quality.Original)
 	raw, _ := json.Marshal(p)
 	var got struct {
 		DirectPlayProfiles  []map[string]any
@@ -192,11 +225,37 @@ func TestProfile(t *testing.T) {
 		t.Fatalf("transcode %v", tp)
 	}
 	// HEVC in HLS: fMP4, so HEVC can be copied.
-	p = Profile(Caps{HLSVideo: []string{"h264", "hevc"}, HLSAudio: []string{"aac", "opus"}})
+	p = Profile(Caps{HLSVideo: []string{"h264", "hevc"}, HLSAudio: []string{"aac", "opus"}}, quality.Original)
 	raw, _ = json.Marshal(p)
 	_ = json.Unmarshal(raw, &got)
 	if tp := got.TranscodingProfiles[0]; tp["Container"] != "mp4" || tp["VideoCodec"] != "h264,hevc" || tp["AudioCodec"] != "aac,opus" {
 		t.Fatalf("fmp4 %v", tp)
+	}
+}
+
+// The phone app lists mkv, dts and truehd: Jellyfin is told it plays an
+// MKV file as it is, with those sounds, so it never remuxes one into HLS.
+func TestProfileMKV(t *testing.T) {
+	p := Profile(Caps{DirectContainers: []string{"mp4", "mkv"}, DirectVideo: []string{"h264", "hevc"},
+		DirectAudio: []string{"aac", "dts", "truehd"}, HLSVideo: []string{"h264", "hevc"}, HLSAudio: []string{"aac", "dts"}}, quality.Original)
+	raw, _ := json.Marshal(p)
+	var got struct {
+		DirectPlayProfiles  []map[string]any
+		TranscodingProfiles []map[string]any
+	}
+	_ = json.Unmarshal(raw, &got)
+	if len(got.DirectPlayProfiles) != 2 {
+		t.Fatalf("direct %v", got.DirectPlayProfiles)
+	}
+	if mp4 := got.DirectPlayProfiles[0]; mp4["AudioCodec"] != "aac" {
+		t.Fatalf("mp4 holds no dts: %v", mp4)
+	}
+	if mkv := got.DirectPlayProfiles[1]; mkv["Container"] != "mkv" || mkv["VideoCodec"] != "h264,hevc" || mkv["AudioCodec"] != "aac,dts,truehd" {
+		t.Fatalf("mkv %v", mkv)
+	}
+	// DTS is never copied into HLS segments.
+	if tp := got.TranscodingProfiles[0]; tp["AudioCodec"] != "aac" {
+		t.Fatalf("transcode %v", tp)
 	}
 }
 

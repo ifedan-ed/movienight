@@ -48,6 +48,14 @@ export function get(url, { fresh = false, ttl = TTL } = {}) {
   return promise;
 }
 
+// peek is a GET answer this tab already has (or is fetching), without
+// asking again; null when there is none. For a nicety that must not cost a
+// request (the player's backdrop while it starts).
+export function peek(url, { ttl = TTL } = {}) {
+  const hit = cache.get(url);
+  return hit && Date.now() - hit.at < ttl ? hit.promise : null;
+}
+
 export function post(url, body = {}) { cache.clear(); return call("POST", url, body); }
 // A POST that only reads (poster back-fill): keeps the page cache.
 export function postRead(url, body = {}) { return call("POST", url, body); }

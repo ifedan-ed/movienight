@@ -97,8 +97,8 @@ export default async function render(root, { query }) {
     if (yours) {
       out.push(h("div.section-label", "Your lists"),
         h("div.lists-grid",
-          specialCard("/collection/watchlist", "Watchlist", `${data.watchlist.count} titles`, data.watchlist.posters, "bookmark"),
-          specialCard("/collection/favorites", "Favorites", `${data.favorites.count} titles`, data.favorites.posters, "heart"),
+          specialCard("/collection/watchlist", "Watchlist", `${data.watchlist.count} ${data.watchlist.count === 1 ? "title" : "titles"}`, data.watchlist.posters, "bookmark"),
+          specialCard("/collection/favorites", "Favorites", `${data.favorites.count} ${data.favorites.count === 1 ? "title" : "titles"}`, data.favorites.posters, "heart"),
           specialCard("/collection/ratings", "Ratings", `${data.ratings.count} rated`, data.ratings.posters, "starFill"),
           ...shown.filter((l) => l.group === "mine").map((l) => listCard(l))));
     } else {

@@ -1,9 +1,10 @@
 // Small DOM and formatting helpers shared by every view.
 
-export const TMDB = "https://image.tmdb.org/t/p/";
-
+// TMDB's pictures come from Movie Night's own store (/img/{size}/{file},
+// server/internal/images), not image.tmdb.org: path is TMDB's ("/abc.jpg"),
+// size one the server serves (w92 ... w1280, h632).
 export function img(path, size = "w342") {
-  return path ? `${TMDB}${size}${path}` : "";
+  return path ? `/img/${size}${path}` : "";
 }
 
 // h("a.card", {href: "/x", onclick: fn}, child, "text", [more])
@@ -110,6 +111,9 @@ const P = {
   gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
   skipNext: '<path d="M5 5.5v13l9.5-6.5z" fill="currentColor" stroke="none"/><path d="M18 5.5v13" stroke-width="2.6"/>',
   monitor: '<rect x="3" y="4" width="18" height="12.5" rx="2.5"/><path d="M8.5 20h7M12 16.5V20"/>',
+  lock: '<rect x="4.5" y="10.5" width="15" height="10.5" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/>',
+  backspace: '<path d="M21 5H9l-6 7 6 7h12z"/><path d="m12.5 9.5 5 5M17.5 9.5l-5 5"/>',
+  swap: '<path d="M7 4 3 8l4 4"/><path d="M3 8h13a5 5 0 0 1 5 5"/><path d="m17 20 4-4-4-4"/><path d="M21 16H8a5 5 0 0 1-5-5"/>',
 };
 
 export function icon(name, cls = "") {

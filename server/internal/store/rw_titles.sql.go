@@ -128,7 +128,7 @@ func (q *Queries) TitleTMDBByIMDb(ctx context.Context, arg TitleTMDBByIMDbParams
 
 const titlesByKeys = `-- name: TitlesByKeys :many
 
-SELECT key, media_type, tmdb_id, title, original_title, year, release_date, poster_path, backdrop_path, overview, genres_json, runtime, vote_average, vote_count, imdb_id, detailed, fetched_at FROM titles WHERE key = ANY($1::text[])
+SELECT key, media_type, tmdb_id, title, original_title, year, release_date, poster_path, backdrop_path, overview, genres_json, runtime, vote_average, vote_count, imdb_id, detailed, fetched_at, min_age, ages_read FROM titles WHERE key = ANY($1::text[])
 `
 
 // The title cache (titles): TMDB's metadata for every title Movie Night has
@@ -162,6 +162,8 @@ func (q *Queries) TitlesByKeys(ctx context.Context, keys []string) ([]Title, err
 			&i.ImdbID,
 			&i.Detailed,
 			&i.FetchedAt,
+			&i.MinAge,
+			&i.AgesRead,
 		); err != nil {
 			return nil, err
 		}
@@ -176,14 +178,15 @@ func (q *Queries) TitlesByKeys(ctx context.Context, keys []string) ([]Title, err
 const upsertTitles = `-- name: UpsertTitles :exec
 INSERT INTO titles AS t (key, media_type, tmdb_id, title, original_title, year, release_date, poster_path,
                          backdrop_path, overview, genres_json, runtime, vote_average, vote_count, imdb_id,
-                         detailed, fetched_at)
+                         detailed, fetched_at, min_age, ages_read)
 SELECT r.key, r.media_type, r.tmdb_id, r.title, r.original_title, r.year, r.release_date, r.poster_path,
        r.backdrop_path, r.overview, r.genres_json, r.runtime, r.vote_average, r.vote_count, r.imdb_id,
-       r.detailed, now()
+       r.detailed, now(), r.min_age, coalesce(r.ages_read, false)
 FROM jsonb_to_recordset($1::jsonb) AS r(
     key text, media_type text, tmdb_id integer, title text, original_title text, year integer,
     release_date text, poster_path text, backdrop_path text, overview text, genres_json text,
-    runtime integer, vote_average double precision, vote_count integer, imdb_id text, detailed boolean)
+    runtime integer, vote_average double precision, vote_count integer, imdb_id text, detailed boolean,
+    min_age smallint, ages_read boolean)
 ORDER BY r.key
 ON CONFLICT (key) DO UPDATE SET
     title          = COALESCE(NULLIF(excluded.title, ''), t.title),
@@ -199,6 +202,10 @@ ON CONFLICT (key) DO UPDATE SET
     vote_count     = COALESCE(excluded.vote_count, t.vote_count),
     imdb_id        = COALESCE(excluded.imdb_id, t.imdb_id),
     detailed       = t.detailed OR excluded.detailed,
+    -- The age rating is replaced only by a write that read one (a details
+    -- call); a list page's row carries none and keeps what is stored.
+    min_age        = CASE WHEN excluded.ages_read THEN excluded.min_age ELSE t.min_age END,
+    ages_read      = t.ages_read OR excluded.ages_read,
     fetched_at     = CASE WHEN excluded.detailed OR NOT t.detailed THEN excluded.fetched_at ELSE t.fetched_at END
 `
 
@@ -212,7 +219,8 @@ ON CONFLICT (key) DO UPDATE SET
 // field the new row lacks keeps the stored value (COALESCE), an empty title
 // keeps the stored name, `detailed` once true stays true, and fetched_at
 // moves only for a detailed write or a list-sourced row (the worker's
-// refresh keys off fetched_at of detailed rows).
+// refresh keys off fetched_at of detailed rows). min_age and ages_read:
+// below.
 func (q *Queries) UpsertTitles(ctx context.Context, rows []byte) error {
 	_, err := q.db.Exec(ctx, upsertTitles, rows)
 	return err

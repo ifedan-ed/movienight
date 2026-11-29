@@ -1,3 +1,15 @@
+// Package stream is the in-browser player's media proxy: the bytes of one
+// Jellyfin item or one library file (the file itself, HLS playlists and
+// segments, subtitle tracks and embedded fonts) passed through Movie Night,
+// from Jellyfin or from the media service, so the browser never holds a
+// Jellyfin key or the media service's secret. With MEDIA_PUBLIC_URL set, a
+// library file's bytes skip the proxy instead: the browser fetches them
+// from the media service's own public route (LibraryPrefix), on the same
+// kind of ticket, and only Jellyfin plays pass through here.
+//
+// Every request carries a ticket in its path (package ticket). The proxy
+// checks the signature and the expiry and nothing else: no session cookie,
+// no database read, so a segment costs one HMAC and one upstream request.
 package stream
 
 import (
@@ -17,6 +29,8 @@ import (
 	"movienight/server/internal/apierr"
 	"movienight/server/internal/clients"
 	"movienight/server/internal/media/mediaclient"
+	"movienight/server/internal/media/protocol"
+	"movienight/server/internal/ticket"
 )
 
 // Route is the proxy's address pattern; the player's URLs are built from
@@ -66,7 +80,7 @@ func NewClient() *http.Client {
 
 // Proxy serves Route.
 type Proxy struct {
-	signer *Signer
+	signer *ticket.Signer
 	client *http.Client
 	base   *url.URL // Jellyfin; nil when there is none
 	apiKey string
@@ -82,7 +96,7 @@ type Proxy struct {
 // one item's media source, in Jellyfin's play session the person's own
 // PlaybackInfo made. media is the media service (nil for none), reached
 // the same way for a library file's ticket (library.go).
-func NewProxy(signer *Signer, client *http.Client, base, apiKey string, media *mediaclient.Client, log *slog.Logger) (*Proxy, error) {
+func NewProxy(signer *ticket.Signer, client *http.Client, base, apiKey string, media *mediaclient.Client, log *slog.Logger) (*Proxy, error) {
 	p := &Proxy{signer: signer, client: client, apiKey: apiKey, media: media, log: log}
 	if base != "" {
 		u, err := url.Parse(strings.TrimRight(base, "/"))
@@ -121,7 +135,7 @@ var (
 // target maps a path under the ticket to Jellyfin's address for it. Only
 // these shapes exist; anything else is a 404, so the install's key can
 // reach nothing but the ticket's item.
-func (p *Proxy) target(c Claims, rel string, query url.Values) (*url.URL, kind, bool) {
+func (p *Proxy) target(c ticket.Claims, rel string, query url.Values) (*url.URL, kind, bool) {
 	u := *p.base
 	pinnedQuery := func(q url.Values) string {
 		q.Set("MediaSourceId", c.Source)
@@ -240,6 +254,16 @@ func (p *Proxy) pass(w http.ResponseWriter, r *http.Request, resp *http.Response
 			h.Set(name, v)
 		}
 	}
+	// An attachment's type is the video file maker's: only a font type
+	// passes, anything else goes out as bytes no browser renders, so an
+	// HTML "font" can't become a page on this site.
+	if k == kindAttachment {
+		h.Set("Content-Type", protocol.SafeFontType(resp.Header.Get("Content-Type")))
+	}
+	// Media bytes are never a page: no type sniffing, and opened on their
+	// own they run in a sandbox with no script and no origin.
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", "sandbox")
 	if k == kindFile || k == kindPlaylist {
 		h.Set("Cache-Control", "private, no-store")
 	} else {
@@ -304,20 +328,23 @@ func (d *deadlineWriter) Write(b []byte) (int, error) {
 // The player's addresses (built here, next to the routes that serve them)
 // ---------------------------------------------------------------------------
 
+// The builders below take the prefix the addresses start with: Prefix for
+// a Jellyfin play, LibraryPrefix for a library one.
+
 // FileURL is the original file under a ticket. ext is the file's container
 // ("mp4"), so the browser sees a sensible name.
-func FileURL(ticket, container string) string {
+func FileURL(prefix, tk, container string) string {
 	ext, _, _ := strings.Cut(container, ",")
 	if !extRe.MatchString(ext) {
-		return Prefix + ticket + "/stream"
+		return prefix + tk + "/stream"
 	}
-	return Prefix + ticket + "/stream." + strings.ToLower(ext)
+	return prefix + tk + "/stream." + strings.ToLower(ext)
 }
 
 // HLSURL is the proxy's address for Jellyfin's TranscodingUrl: the same
 // playlist under the ticket, with the key and the pinned values taken out
 // of its query (the proxy puts the pinned ones back from the ticket).
-func HLSURL(ticket, transcodingURL, item string) (string, error) {
+func HLSURL(tk, transcodingURL, item string) (string, error) {
 	u, err := url.Parse(transcodingURL)
 	if err != nil {
 		return "", err
@@ -327,16 +354,16 @@ func HLSURL(ticket, transcodingURL, item string) (string, error) {
 		return "", errOutside
 	}
 	q := cleanQuery(u.Query(), true)
-	return Prefix + ticket + "/" + rel + "?" + q.Encode(), nil
+	return Prefix + tk + "/" + rel + "?" + q.Encode(), nil
 }
 
 // SubtitleURL is one subtitle track under a ticket, as WebVTT ("vtt") or
 // as the original ASS/SSA ("ass").
-func SubtitleURL(ticket string, index int, format string) string {
-	return Prefix + ticket + "/subtitles/" + strconv.Itoa(index) + "." + format
+func SubtitleURL(prefix, tk string, index int, format string) string {
+	return prefix + tk + "/subtitles/" + strconv.Itoa(index) + "." + format
 }
 
 // AttachmentURL is one embedded file (a font) under a ticket.
-func AttachmentURL(ticket string, index int) string {
-	return Prefix + ticket + "/attachments/" + strconv.Itoa(index)
+func AttachmentURL(prefix, tk string, index int) string {
+	return prefix + tk + "/attachments/" + strconv.Itoa(index)
 }

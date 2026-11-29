@@ -1,5 +1,6 @@
 // Package title is a title's page and everything done on it: details,
-// live request status, scores, related titles, the Seerr request, the
+// live request status, scores, related titles, the request (Radarr or
+// Sonarr, package arr), the
 // person's watchlist, watches, rating and favourite, the lists it is in,
 // and its seasons and episodes (ticks, hearts, ratings).
 //
@@ -26,7 +27,6 @@ import (
 	"movienight/server/internal/store"
 	"movienight/server/internal/titles"
 	"movienight/server/internal/tmdbcache"
-	"movienight/server/internal/userstate"
 )
 
 // RecsTTL is how long a title's TMDB recommendations are kept (the Home
@@ -76,6 +76,7 @@ func Register(d *rw.Deps) {
 	d.Limit("IdsIn", "ids", rw.BatchItems)
 	d.Limit("EpisodesIn", "episodes", rw.BatchItems)
 	d.Limit("RequestIn", "seasons", rw.BatchItems)
+	d.Limit("RequestIn", "episodes", rw.BatchItems)
 }
 
 func op(id, method, path, summary string, desc ...string) huma.Operation {
@@ -114,8 +115,8 @@ func (t *Title) register() {
 		})
 
 	huma.Register(a, op("get_status_api_v1_title__media___tmdb_id__status_get", http.MethodGet, "/status", "Get Status",
-		"Fresh request and download state, for the polling request button. Seerr's record is shared\n"+
-			"by every poller for a few seconds (one call per title per window)."),
+		"Fresh request and download state, for the polling request button. Radarr's or Sonarr's\n"+
+			"answer is shared by every poller for a few seconds (one read per title per window)."),
 		func(ctx context.Context, in *TitleIn) (*rw.Body[schema.TitleState], error) {
 			u, err := t.user(ctx)
 			if err != nil {
@@ -157,7 +158,7 @@ func (t *Title) register() {
 		})
 
 	huma.Register(a, op("request_title_api_v1_title__media___tmdb_id__request_post", http.MethodPost, "/request", "Request Title",
-		"Send the request to Seerr as this person. A 409 from Seerr (it already\nhas one) is not an error: the button moves to that request's status.\nShows can ask for some seasons only."),
+		"Add the title to Radarr (a film) or Sonarr (a show) and search for it,\nkept as this profile's request. One they want already is not an error\n(already): the button moves to its status. Shows can ask for some\nseasons, some single episodes (season and episode, as the season page\nnumbers them), or both; neither is the whole show. A show Sonarr has\ngets those seasons and episodes added; an episode Sonarr wants or has\nalready is no new request."),
 		func(ctx context.Context, in *struct {
 			TitleIn
 			Body *schema.RequestIn `required:"false"`
@@ -166,39 +167,30 @@ func (t *Title) register() {
 			if err != nil {
 				return nil, err
 			}
-			var seasons []int
-			if in.Media == "tv" && in.Body != nil {
-				seasons = in.Body.Seasons
+			ask, err := requestAsk(in.Media, in.Body)
+			if err != nil {
+				return nil, err
 			}
-			for _, n := range seasons {
-				// Huma cannot bound an array's items by tag; checked here.
-				if n < 0 || n > 2147483647 {
-					return nil, rw.Err(http.StatusUnprocessableEntity, "Seasons: Input should be greater than or equal to 0.")
-				}
+			if u.IsKid {
+				return t.kidRequest(ctx, u, in.Media, in.TMDBID, ask)
 			}
-			already, dry, err := t.createRequest(ctx, u, in.Media, in.TMDBID, seasons)
+			res, err := t.d.Request(ctx, u.ID, nil, in.Media, in.TMDBID, ask)
 			if err != nil {
 				return nil, t.d.Fail(ctx, err)
 			}
-			// The new request shows at once: Seerr's record is read afresh
-			// and put into the shared map every card reads.
-			t.d.Cache.Forget(ctx, seerrInfoKey(in.Media, in.TMDBID))
-			info := t.seerrInfo(ctx, in.Media, in.TMDBID)
-			t.d.State.Seerr().Put(ctx, userstate.Key{Media: in.Media, ID: in.TMDBID}, info)
-			st, err := t.d.State.LoadKeys(ctx, u, []userstate.Key{{Media: in.Media, ID: in.TMDBID}})
+			// Add wrote the new status into the shared map and forgot the
+			// live reads, so these reads are Radarr's or Sonarr's answer now.
+			state, err := t.liveState(ctx, u, in.Media, in.TMDBID)
 			if err != nil {
 				return nil, t.d.Fail(ctx, err)
 			}
-			state := t.withSeerr(st.Of(in.Media, in.TMDBID), info)
-			switch {
-			case dry:
+			out := schema.RequestOut{Ok: true, Already: res.Already, State: state}
+			if res.DryRun {
 				s := "dry_run"
-				state.Request = &s
-			case state.Request == nil && !state.InLibrary:
-				s := "pending" // Seerr has the request but hasn't indexed it yet
-				state.Request = &s
+				out.State.Request = &s
 			}
-			return rw.Out(schema.RequestOut{Ok: true, Already: already, State: state}), nil
+			out.Episodes = t.askedEpisodes(ctx, u, in.TMDBID, ask.Episodes, res.DryRun)
+			return rw.Out(out), nil
 		})
 
 	// The person's marks: each one statement (title_marks.sql).

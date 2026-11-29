@@ -25,7 +25,9 @@ self.addEventListener("fetch", (event) => {
   const req = event.request;
   if (req.method !== "GET") return;
   const url = new URL(req.url);
-  if (url.origin !== self.location.origin) return; // posters: the browser's own cache
+  if (url.origin !== self.location.origin) return;
+  // TMDB's pictures (/img/) are left to the browser's own cache: the server
+  // marks them immutable for a year, and a copy here would only double them.
   if (url.pathname.startsWith("/api/")) return;     // always live
   if (req.mode === "navigate") {
     event.respondWith(fetch(req).then((r) => keep(new Request("/"), r)).catch(async () => (await caches.match("/")) || Response.error()));

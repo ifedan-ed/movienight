@@ -8,7 +8,7 @@ hide: [navigation, toc]
 # Movie Night
 
 A self-hosted movie and TV tracker that plays your own films and shows.
-Watch history, ratings, lists, requests and "what's next", on the web, iPhone, Android, Kodi and Jellyfin.
+Watch history, ratings, lists, requests and "what's next", on the web, iPhone, Android, Android TV, Kodi and Jellyfin.
 
 [Self-host it](self-hosting.md){ .md-button .md-button--primary } [View on GitHub](https://github.com/ifedan-ed/movienight){ .md-button }
 </div>
@@ -48,13 +48,17 @@ Watch history, ratings, lists, requests and "what's next", on the web, iPhone, A
 
     Library sync, Jellyfin plays added to your history, ticks sent back, and a plugin for progress from any Jellyfin app.
 
--   Play anywhere
+-   In step with Jellyfin
 
-    VLC, Infuse, Outplayer, nPlayer, VidHub, SenPlayer, Swiftfin, Streamyfin or your own player link, with subtitles.
+    Watch in Movie Night, Jellyfin, Infuse or Kodi: each knows where you stopped and what you finished.
 
 -   Requests
 
-    Ask for a film or show through Seerr (optional) and follow it from waiting to available.
+    Ask for a film, a show, a season or single episodes through Radarr and Sonarr (optional) and follow it from requested to downloading to available.
+
+-   Apps for every screen
+
+    A native iPhone app with notifications, an Android app, and a native Android TV app with its own search keyboard and Up next.
 
 -   Private
 
@@ -68,9 +72,9 @@ Watch history, ratings, lists, requests and "what's next", on the web, iPhone, A
 
 ![How Movie Night fits together](images/architecture.svg)
 
-Movie Night is one Docker Compose stack behind your own reverse proxy: a small Go server (an `api` that serves, a `worker` that runs the background jobs and a `media` service that scans and plays your files with ffmpeg, from one image), Postgres for everyone's data, Meilisearch for search and Valkey for shared caches and queues. Titles and artwork come from [TMDB](https://www.themoviedb.org/) (a free API key), and your films and shows from your own folders, or from a Jellyfin server. Seerr, MDBList, an OpenAI-compatible AI endpoint and SMTP are optional.
+Movie Night is one Docker Compose stack behind your own reverse proxy: a small Go server (an `api` that serves, a `worker` that runs the background jobs and a `media` service that scans and plays your files with ffmpeg, from one image), Postgres for everyone's data, Meilisearch for search and Valkey for shared caches and queues. Titles and artwork come from [TMDB](https://www.themoviedb.org/) (a free API key), and your films and shows from your own folders, or from a Jellyfin server. Radarr and Sonarr, MDBList, an OpenAI-compatible AI endpoint and SMTP are optional.
 
-People sign in with a username and password you give them, with your OIDC provider (Authentik, Keycloak, Pocket ID, ...), or either, on the website and in the phone app. The Kodi add-on and Jellyfin plugin use their own device tokens. Each person's days and digest weeks follow the time zone their browser or phone reports, or one they pick in Profile.
+People sign in with a username and password you give them, with your OIDC provider (Authentik, Keycloak, Pocket ID, ...), or either, on the website and in the phone apps; a TV signs in with a code. The Kodi add-on and Jellyfin plugin use their own device tokens. Each person's days and digest weeks follow the time zone their browser or phone reports, or one they pick in Profile.
 
 !!! note "A watch diary, not a media source"
     Movie Night does not host, provide, download or index films or television for anyone else. It keeps what you and your people enter, and plays only files you already have: your own folders, or a Jellyfin server you control.

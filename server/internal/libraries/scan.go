@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -76,21 +77,62 @@ func (s *Service) ScanAll(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// A library being scanned already (Scan now) is not a failure here:
+	// that scan is this one's work.
+	_, err = s.scanEach(ctx, ids)
+	return err
+}
+
+// ScanFor scans every library of these kinds ("movies", "shows") and
+// these libraries, each once, one after another: what the worker does when
+// Radarr or Sonarr has imported a file (package arrimports). busy is the
+// libraries that were being scanned already (Scan now, or the schedule):
+// that scan may have walked past the new file, so the caller asks for them
+// again rather than counting them done. A library removed since it was
+// asked for is skipped.
+func (s *Service) ScanFor(ctx context.Context, kinds []string, ids []int32) (busy []int32, err error) {
+	if !s.Enabled() {
+		return nil, errOff
+	}
+	all := slices.Clone(ids)
+	for _, kind := range kinds {
+		of, err := s.q.MediaLibraryIDsOfKind(ctx, kind)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, of...)
+	}
+	known, err := s.q.MediaLibraryIDs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(all)
+	all = slices.DeleteFunc(slices.Compact(all), func(id int32) bool { return !slices.Contains(known, id) })
+	return s.scanEach(ctx, all)
+}
+
+// scanEach scans these libraries one after another, each under its lock. A
+// library being scanned already is skipped and returned as busy, not as a
+// failure; the others' failures are named in the error.
+func (s *Service) scanEach(ctx context.Context, ids []int32) (busy []int32, err error) {
 	var failed []string
 	for _, id := range ids {
 		res, err := s.ScanLocked(ctx, id)
 		s.logScan(ctx, id, res, err)
-		if err != nil {
+		switch {
+		case errors.Is(err, errBusy):
+			busy = append(busy, id)
+		case err != nil:
 			if ctx.Err() != nil {
-				return ctx.Err()
+				return busy, ctx.Err()
 			}
 			failed = append(failed, strconv.Itoa(int(id)))
 		}
 	}
 	if len(failed) > 0 {
-		return fmt.Errorf("libraries %s could not be scanned", strings.Join(failed, ", "))
+		return busy, fmt.Errorf("libraries %s could not be scanned", strings.Join(failed, ", "))
 	}
-	return nil
+	return busy, nil
 }
 
 func (s *Service) logScan(ctx context.Context, id int32, res Result, err error) {

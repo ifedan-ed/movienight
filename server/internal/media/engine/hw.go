@@ -6,6 +6,8 @@ import (
 	"os"
 	"slices"
 	"time"
+
+	"movienight/server/internal/media/plan"
 )
 
 // DefaultRenderNode is the GPU device VAAPI and QSV use unless
@@ -39,11 +41,19 @@ func CheckHW(ctx context.Context, ffmpeg string, hw HW) error {
 		filter = "format=nv12,hwupload=extra_hw_frames=64"
 	}
 	args = append(args, "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25:duration=0.2", "-vf", filter)
-	args = append(args, videoEncoder(hw)...)
-	args = append(args, "-frames:v", "1", "-f", "null", "-")
 	e := &Engine{cfg: Config{FFmpeg: ffmpeg}}
-	if err := e.ffmpeg(ctx, args...); err != nil {
-		return fmt.Errorf("MEDIA_HWACCEL is %s but a test encode failed: %w", hw.Kind, err)
+	// Both rate controls: a Quality preset switches VAAPI and QSV to VBR,
+	// which a driver may lack while it does constant quality; better said
+	// at start than when someone picks 720p.
+	for _, capped := range []bool{false, true} {
+		t := targetOf(plan.Plan{})
+		if capped {
+			t.videoRate = 1_000_000
+		}
+		run := append(append(slices.Clone(args), videoEncoder(hw, t, capped)...), "-frames:v", "1", "-f", "null", "-")
+		if err := e.ffmpeg(ctx, run...); err != nil {
+			return fmt.Errorf("MEDIA_HWACCEL is %s but a test encode failed: %w", hw.Kind, err)
+		}
 	}
 	return nil
 }

@@ -30,8 +30,9 @@ func parseInt(s string) (int64, error) { return strconv.ParseInt(strings.TrimSpa
 // web/static/, served from WEB_DIR unchanged, so the website and this server
 // can be updated independently and the Python and Go serve the same files.
 type Shell struct {
-	page   []byte
-	static string
+	page      []byte
+	static    string
+	workerCSP string // WorkerCSP for this install's media origin
 }
 
 // LoadShell reads index.html once and fills in its values: {{ v }} (the
@@ -41,7 +42,10 @@ type Shell struct {
 // without ERROR_REPORTS_WEB_DSN never loads the SDK). Any other {{ left
 // over means index.html changed in a way this code does not know, so
 // startup stops rather than serving a broken page.
-func LoadShell(webDir, jellyfinPublic string, errorReports bool) (*Shell, error) {
+//
+// mediaOrigin is the media service's public origin (MEDIA_PUBLIC_URL), ""
+// for none: the styled-subtitle worker fetches from it (WorkerCSP).
+func LoadShell(webDir, jellyfinPublic, mediaOrigin string, errorReports bool) (*Shell, error) {
 	static := filepath.Join(webDir, "static")
 	raw, err := os.ReadFile(filepath.Join(webDir, "index.html"))
 	if err != nil {
@@ -65,7 +69,7 @@ func LoadShell(webDir, jellyfinPublic string, errorReports bool) (*Shell, error)
 	if strings.Contains(page, "{{") || strings.Contains(page, "{%") {
 		return nil, errors.New("WEB_DIR/index.html has template code this server does not fill in")
 	}
-	return &Shell{page: []byte(page), static: static}, nil
+	return &Shell{page: []byte(page), static: static, workerCSP: WorkerCSP(mediaOrigin)}, nil
 }
 
 // assetVersion changes whenever a static file changes: the first 10 hex
@@ -115,9 +119,17 @@ func assetVersion(static string) (string, error) {
 // glue code with new Function, so it needs 'unsafe-eval' and
 // 'wasm-unsafe-eval'. A worker runs under the policy its own script is
 // served with, so the allowance stays inside that worker: no page of the
-// site may evaluate strings.
-const WorkerCSP = "default-src 'self'; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'; connect-src 'self'; " +
-	"font-src 'self'; object-src 'none'; base-uri 'none'"
+// site may evaluate strings. The worker itself fetches the ASS track and
+// the file's fonts, so with a media origin (MEDIA_PUBLIC_URL; "" for none)
+// its connect-src allows that too.
+func WorkerCSP(mediaOrigin string) string {
+	connect := "'self'"
+	if mediaOrigin != "" {
+		connect += " " + mediaOrigin
+	}
+	return "default-src 'self'; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'; connect-src " + connect + "; " +
+		"font-src 'self'; object-src 'none'; base-uri 'none'"
+}
 
 var jassubWorker = regexp.MustCompile(`^vendor/jassub-[0-9.]+/jassub-worker\.js$`)
 
@@ -132,7 +144,7 @@ func (s *Shell) Static() http.Handler {
 			return
 		}
 		if jassubWorker.MatchString(strings.TrimPrefix(r.URL.Path, "/static/")) {
-			w.Header().Set("Content-Security-Policy", WorkerCSP)
+			w.Header().Set("Content-Security-Policy", s.workerCSP)
 		}
 		w.Header().Set("Cache-Control", "no-cache")
 		files.ServeHTTP(w, r)

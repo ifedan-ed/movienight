@@ -1,25 +1,46 @@
 /* Movie Night's own player (js/player/player.js), loaded with the first play.
-   The site's own colours and type (app.css tokens) on a black stage: soft
-   scrims top and bottom, a slim seek bar that grows under the pointer,
-   round glass buttons of one size, popovers on a computer and sheets on a
-   phone. Everything hides after a few still seconds, the cursor too. */
+   Kodi's Estuary on the site's own colours and type (app.css tokens): a
+   clock and the end time at the top, a dark band at the bottom with what is
+   playing, a flat seek bar between the time played and the length, and a
+   row of flat buttons that fill with the accent under the pointer or the
+   keyboard. Menus are panels with a heading and highlighted rows (popovers
+   on a computer, sheets on a phone). Everything hides after a few still
+   seconds, the cursor too. */
 .pl, .pl-wait, .pl-fail {
   position: fixed; inset: 0; z-index: 50; background: #000; color: #fff;
-  font: 500 15px/1.35 var(--font); user-select: none; -webkit-user-select: none;
+  font: 400 15px/1.35 var(--font); user-select: none; -webkit-user-select: none;
   --pl-ease: cubic-bezier(.2, .7, .2, 1);
-  --pl-glass: rgba(16, 18, 24, .62);
-  --pl-panel: rgba(20, 23, 31, .94);
-  --pl-pad: clamp(14px, 2.6vw, 32px);
+  --pl-panel: rgba(16, 19, 26, .97);
+  --pl-band: rgba(10, 12, 17, .86);
+  --pl-pad: clamp(14px, 3vw, 40px);
+  --pl-bar-h: 172px; /* the band's height, which the subtitles and Skip clear */
 }
+
+/* Before the watch answer: the title's backdrop, dimmed, and a quiet ring. */
 .pl-wait, .pl-fail { display: grid; place-items: center; align-content: center; gap: 16px; text-align: center; padding: 24px; }
-.pl-wait .spin { width: 44px; height: 44px; border-width: 3px; color: var(--accent); border-right-color: transparent; }
+.pl-wait-art {
+  position: absolute; inset: 0; background: #000 center / cover no-repeat; opacity: .38; transform: scale(1.03);
+  filter: blur(2px) saturate(.9); animation: pl-fade .6s var(--pl-ease);
+}
+.pl-wait::after {
+  content: ""; position: absolute; inset: 0;
+  background: radial-gradient(70% 60% at 50% 50%, transparent, rgba(0, 0, 0, .7));
+}
+.pl-wait-in { position: relative; z-index: 1; display: grid; justify-items: center; gap: 18px; }
+.pl-wait-title { font-size: clamp(18px, 2.2vw, 26px); font-weight: 500; color: rgba(255, 255, 255, .9); text-shadow: 0 2px 12px rgba(0, 0, 0, .6); }
+.pl-ring, .pl-spin {
+  width: 46px; height: 46px; border-radius: 50%; border: 2.5px solid rgba(255, 255, 255, .14); border-top-color: var(--accent);
+  animation: spin 1s linear infinite;
+}
 .pl-fail p { margin: 0; font-size: 17px; color: var(--text-2); max-width: 420px; }
 .pl-fail .btn { width: auto; }
 .pl { outline: none; overflow: hidden; }
 /* Hidden controls take the cursor with them. */
 .pl.idle, .pl.idle * { cursor: none !important; }
 
-.pl-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; transition: transform .25s var(--pl-ease); }
+/* touch-action: a double tap on a side jumps 10 s (player.js tap), so the
+   browser must not zoom on it. */
+.pl-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; transition: transform .25s var(--pl-ease); touch-action: manipulation; }
 .pl[data-picture="fill"] .pl-video { object-fit: cover; }
 .pl[data-picture="stretch"] .pl-video { object-fit: fill; }
 .pl[data-picture="zoom-110"] .pl-video { transform: scale(1.1); }
@@ -29,81 +50,78 @@
    canvas places and sizes itself to the picture. */
 .pl .JASSUB { position: absolute !important; inset: 0; z-index: 1; pointer-events: none; }
 
-/* Subtitles: drawn here, moved up while the controls show. */
+/* Subtitles: drawn here, moved up over the band while it shows. */
 .pl-subs {
   position: absolute; left: 4%; right: 4%; bottom: calc(6% + var(--safe-b)); z-index: 3; pointer-events: none;
   display: flex; flex-direction: column; align-items: center; gap: .2em; text-align: center;
-  font-size: calc(clamp(17px, 3.6vmin, 44px) * var(--sub-scale, 1)); font-weight: 650; line-height: 1.25;
+  font-size: calc(clamp(17px, 3.6vmin, 44px) * var(--sub-scale, 1)); font-weight: 600; line-height: 1.25;
   transition: bottom .3s var(--pl-ease);
 }
 .pl-cue {
-  max-width: 100%; padding: .08em .4em; border-radius: .2em; background: rgba(0, 0, 0, .55);
+  max-width: 100%; padding: .08em .4em; border-radius: .15em; background: rgba(0, 0, 0, .5);
   text-shadow: 0 0 .12em #000, 0 0 .12em #000; white-space: pre-line;
 }
-.pl:not(.idle) .pl-subs { bottom: calc(124px + var(--safe-b)); }
+.pl:not(.idle) .pl-subs { bottom: calc(var(--pl-bar-h) + 14px + var(--safe-b)); }
 
-/* The scrims: a soft fall of black behind the title and behind the bar,
-   eased so it has no visible edge. */
+/* The scrims: a soft fall of black behind the clock, and the band's dark
+   ground, eased so neither has a visible edge. */
 .pl-scrim { position: absolute; left: 0; right: 0; z-index: 2; pointer-events: none; transition: opacity .35s var(--pl-ease); }
 .pl-scrim.top {
-  top: 0; height: max(150px, 24%);
-  background: linear-gradient(to bottom, rgba(0, 0, 0, .78), rgba(0, 0, 0, .5) 35%, rgba(0, 0, 0, .16) 70%, transparent);
+  top: 0; height: max(130px, 20%);
+  background: linear-gradient(to bottom, rgba(0, 0, 0, .72), rgba(0, 0, 0, .35) 50%, transparent);
 }
 .pl-scrim.bottom {
-  bottom: 0; height: max(210px, 34%);
-  background: linear-gradient(to top, rgba(0, 0, 0, .9), rgba(0, 0, 0, .64) 30%, rgba(0, 0, 0, .22) 66%, transparent);
+  bottom: 0; height: calc(var(--pl-bar-h) + 120px + var(--safe-b));
+  background: linear-gradient(to top, var(--pl-band) 0, var(--pl-band) calc(var(--pl-bar-h) - 30px), rgba(10, 12, 17, .5) calc(var(--pl-bar-h) + 30px), transparent);
 }
 .pl-top, .pl-bar, .pl-center, .pl-skip, .pl-next { transition: opacity .3s var(--pl-ease), transform .3s var(--pl-ease); }
 .pl.idle .pl-scrim, .pl.idle .pl-top, .pl.idle .pl-bar, .pl.idle .pl-center { opacity: 0; pointer-events: none; }
 .pl.idle .pl-top { transform: translateY(-8px); }
-.pl.idle .pl-bar { transform: translateY(8px); }
+.pl.idle .pl-bar { transform: translateY(12px); }
 
-/* Buttons: one size, round, a glass light under the pointer. */
+/* Buttons: flat squares with soft corners that fill with the accent under
+   the pointer or the keyboard, as Estuary's focused button does. */
 .pl-btn {
-  width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; color: #fff; flex: none;
-  transition: background-color .15s, transform .15s var(--pl-ease), color .15s;
+  width: 44px; height: 44px; border-radius: 8px; display: grid; place-items: center; color: rgba(255, 255, 255, .92); flex: none;
+  transition: background-color .12s, color .12s, transform .15s var(--pl-ease);
 }
-.pl-btn svg.i { width: 24px; height: 24px; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .35)); }
-@media (hover: hover) { .pl-btn:hover { background: rgba(255, 255, 255, .14); } }
-.pl-btn:active { transform: scale(.92); }
-.pl-btn[aria-expanded="true"] { background: rgba(255, 255, 255, .18); color: var(--accent); }
-.pl-btn:focus-visible, .pl-mi:focus-visible, .pl-chip:focus-visible, .pl-sb:focus-visible, .pl-reset:focus-visible,
-.pl-skip:focus-visible, .pl-next-btn:focus-visible, .pl-vol:focus-visible {
-  outline: 2px solid var(--accent); outline-offset: 2px;
+.pl-btn svg.i { width: 24px; height: 24px; }
+@media (hover: hover) { .pl-btn:hover { background: var(--accent); color: var(--accent-ink); } }
+.pl-btn:active { transform: scale(.94); }
+.pl-btn[aria-expanded="true"] { background: var(--accent); color: var(--accent-ink); }
+.pl-btn:focus-visible { outline: none; background: var(--accent); color: var(--accent-ink); }
+.pl-mi:focus-visible, .pl-chip:focus-visible, .pl-sb:focus-visible, .pl-reset:focus-visible, .pl-skip:focus-visible,
+.pl-next-btn:focus-visible, .pl-vol:focus-visible, .pl-dlg-row:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 1px;
 }
-.pl-seek:focus-visible ~ .pl-knob, .pl-seekwrap:has(.pl-seek:focus-visible) .pl-knob { box-shadow: 0 0 0 3px var(--accent); }
+.pl-seekwrap:has(.pl-seek:focus-visible) .pl-knob { transform: scale(1); box-shadow: 0 0 0 3px var(--accent); }
 
-/* The top: back, and the title with the episode under it. */
+/* The top: Back on the left; the clock and when it ends on the right. */
 .pl-top {
-  position: absolute; z-index: 4; top: 0; left: 0; right: 0; display: flex; align-items: center; gap: 10px;
+  position: absolute; z-index: 4; top: 0; left: 0; right: 0; display: flex; align-items: center; justify-content: space-between; gap: 10px;
   padding: calc(var(--safe-t) + 12px) var(--pl-pad) 12px calc(var(--pl-pad) - 8px);
 }
-.pl-heading { min-width: 0; display: grid; gap: 1px; text-shadow: 0 1px 8px rgba(0, 0, 0, .5); }
-.pl-title { font-size: clamp(17px, 1.6vw, 21px); font-weight: 800; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pl-sub { font-size: 14px; font-weight: 600; color: rgba(255, 255, 255, .72); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pl-when { display: grid; justify-items: end; gap: 1px; text-shadow: 0 1px 8px rgba(0, 0, 0, .6); font-variant-numeric: tabular-nums; }
+.pl-clock { font-size: clamp(22px, 2.4vw, 30px); font-weight: 300; letter-spacing: .01em; line-height: 1.1; }
+.pl-ends { font-size: 13.5px; color: rgba(255, 255, 255, .7); }
 
-/* The middle: play or pause (and ±10 s on a phone), and the spinner. */
+/* The middle: play when paused (and ±10 s on a phone), and the spinner. */
 .pl-center {
   position: absolute; z-index: 4; left: 50%; top: 50%; transform: translate(-50%, -50%);
   display: flex; align-items: center; gap: clamp(28px, 8vw, 56px); pointer-events: none;
 }
 .pl-center > * { pointer-events: auto; }
 .pl-big, .pl-mid {
-  background: var(--pl-glass); border: 1px solid rgba(255, 255, 255, .14);
-  -webkit-backdrop-filter: blur(14px) saturate(140%); backdrop-filter: blur(14px) saturate(140%);
-  box-shadow: 0 10px 34px rgba(0, 0, 0, .35);
+  border-radius: 50%; background: rgba(10, 12, 17, .55); border: 1.5px solid rgba(255, 255, 255, .5);
+  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
 }
-.pl-big { width: 80px; height: 80px; }
-.pl-big svg.i { width: 36px; height: 36px; }
+.pl-big { width: 76px; height: 76px; }
+.pl-big svg.i { width: 34px; height: 34px; }
 .pl-big svg.i path[d^="M7 4.6"] { transform: translateX(1.5px); } /* the play triangle, centred by eye */
-@media (hover: hover) { .pl-big:hover, .pl-mid:hover { background: rgba(30, 34, 44, .8); transform: scale(1.04); } }
-.pl-mid { width: 58px; height: 58px; }
-.pl-mid svg.i { width: 30px; height: 30px; }
-.pl-spin {
-  position: absolute; z-index: 4; left: 50%; top: 50%; width: 64px; height: 64px; margin: -32px 0 0 -32px; pointer-events: none;
-  border-radius: 50%; border: 3px solid rgba(255, 255, 255, .16); border-top-color: var(--accent);
-  animation: spin .9s linear infinite;
-}
+@media (hover: hover) { .pl-big:hover, .pl-mid:hover { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); } }
+.pl-mid { width: 56px; height: 56px; }
+.pl-mid svg.i { width: 28px; height: 28px; }
+.pl-spin { position: absolute; z-index: 4; left: 50%; top: 50%; margin: -23px 0 0 -23px; pointer-events: none; }
 /* While it loads, the spinner has the middle. */
 .pl:has(.pl-spin:not([hidden])) .pl-big { opacity: 0; pointer-events: none; }
 /* On a computer the middle shows only while paused; a phone keeps its big buttons. */
@@ -112,84 +130,106 @@
   .pl:not(.paused) .pl-big { opacity: 0; pointer-events: none; transform: scale(.9); }
 }
 
-/* The bar: the seek bar, and one row of controls under it. */
-.pl-bar { position: absolute; z-index: 4; left: 0; right: 0; bottom: 0; padding: 0 var(--pl-pad) calc(var(--safe-b) + 12px); }
-.pl-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 2px -8px 0; }
-.pl-group, .pl-desk, .pl-volbox { display: flex; align-items: center; gap: 4px; min-width: 0; }
-.pl-time {
-  font-variant-numeric: tabular-nums; font-size: 14px; font-weight: 650; color: rgba(255, 255, 255, .88);
-  padding: 0 10px; white-space: nowrap; letter-spacing: .01em;
+/* The band: what is playing, the seek row, and the row of buttons. */
+.pl-bar { position: absolute; z-index: 4; left: 0; right: 0; bottom: 0; padding: 0 var(--pl-pad) calc(var(--safe-b) + 10px); }
+.pl-info { display: grid; gap: 2px; margin-bottom: 10px; min-width: 0; }
+.pl-title {
+  font-size: clamp(20px, 2.3vw, 30px); font-weight: 500; letter-spacing: -.005em; line-height: 1.15;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+.pl-sub { font-size: clamp(14px, 1.3vw, 17px); color: rgba(255, 255, 255, .82); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pl-meta { font-size: 13.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.pl-seekrow { display: flex; align-items: center; gap: 14px; }
+.pl-seekrow .pl-seekwrap { flex: 1; min-width: 0; }
+.pl-time { font-variant-numeric: tabular-nums; font-size: 14px; color: rgba(255, 255, 255, .9); white-space: nowrap; min-width: 44px; }
+.pl-time.total { text-align: right; color: rgba(255, 255, 255, .62); }
+.pl-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 6px -6px 0; }
+.pl-group, .pl-desk, .pl-volbox { display: flex; align-items: center; gap: 4px; min-width: 0; }
 /* Volume: the slider opens beside the speaker under the pointer. */
 .pl-volwrap { width: 0; overflow: hidden; transition: width .25s var(--pl-ease); display: flex; align-items: center; }
 .pl-volbox:hover .pl-volwrap, .pl-volbox:focus-within .pl-volwrap { width: 96px; }
 @media (max-width: 699px) {
+  .pl { --pl-bar-h: 150px; }
   .pl-desk, .pl-volbox { display: none; }
-  .pl-time { padding-left: 8px; font-size: 13.5px; }
-  .pl-row { margin-top: 0; }
+  .pl-row { margin-top: 2px; }
+  .pl-seekrow { gap: 10px; }
+  .pl-time { font-size: 13px; min-width: 38px; }
+  .pl-info { margin-bottom: 4px; }
+}
+/* A phone on its side: little height, so the band keeps to one line (the
+   title, and an episode's "S1·E2 · Name" beside it) and the clock to its
+   time. */
+@media (max-height: 480px) {
+  .pl { --pl-bar-h: 128px; }
+  .pl-meta, .pl-ends { display: none; }
+  .pl-info { margin-bottom: 2px; display: flex; align-items: baseline; gap: 10px; }
+  .pl-title { font-size: 18px; flex: 0 1 auto; min-width: 0; }
+  .pl-sub { font-size: 15px; flex: 0 1 auto; min-width: 0; }
+  .pl-top { padding-top: calc(var(--safe-t) + 6px); }
+  .pl-clock { font-size: 20px; }
 }
 
-/* Seek bar: a 4 px rail that grows to 8 px under the pointer, with what is
-   read ahead, what has played (amber), chapter ticks, a knob, and the time
-   under the pointer. --p is the played share, set by player.js. */
+/* Seek bar: a flat 5 px rail that grows to 8 px under the pointer, with
+   what is read ahead, what has played (amber), chapter ticks, a knob, and
+   the time under the pointer. --p is the played share, set by player.js. */
 .pl-seekwrap { position: relative; height: 28px; touch-action: none; }
 .pl-rail {
-  position: absolute; left: 0; right: 0; top: 50%; height: 4px; margin-top: -2px; border-radius: 99px; overflow: hidden;
-  background: rgba(255, 255, 255, .22); transition: height .18s var(--pl-ease), margin-top .18s var(--pl-ease);
+  position: absolute; left: 0; right: 0; top: 50%; height: 5px; margin-top: -2.5px; border-radius: 2px; overflow: hidden;
+  background: rgba(255, 255, 255, .18); transition: height .18s var(--pl-ease), margin-top .18s var(--pl-ease);
 }
-.pl-buf { position: absolute; inset: 0 auto 0 0; width: 0; background: rgba(255, 255, 255, .34); transition: width .4s linear; }
+.pl-buf { position: absolute; inset: 0 auto 0 0; width: 0; background: rgba(255, 255, 255, .3); transition: width .4s linear; }
 .pl-played { position: absolute; inset: 0 auto 0 0; width: var(--p, 0%); background: var(--accent); }
 .pl-ticks i {
-  position: absolute; top: 50%; width: 2px; height: 4px; margin: -2px 0 0 -1px; background: rgba(0, 0, 0, .55);
+  position: absolute; top: 50%; width: 2px; height: 5px; margin: -2.5px 0 0 -1px; background: rgba(0, 0, 0, .6);
   pointer-events: none; z-index: 1; transition: height .18s var(--pl-ease), margin-top .18s var(--pl-ease);
 }
 .pl-knob {
   position: absolute; top: 50%; left: var(--p, 0%); width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%;
-  background: #fff; box-shadow: 0 1px 6px rgba(0, 0, 0, .45); pointer-events: none; z-index: 2;
+  background: #fff; box-shadow: 0 1px 6px rgba(0, 0, 0, .5); pointer-events: none; z-index: 2;
   transform: scale(0); transition: transform .18s var(--pl-ease);
 }
 .pl-seekwrap:hover .pl-rail, .pl.seeking .pl-rail { height: 8px; margin-top: -4px; }
 .pl-seekwrap:hover .pl-ticks i, .pl.seeking .pl-ticks i { height: 8px; margin-top: -4px; }
-.pl-seekwrap:hover .pl-knob, .pl.seeking .pl-knob, .pl-seekwrap:focus-within .pl-knob { transform: scale(1); }
+.pl-seekwrap:hover .pl-knob, .pl.seeking .pl-knob { transform: scale(1); }
 @media (hover: none) { .pl-knob { transform: scale(.85); } }
 .pl-tip {
-  position: absolute; bottom: calc(100% + 6px); left: 0; transform: translateX(-50%); z-index: 3; pointer-events: none;
-  display: grid; justify-items: center; gap: 1px; padding: 6px 10px; border-radius: 10px; white-space: nowrap;
-  background: var(--pl-panel); border: 1px solid var(--line-2); box-shadow: 0 8px 24px rgba(0, 0, 0, .5);
+  position: absolute; bottom: calc(100% + 8px); left: 0; transform: translateX(-50%); z-index: 3; pointer-events: none;
+  display: grid; justify-items: center; gap: 1px; padding: 5px 10px; border-radius: 6px; white-space: nowrap;
+  background: var(--pl-panel); border-top: 2px solid var(--accent); box-shadow: 0 8px 24px rgba(0, 0, 0, .55);
 }
-.pl-tip b { font-size: 13.5px; font-variant-numeric: tabular-nums; }
-.pl-tip span { font-size: 12px; font-weight: 650; color: var(--text-2); max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.pl-tip b { font-size: 14px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.pl-tip span { font-size: 12px; color: var(--text-2); max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
 /* The range input covers the bar for the pointer and the keyboard, unseen. */
 .pl-seek, .pl-vol { -webkit-appearance: none; appearance: none; background: transparent; margin: 0; cursor: pointer; }
 .pl-seek { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2; opacity: 0; }
 .pl-seek::-webkit-slider-thumb { -webkit-appearance: none; width: 1px; height: 28px; }
 .pl-seek::-moz-range-thumb { width: 1px; height: 28px; border: 0; }
 .pl-vol { width: 88px; height: 28px; margin: 0 6px 0 2px; }
-.pl-vol::-webkit-slider-runnable-track { height: 4px; border-radius: 4px; background: rgba(255, 255, 255, .35); }
-.pl-vol::-moz-range-track { height: 4px; border-radius: 4px; background: rgba(255, 255, 255, .35); }
-.pl-vol::-moz-range-progress { height: 4px; border-radius: 4px; background: #fff; }
+.pl-vol::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: rgba(255, 255, 255, .3); }
+.pl-vol::-moz-range-track { height: 4px; border-radius: 2px; background: rgba(255, 255, 255, .3); }
+.pl-vol::-moz-range-progress { height: 4px; border-radius: 2px; background: var(--accent); }
 .pl-vol::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 12px; margin-top: -4px; border-radius: 50%; background: #fff; }
 .pl-vol::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: #fff; border: 0; }
 
-/* Skip intro / credits, and the next episode, sit above the bar on the right. */
-.pl-skip, .pl-next { position: absolute; z-index: 5; right: var(--pl-pad); bottom: calc(112px + var(--safe-b)); }
+/* Skip intro / credits, and the next episode, sit above the band on the right. */
+.pl-skip, .pl-next { position: absolute; z-index: 5; right: var(--pl-pad); bottom: calc(var(--pl-bar-h) + 18px + var(--safe-b)); }
 .pl-skip {
-  height: 46px; padding: 0 20px; border-radius: 999px; font-weight: 750; font-size: 15px; color: #fff;
-  background: var(--pl-glass); border: 1px solid rgba(255, 255, 255, .3);
-  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); box-shadow: 0 8px 26px rgba(0, 0, 0, .35);
+  height: 44px; padding: 0 20px; border-radius: 8px; font-weight: 500; font-size: 15px; color: #fff;
+  background: var(--pl-panel); border: 1px solid rgba(255, 255, 255, .22); box-shadow: 0 8px 26px rgba(0, 0, 0, .4);
   animation: pl-rise .3s var(--pl-ease);
 }
-@media (hover: hover) { .pl-skip:hover { background: #fff; color: #0b0d12; } }
+@media (hover: hover) { .pl-skip:hover { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); } }
 .pl-next-btn {
-  display: flex; align-items: center; gap: 12px; padding: 10px 18px 10px 10px; border-radius: 16px; text-align: left;
-  background: #fff; color: #0b0d12; max-width: min(380px, calc(100vw - 32px)); box-shadow: 0 12px 36px rgba(0, 0, 0, .5);
-  animation: pl-rise .3s var(--pl-ease);
+  display: flex; align-items: center; gap: 12px; padding: 10px 18px 10px 10px; border-radius: 10px; text-align: left;
+  background: var(--pl-panel); border: 1px solid var(--line-2); max-width: min(380px, calc(100vw - 32px));
+  box-shadow: 0 12px 36px rgba(0, 0, 0, .5); animation: pl-rise .3s var(--pl-ease);
 }
-.pl-next-ic { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--accent-ink); flex: none; }
+@media (hover: hover) { .pl-next-btn:hover { border-color: var(--accent); } }
+.pl-next-ic { width: 40px; height: 40px; border-radius: 8px; display: grid; place-items: center; background: var(--accent); color: var(--accent-ink); flex: none; }
 .pl-next-ic svg.i { width: 20px; height: 20px; }
 .pl-next-btn > span:last-child { display: flex; flex-direction: column; min-width: 0; }
-.pl-next-btn b { font-size: 15px; }
-.pl-next-btn small { font-size: 13px; color: #4b5160; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pl-next-btn b { font-size: 15px; font-weight: 500; }
+.pl-next-btn small { font-size: 13px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* With a menu open, the menu has that corner. */
 .pl.menu-open .pl-skip, .pl.menu-open .pl-next { display: none; }
@@ -197,112 +237,136 @@
 /* A short word over the picture: speed, subtitle delay, a track. */
 .pl-osd {
   position: absolute; z-index: 6; left: 50%; top: calc(var(--safe-t) + 76px); transform: translateX(-50%);
-  padding: 9px 18px; border-radius: 999px; background: var(--pl-panel); border: 1px solid var(--line-2);
-  font-weight: 700; font-size: 15px; white-space: nowrap; pointer-events: none; box-shadow: 0 8px 26px rgba(0, 0, 0, .4);
+  padding: 9px 18px; border-radius: 8px; background: var(--pl-panel); border-left: 3px solid var(--accent);
+  font-size: 15px; white-space: nowrap; pointer-events: none; box-shadow: 0 8px 26px rgba(0, 0, 0, .45);
   animation: pl-fade .2s var(--pl-ease);
 }
 
-/* Resume from ... / Start over */
+/* The resume dialog, as Kodi's: a heading with the title, then two rows,
+   over the dimmed picture. */
+.pl:has(.pl-resume) .pl-video { filter: brightness(.45); }
 .pl-resume {
   position: absolute; z-index: 6; left: 50%; top: 50%; transform: translate(-50%, -50%);
-  width: min(360px, calc(100% - 40px)); display: grid; gap: 10px; padding: 18px; border-radius: var(--radius-lg);
-  background: var(--pl-panel); border: 1px solid var(--line-2); box-shadow: 0 24px 60px rgba(0, 0, 0, .6);
-  -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); animation: pl-pop-mid .25s var(--pl-ease);
+  width: min(400px, calc(100% - 40px)); display: grid; padding: 0 0 8px; border-radius: 12px; overflow: hidden;
+  background: var(--pl-panel); border: 1px solid var(--line-2); box-shadow: 0 24px 70px rgba(0, 0, 0, .7);
+  animation: pl-pop-mid .25s var(--pl-ease);
 }
+.pl-dlg-h { padding: 16px 20px 14px; margin-bottom: 8px; border-bottom: 1px solid var(--line); display: grid; gap: 2px; }
+.pl-dlg-t { font-size: 18px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pl-dlg-s { font-size: 13.5px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pl-dlg-row {
+  margin: 0 8px; height: 50px; padding: 0 14px; border-radius: 8px; text-align: left; font-size: 16px; color: var(--text);
+  transition: background-color .12s, color .12s;
+}
+.pl-dlg-row:focus, .pl-dlg-row:hover { outline: none; background: var(--accent); color: var(--accent-ink); }
 /* The box is added last, after the middle buttons, so a sibling rule
    (the old ".pl-resume ~ .pl-center") never matched and they showed
    through it. */
 .pl:has(.pl-resume) .pl-center, .pl:has(.pl-resume) .pl-spin { display: none; }
 
-/* Menus: a popover above the button that opened it on a computer
+/* Menus: a panel above the button that opened it on a computer
    (--menu-right, set by player.js), a sheet up from the bottom on a phone.
-   The scrim behind takes the tap that closes it. */
+   The first heading is the panel's title; the scrim behind takes the tap
+   that closes it. */
 .pl-menu-scrim { position: absolute; inset: 0; z-index: 3; }
 .pl-menu {
-  position: absolute; z-index: 8; right: var(--menu-right, 14px); bottom: calc(88px + var(--safe-b)); width: 330px;
-  max-height: calc(100% - 150px - var(--safe-t)); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
-  padding: 8px; border-radius: 18px; background: var(--pl-panel); border: 1px solid var(--line-2);
-  -webkit-backdrop-filter: blur(20px) saturate(140%); backdrop-filter: blur(20px) saturate(140%);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, .6); transform-origin: bottom right; animation: pl-pop .2s var(--pl-ease);
+  position: absolute; z-index: 8; right: var(--menu-right, 14px); bottom: calc(66px + var(--safe-b)); width: 340px;
+  max-height: calc(100% - 140px - var(--safe-t)); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  padding: 0 6px 8px; border-radius: 12px; background: var(--pl-panel); border: 1px solid var(--line-2);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, .65); transform-origin: bottom right; animation: pl-pop .2s var(--pl-ease);
 }
-@media (max-width: 699px) {
+@media (max-width: 699px), (max-height: 480px) {
   /* The dim stays under the top bar: Back still works with a sheet open.
      The middle buttons give way to the sheet. */
-  .pl-menu-scrim { background: rgba(0, 0, 0, .45); animation: pl-fade .2s var(--pl-ease); }
-  .pl.menu-open .pl-center, .pl.menu-open .pl-seekwrap { opacity: 0; pointer-events: none; }
+  .pl-menu-scrim { background: rgba(0, 0, 0, .5); animation: pl-fade .2s var(--pl-ease); }
+  .pl.menu-open .pl-center, .pl.menu-open .pl-seekrow, .pl.menu-open .pl-info { opacity: 0; pointer-events: none; }
   /* Docked on the row of buttons rather than over it: another menu, or
      fullscreen, is still one tap away with a sheet open. */
   .pl-menu {
-    left: 8px; right: 8px; bottom: calc(var(--safe-b) + 62px); width: auto; max-height: calc(72% - 62px);
-    border-radius: 22px; padding: 18px 10px 10px; animation: pl-sheet .28s var(--pl-ease);
+    left: 8px; right: 8px; bottom: calc(var(--safe-b) + 60px); width: auto; max-height: calc(78% - 60px);
+    border-radius: 14px; padding-top: 6px; animation: pl-sheet .28s var(--pl-ease);
   }
   .pl-menu::before {
-    content: ""; position: absolute; top: 7px; left: 50%; width: 38px; height: 4px; margin-left: -19px; border-radius: 4px;
-    background: rgba(255, 255, 255, .25);
+    content: ""; position: absolute; top: 6px; left: 50%; width: 36px; height: 4px; margin-left: -18px; border-radius: 4px;
+    background: rgba(255, 255, 255, .22);
   }
 }
-.pl-mh { font-size: 11.5px; font-weight: 800; letter-spacing: .09em; text-transform: uppercase; color: var(--text-3); padding: 12px 12px 6px; }
-.pl-mh:first-child { padding-top: 6px; }
-.pl-mi {
-  width: 100%; min-height: 44px; display: flex; align-items: center; gap: 10px; padding: 8px 12px 8px 38px;
-  border-radius: 12px; text-align: left; position: relative; font-size: 15px; transition: background-color .12s;
+@media (max-height: 480px) and (min-width: 700px) {
+  .pl-menu { left: auto; right: 8px; width: 380px; max-height: calc(100% - 70px - var(--safe-t)); }
 }
-@media (hover: hover) { .pl-mi:hover { background: rgba(255, 255, 255, .08); } }
-.pl-mi[aria-checked="true"] { color: var(--accent); font-weight: 750; background: var(--accent-soft); }
-.pl-mi[aria-checked="true"]::before {
-  content: ""; position: absolute; left: 14px; top: 50%; width: 14px; height: 8px; margin-top: -6px;
-  border: solid var(--accent); border-width: 0 0 2.4px 2.4px; transform: rotate(-45deg);
+.pl-mh { font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--text-3); padding: 14px 12px 6px; }
+/* The panel's title: Kodi's dialog heading, a line under it. */
+.pl-menu > .pl-mh:first-child, .pl-mhrow:first-child {
+  position: sticky; top: 0; z-index: 1; margin: 0 -6px 6px; padding: 16px 18px 12px; background: var(--pl-panel);
+  border-bottom: 1px solid var(--line); font-size: 17px; font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--text);
+}
+.pl-mhrow:first-child { padding: 8px 10px 8px 6px; }
+.pl-mhrow:first-child .pl-mh { padding: 0; font-size: 17px; font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--text); }
+.pl-mi {
+  width: 100%; min-height: 44px; display: flex; align-items: center; gap: 10px; padding: 8px 40px 8px 12px;
+  border-radius: 6px; text-align: left; position: relative; font-size: 15px; color: var(--text-2); transition: background-color .1s, color .1s;
+}
+@media (hover: hover) { .pl-mi:hover { background: rgba(255, 255, 255, .07); color: var(--text); } }
+.pl-mi[aria-checked="true"] { color: var(--accent); }
+/* Kodi marks the chosen row on its right. */
+.pl-mi[aria-checked="true"]::after {
+  content: ""; position: absolute; right: 16px; top: 50%; width: 12px; height: 6px; margin-top: -5px;
+  border: solid var(--accent); border-width: 0 0 2px 2px; transform: rotate(-45deg);
 }
 .pl-mi span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pl-mi small { color: var(--text-3); font-size: 12.5px; font-variant-numeric: tabular-nums; }
-.pl-step { display: flex; align-items: center; gap: 8px; padding: 2px 12px 8px; }
-.pl-sb { width: 42px; height: 38px; border-radius: 12px; background: var(--surface-2); font-size: 20px; font-weight: 700; }
-@media (hover: hover) { .pl-sb:hover, .pl-chip:hover, .pl-reset:hover { background: var(--surface-3); } }
-.pl-val { min-width: 72px; text-align: center; font-variant-numeric: tabular-nums; font-weight: 700; }
-.pl-reset { margin-left: auto; height: 38px; padding: 0 14px; border-radius: 12px; color: var(--text-2); background: var(--surface); }
-.pl-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 12px 8px; }
-.pl-chip { height: 36px; padding: 0 13px; border-radius: 999px; background: var(--surface-2); font-size: 14px; font-weight: 650; transition: background-color .12s; }
-.pl-chip.on { background: var(--accent-soft); color: var(--accent); box-shadow: inset 0 0 0 1px rgba(245, 183, 59, .5); }
+.pl-step { display: flex; align-items: center; gap: 8px; padding: 2px 12px 6px; }
+.pl-sb { width: 42px; height: 38px; border-radius: 6px; background: var(--surface-2); font-size: 20px; }
+@media (hover: hover) { .pl-sb:hover, .pl-chip:hover, .pl-reset:hover { background: var(--accent); color: var(--accent-ink); } }
+.pl-val { min-width: 72px; text-align: center; font-variant-numeric: tabular-nums; }
+.pl-reset { margin-left: auto; height: 38px; padding: 0 14px; border-radius: 6px; color: var(--text-2); background: var(--surface); }
+.pl-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 12px 6px; }
+.pl-chip { height: 36px; padding: 0 13px; border-radius: 6px; background: var(--surface-2); font-size: 14px; color: var(--text-2); transition: background-color .12s; }
+.pl-chip.on { background: var(--accent-soft); color: var(--accent); box-shadow: inset 0 0 0 1px rgba(245, 183, 59, .55); }
 
-@keyframes pl-pop { from { opacity: 0; transform: translateY(6px) scale(.97); } }
+@keyframes pl-pop { from { opacity: 0; transform: translateY(6px) scale(.98); } }
 /* For a box centred with translate(-50%, -50%): the animation's transform
    replaces the element's own while it runs. */
-@keyframes pl-pop-mid { from { opacity: 0; transform: translate(-50%, -47%) scale(.97); } }
+@keyframes pl-pop-mid { from { opacity: 0; transform: translate(-50%, -47%) scale(.98); } }
 @keyframes pl-sheet { from { opacity: 0; transform: translateY(40px); } }
 @keyframes pl-rise { from { opacity: 0; transform: translateY(10px); } }
 @keyframes pl-fade { from { opacity: 0; } }
 
-/* Search online (player/online.js): a page of the subtitle menu. */
+/* Download subtitles (player/online.js): first in the subtitle menu, in
+   the accent so it is found, and a page of the menu of its own. */
+.pl-find { margin: 2px 0 8px; padding-right: 12px; background: var(--accent-soft); color: var(--accent); }
+.pl-find svg.i { width: 19px; height: 19px; }
+.pl-find svg.i:last-child { width: 16px; height: 16px; opacity: .8; }
+@media (hover: hover) { .pl-find:hover { background: var(--accent); color: var(--accent-ink); } }
 .pl-mirow { display: flex; align-items: center; gap: 4px; }
 .pl-mirow .pl-mi { flex: 1; min-width: 0; }
-.pl-x, .pl-back { width: 40px; height: 40px; flex: none; display: grid; place-items: center; border-radius: 10px; color: var(--text-2); }
+.pl-x, .pl-back { width: 40px; height: 40px; flex: none; display: grid; place-items: center; border-radius: 6px; color: var(--text-2); }
 .pl-x svg.i, .pl-back svg.i { width: 20px; height: 20px; }
 @media (hover: hover) { .pl-x:hover, .pl-back:hover { background: rgba(255, 255, 255, .08); color: #fff; } }
-.pl-find { margin-top: 4px; color: var(--accent); font-weight: 700; padding-left: 10px; }
-.pl-find svg.i { width: 18px; height: 18px; }
 .pl-mhrow { display: flex; align-items: center; gap: 2px; }
-.pl-mhrow .pl-mh { padding-left: 2px; }
-.pl-lang { padding: 2px 10px 8px; }
+.pl-lang { padding: 2px 6px 8px; }
 .pl-select {
-  width: 100%; height: 40px; padding: 0 10px; border-radius: 10px; background: var(--surface-2); color: inherit;
+  width: 100%; height: 40px; padding: 0 10px; border-radius: 6px; background: var(--surface-2); color: inherit;
   border: 1px solid var(--line-2); font: inherit; font-size: 15px;
 }
 .pl-searching { display: grid; place-items: center; padding: 18px 0; }
 .pl-note { margin: 2px 10px 8px; font-size: 13.5px; color: var(--text-2); }
-.pl-res { padding-left: 10px; align-items: center; }
+.pl-res { padding-right: 12px; align-items: center; }
 .pl-res span { display: flex; flex-direction: column; gap: 2px; }
-.pl-res b { font-weight: 650; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-res b { font-weight: 500; font-size: 14px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pl-res[disabled] { opacity: .45; cursor: default; }
 .pl-tag {
-  flex: none; font-style: normal; font-size: 11px; font-weight: 800; letter-spacing: .04em; padding: 3px 6px;
-  border-radius: 6px; background: var(--surface-2); color: var(--text-2);
+  flex: none; font-style: normal; font-size: 11px; font-weight: 600; letter-spacing: .04em; padding: 3px 6px;
+  border-radius: 4px; background: var(--surface-2); color: var(--text-2);
 }
 .pl-tag.match { background: var(--accent-soft); color: var(--accent); }
-.pl-more { padding-left: 10px; color: var(--text-2); }
-.pl-x:focus-visible, .pl-back:focus-visible, .pl-select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pl-more { color: var(--text-2); }
+.pl-x:focus-visible, .pl-back:focus-visible, .pl-select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 /* Less motion asked for: the player changes at once. */
 @media (prefers-reduced-motion: reduce) {
-  .pl *, .pl *::before { animation-duration: .01ms !important; transition-duration: .01ms !important; }
-  .pl-spin, .pl-wait .spin, .pl-searching .spin { animation-duration: 1.6s !important; }
+  .pl *, .pl *::before, .pl-wait * { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+  .pl-spin, .pl-ring, .pl-searching .spin { animation-duration: 1.6s !important; }
 }
+.pl-res > svg.i { width: 18px; height: 18px; color: var(--text-3); }
+@media (hover: hover) { .pl-res:not([disabled]):hover > svg.i { color: var(--accent); } }

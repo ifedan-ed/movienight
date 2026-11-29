@@ -35,10 +35,15 @@ func digestOut(dg store.Digest) schema.DigestOut {
 	return out
 }
 
-// digestCSP: the email's own inline styles and TMDB's posters; nothing else
+// digestCSP: the email's own inline styles and its posters; nothing else
 // may load or run. Movie Night itself may show it in a frame (the preview).
-const digestCSP = "default-src 'none'; img-src https://image.tmdb.org; style-src 'unsafe-inline'; " +
-	"frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
+// The posters come from this server's picture store at PUBLIC_URL
+// (publicOrigin); digests made before the store existed are kept with
+// TMDB's own addresses in them, so image.tmdb.org stays allowed for those.
+func digestCSP(publicOrigin string) string {
+	return "default-src 'none'; img-src " + publicOrigin + " https://image.tmdb.org; style-src 'unsafe-inline'; " +
+		"frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
+}
 
 // Register adds the routes.
 func Register(d *rw.Deps) {
@@ -107,9 +112,9 @@ func Register(d *rw.Deps) {
 		}
 		return api.Stream(func(w http.ResponseWriter, _ *http.Request) {
 			// Set after the shared security headers, so the email's own
-			// policy (posters from TMDB, its inline styles) replaces the
-			// app's for this one page.
-			w.Header().Set("Content-Security-Policy", digestCSP)
+			// policy (its posters, its inline styles) replaces the app's
+			// for this one page.
+			w.Header().Set("Content-Security-Policy", digestCSP(d.Cfg.PublicOrigin()))
 			w.Header().Set("X-Frame-Options", "SAMEORIGIN")
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			_, _ = w.Write([]byte(dg.Html))

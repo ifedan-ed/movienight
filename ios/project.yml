@@ -1,0 +1,118 @@
+# The Xcode project of the native iPhone app, made by XcodeGen
+# (https://github.com/yonaskolb/XcodeGen): `xcodegen generate` in ios/
+# writes MovieNight.xcodeproj, which is not kept in git. The EAS builds run
+# it first (mobile/.eas/build/ios-native*.yml); on a Mac, run it once after
+# a checkout and after changing this file. ios/README.md has the rest.
+name: MovieNight
+options:
+  bundleIdPrefix: com.example
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+  developmentLanguage: en
+settings:
+  base:
+    # The same Apple team as the App Store app (com.example.movienight).
+    DEVELOPMENT_TEAM: YOURTEAMID
+    SWIFT_VERSION: "5.0"
+    # The version people see. Above the Expo app's 1.0.0 in the App Store,
+    # so this ships as its update. The build number comes from EAS's count
+    # (the same count the Expo app's builds used), set at build time.
+    MARKETING_VERSION: "1.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    DEAD_CODE_STRIPPING: YES
+packages:
+  MovieNightKit:
+    path: Packages/MovieNightKit
+targets:
+  # The target's name is the one EAS gives the Expo app's credentials
+  # ("Movie Night" without the space), so eas/configure_ios_credentials
+  # assigns the provisioning profile to it.
+  MovieNight:
+    type: application
+    platform: iOS
+    sources:
+      - path: MovieNight
+    dependencies:
+      - package: MovieNightKit
+        product: MovieNightKit
+      - package: MovieNightKit
+        product: MovieNightPlayback
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.movienight
+        PRODUCT_NAME: MovieNight
+        INFOPLIST_FILE: MovieNight/Info.plist
+        CODE_SIGN_ENTITLEMENTS: MovieNight/MovieNight.entitlements
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        SUPPORTS_MACCATALYST: NO
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+      configs:
+        # Test builds (the walkthrough's simulator build) accept
+        # movienight://e2e-signin; the define is off in every other build.
+        Debug:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG E2E
+    info:
+      path: MovieNight/Info.plist
+      properties:
+        CFBundleDisplayName: Movie Night
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        # Portrait for the app, landscape for the player (AppDelegate
+        # decides per moment, as the screen on top asks).
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        # Sound and picture in picture go on when the app is in the
+        # background; AirPlay keeps playing with the phone locked.
+        UIBackgroundModes:
+          - audio
+        CFBundleURLTypes:
+          - CFBundleURLName: com.example.movienight
+            CFBundleURLSchemes:
+              - movienight
+        NSCameraUsageDescription: Scan the code a TV shows to sign it in.
+        NSLocalNetworkUsageDescription: Play to AirPlay speakers and TVs on this network.
+  MovieNightTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: MovieNightTests
+    dependencies:
+      - target: MovieNight
+      - package: MovieNightKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.movienight.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/MovieNight.app/MovieNight
+        BUNDLE_LOADER: $(TEST_HOST)
+schemes:
+  MovieNight:
+    build:
+      targets:
+        MovieNight: all
+    test:
+      config: Debug
+      targets:
+        - MovieNightTests
+        - package: MovieNightKit/MovieNightKitTests
+    run:
+      config: Debug
+    archive:
+      config: Release

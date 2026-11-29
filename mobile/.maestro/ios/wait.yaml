@@ -1,0 +1,8 @@
+# A pause for pictures and answers to arrive (Maestro has no "wait for idle"
+# that knows about the network).
+appId: com.example.movienight
+---
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 3500
+    optional: true

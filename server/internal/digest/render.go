@@ -7,12 +7,14 @@ import (
 	"strings"
 	"time"
 
+	"movienight/server/internal/images"
 	"movienight/server/internal/titles"
 )
 
 // The email's look. Email clients need tables and inline styles; nothing in
-// it loads or runs anything but TMDB's posters.
-const img = "https://image.tmdb.org/t/p/w185"
+// it loads or runs anything but the posters, which come from this server's
+// picture store (internal/images) by whole address: a mail client has no
+// page to resolve a path against.
 
 var c = struct{ bg, card, ink, soft, line, accent string }{
 	"#f4f1ec", "#ffffff", "#1d1a16", "#6b635a", "#e6e0d7", "#b5452b",
@@ -39,12 +41,15 @@ func (s *Service) UnsubscribeURL(kind string) string {
 	return s.cfg.PublicURL + "/settings/emails?off=" + kind
 }
 
-func poster(path *string, w int) string {
+// poster is a title's poster at w pixels wide (w185 holds both the 96 and
+// the 60 pixel ones on a 2x screen), or a blank of its shape without one.
+func (s *Service) poster(path *string, w int) string {
 	h := int(float64(w) * 1.5)
-	if path == nil {
+	if path == nil || *path == "" {
 		return fmt.Sprintf(`<div style="width:%dpx;height:%dpx;background:%s;border-radius:6px"></div>`, w, h, c.line)
 	}
-	return fmt.Sprintf(`<img src="%s%s" width="%d" height="%d" alt="" style="display:block;border-radius:6px;border:0">`, img, e(*path), w, h)
+	return fmt.Sprintf(`<img src="%s" width="%d" height="%d" alt="" style="display:block;border-radius:6px;border:0">`,
+		e(images.URL(s.cfg.PublicURL, "w185", *path)), w, h)
 }
 
 func stars(n *int32) string {
@@ -85,7 +90,7 @@ func (s *Service) grid(items []gridItem) string {
 			fmt.Fprintf(&b, `<td valign="top" width="25%%" style="padding:6px 8px 10px 0"><a href="%s" style="text-decoration:none;color:%s">`+
 				`%s<div style="font:600 13px/1.3 %s;margin-top:6px">%s</div>`+
 				`<div style="font:12px/1.3 %s;color:%s">%s</div></a></td>`,
-				s.link(it.key), c.ink, poster(it.poster, 96), sans, e(it.title), sans, c.soft, it.caption)
+				s.link(it.key), c.ink, s.poster(it.poster, 96), sans, e(it.title), sans, c.soft, it.caption)
 		}
 		b.WriteString("</tr>")
 	}
@@ -133,7 +138,7 @@ func (s *Service) row(key *string, posterPath *string, name, under string) strin
 	return fmt.Sprintf(`<tr><td valign="top" width="64" style="padding:10px 14px 10px 0"><a href="%s">%s</a></td>`+
 		`<td valign="top" style="padding:10px 0;border-bottom:1px solid %s;font:14px/1.45 %s;color:%s">`+
 		`<a href="%s" style="color:%s;text-decoration:none;font-weight:600;font-size:15px">%s</a>%s</td></tr>`,
-		s.link(key), poster(posterPath, 60), c.line, sans, c.ink, s.link(key), c.ink, e(name), under)
+		s.link(key), s.poster(posterPath, 60), c.line, sans, c.ink, s.link(key), c.ink, e(name), under)
 }
 
 func table(rows string) string {
@@ -290,6 +295,13 @@ func (s *Service) Render(d Data, w Words) (page, text string) {
 		}
 		parts = append(parts, section("Up next", fmt.Sprintf(`<div style="font:14px/1.5 %s;color:%s;margin-bottom:8px">%s</div>`, sans, c.ink, e(w.PicksLine))+s.grid(items)))
 	}
+	if len(d.NewEpisodes) > 0 {
+		items := make([]gridItem, 0, len(d.NewEpisodes))
+		for _, ne := range d.NewEpisodes {
+			items = append(items, gridItem{ne.Key, ne.Title.Title, ne.Poster, e(ne.Episode) + "<br>" + e(ne.Date)})
+		}
+		parts = append(parts, section("New episodes", s.grid(items)+more(d.More.NewEpisodes, "new episodes")))
+	}
 	if (len(d.Library) > 0 || d.More.Library > 0) && d.Kind != "year" {
 		items := make([]gridItem, 0, len(d.Library))
 		for _, l := range d.Library {
@@ -369,6 +381,15 @@ func (s *Service) Render(d Data, w Words) (page, text string) {
 		lines = append(lines, "UP NEXT")
 		for _, p := range d.Picks {
 			lines = append(lines, "- "+p.Title)
+		}
+	}
+	if len(d.NewEpisodes) > 0 {
+		lines = append(lines, "", "NEW EPISODES")
+		for _, ne := range d.NewEpisodes {
+			lines = append(lines, fmt.Sprintf("- %s: %s, %s", ne.Title.Title, ne.Episode, ne.Date))
+		}
+		if d.More.NewEpisodes > 0 {
+			lines = append(lines, fmt.Sprintf("...and %d more new episodes", d.More.NewEpisodes))
 		}
 	}
 	lines = append(lines, "", "Movie Night: "+s.cfg.PublicURL, "Turn this email off: "+off)

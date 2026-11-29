@@ -24,7 +24,7 @@ One image holds every command:
 | `media` | The media service, on :8100: scans library folders and plays their files with ffmpeg (see [The media service](#the-media-service)). It needs no database and runs next to the files. |
 | `media -healthcheck` | Asks the media service in the same container for `/healthz`, as `api -healthcheck` does. |
 | `migrate` | Brings the schema up to date. It runs as its own step before `api` and `worker`. |
-| `admin` | Accounts and devices: `admin user add NAME`, `admin user password NAME`, `admin user nopassword NAME`, `admin user list`, `admin devices signout NAME`. |
+| `admin` | Accounts and devices: `admin user add NAME`, `admin user password NAME`, `admin user nopassword NAME`, `admin user list`, `admin devices signout NAME`. Requests: `admin arr check` lists Radarr's and Sonarr's root folders and quality profiles and checks the settings name real ones; `admin import seerr-requests` copies Seerr's request history once (see [Requests](../docs/requests.md)). |
 
 The image's entrypoint is `api`. Choose another command with
 `--entrypoint`. `api` refuses stray arguments, so a command given the wrong
@@ -56,15 +56,17 @@ reaches `admin` the same way.
 | Search | `/search`, `/search/ai`, `/person/{id}`, `/titles/fill`, `/img/jf/{item}` | `internal/rw/search` |
 | Lists | `/lists` and `/lists/smart`, `/lists/{id}` with its items, copy and sync, `/collection/{kind}`, `/mdblist/lists`, `/mdblist/lists/{id}`, `/mdblist/follow` | `internal/rw/lists` |
 | Profile | `/me`, `/me/time-zone`, `/me/time-zone/choice`, `/time-zones`, `/history`, `/requests`, `/rate-prompt` and its dismiss, `/export` | `internal/rw/profile` |
-| Account | `/me/jellyfin` (status, Quick Connect, password, unlink, plays without a date and hiding one), `/me/players`, `/me/scrobble-token` | `internal/rw/profile` |
-| Play | `/title/{media}/{id}/play` (GET is the Play sheet, POST the player's link), `/play/open`, `/play/{id}` with `/back` and `/finish` | `internal/rw/devices`, `internal/playback` |
+| Account | `/me/jellyfin` (status, Quick Connect, password, unlink, plays without a date and hiding one), `/me/subtitles` (the subtitle language and mode), `/me/scrobble-token` | `internal/rw/profile` |
+| Play | `/title/{media}/{id}/play` (GET: whether the title plays and which episode; a Play button asks it before opening the player) | `internal/rw/devices`, `internal/playback` |
 | Play here | `/title/{media}/{id}/watch` (a stream ticket, tracks, chapters, segments, `source`), `/watch/report` (start, progress, pause, stop) | `internal/rw/devices`, `internal/playback`, `internal/jfplay` |
 | Subtitles online | `/subtitles/languages`, `/title/{media}/{id}/subtitles` (GET the file's stored tracks, POST to add a search result) and its `/search`, `/subtitles/{id}/file`, `/subtitles/{id}/delay` (PUT), `/subtitles/{id}` (DELETE, by the person who added it or an admin). Each route about a file takes the play's stream ticket | `internal/rw/subtitles`, `internal/subtitles` |
-| Stream proxy | `/stream/{ticket}/...`: the file with Range, HLS playlists and segments, subtitles as WebVTT or ASS, and embedded fonts, from Jellyfin (its playlists rewritten to point back here, keys removed) or from the media service. Not in the API description: it serves bytes | `internal/stream` |
+| Stream proxy | `/stream/{ticket}/...`: the file with Range, HLS playlists and segments, subtitles as WebVTT or ASS, and embedded fonts, from Jellyfin (its playlists rewritten to point back here, keys removed) or from the media service (unless `MEDIA_PUBLIC_URL` sends the browser there directly). Not in the API description: it serves bytes | `internal/stream`, tickets in `internal/ticket` |
 | Libraries (admins) | `/libraries` (list, add), `/libraries/{id}` (change, remove), `/libraries/{id}/scan`, `/libraries/{id}/problems`, `/libraries/files/{id}/match` | `internal/rw/libraries`, `internal/libraries` |
 | Scrobbles | `/scrobble` for Kodi and other players, `/scrobble/jellyfin` for the Webhook plugin, `/scrobble/jellyfin/events` for the Movie Night plugin | `internal/rw/devices`, `internal/scrobble` |
 | Manual syncs | `/sync/plays`, and `/sync/library` and `/sync/lists` for admins | `internal/rw/devices` |
+| Profiles | `/profiles` (list, add), `/profiles/{id}` (change, delete), `/profiles/{id}/select` (the picker, with the PIN), `/profiles/{id}/pin`, `/approvals` and `/approvals/{id}` (kids' requests) | `internal/rw/family`, `internal/profiles` |
 | Digest emails | `/me/emails`, `/me/digests/{kind}`, `/me/digests/{id}/html`, `/me/digests/{id}/send` | `internal/rw/digests`, `internal/digest` |
+| Pictures | `/img/{size}/{file}`: TMDB's pictures from the server's own store, fetched from TMDB once on a miss (concurrent misses share one fetch), without sign-in, cached by browsers for a year. Only TMDB file names at the sizes the clients show; anything else is a 404 without a call to TMDB. Not in the API description: it serves bytes | `internal/images` |
 | Downloads | `/kodi/` (the add-on zip) and `/jellyfin/manifest.json` (the plugin repository), without sign-in. The zips are built once at start with fixed dates, so every replica serves identical bytes. | `internal/addons` |
 | Error reports | `/errors/web` and `/errors/app`: the website's and the app's Sentry envelopes, checked, limited and forwarded to the collector with the server's DSN. The server's own ERROR lines go there too | `internal/errreports` |
 | Website | `/`, every app page, `/static/...`, `/sw.js`, `/healthz`, and `/.well-known/apple-app-site-association`, which names the iPhone app for password autofill | `internal/web` |
@@ -91,8 +93,8 @@ alike:
 - `internal/status` records what Movie Night did by itself: the library and
   plays syncs, the catalog, MDBList refusing. Profile shows it to admins and
   to the person.
-- `internal/players` has the built-in and custom players, link checks and
-  link filling, for `/me/players` and the Play sheet.
+- `internal/subprefs` has each person's subtitle language and mode, for
+  `/me/subtitles` and the subtitle a play starts with.
 - `internal/history` records every watch, however it came in, merged per
   title and per day in the person's zone (see [Time zones](#time-zones)).
 - `internal/lists` has lists, MDBList follow and sync (the Sync now button
@@ -108,24 +110,89 @@ alike:
   with the configured DSN. It needs no database query, and the client has
   its answer before the forward starts.
 - `internal/spelling` is the search vocabulary. The catalog build counts
-  words with it (`AddWords`, `Keep`) and search reads the result
-  (`catalog_vocab`), so both use one definition of a word.
+  words with it (`AddWords`, `Keep`) and the words of people's names
+  (`AddName`, `KeepNames`), and search reads the result (`catalog_vocab`,
+  `catalog_names`), so both use one definition of a word. A word of a name
+  is never "corrected".
+- `internal/profiles` is an account's profiles. A profile is a `users`
+  row with `account_id` set (migration 0026 says why), so every per-person
+  query works unchanged on the active profile's id. The profile picked is
+  kept with the sign-in (`web_sessions.profile_id`, `app_tokens.profile_id`)
+  and read in the sign-in's one query (`internal/auth`). Its `Guard`, a
+  Huma middleware in front of every operation, keeps a kid's profile out
+  of settings and management and out of every `/title/{media}/{id}/...`
+  route above its age limit; `internal/agerating` turns a certification
+  into that age.
 - `internal/userstate` is a title's state on a card, loaded per page in one
-  query. Seerr's status of every title is one Valkey hash shared by all
-  replicas. One replica at a time pulls it every 90 s. A request made here
-  updates its title at once, and a pull that brings no media never replaces
-  the map.
+  query. On a kid's profile the same query reads the titles' age ratings,
+  and the cards above its limit are left out.
+- `internal/arr` is requests: it adds a requested film to Radarr or a show
+  (with the asked seasons, or only the asked episodes) to Sonarr and
+  searches for it, and says how far
+  every title is (requested, downloading with progress, partly or wholly
+  available) from Radarr's and Sonarr's own lists and queues. Their lists
+  sit in one Valkey hash and their queues in another, shared by all
+  replicas; one replica at a time pulls the lists every 2 minutes and the
+  queues every 20 seconds, and a page reads only its own titles. A request
+  made here, or a title page's live read (shared for 5 seconds by everyone
+  polling it), updates its title at once, and a pull that brings no titles
+  never replaces the map. A season page reads its episodes' statuses from
+  Sonarr live, shared the same way. Who asked for what is Movie Night's
+  own: the `requests` table, written by `rw.Deps.Request`, with the asked
+  seasons and episodes (`internal/asked`).
+- `internal/arrimports` is the worker's `arr-imports` job, every minute:
+  it reads Radarr's and Sonarr's history since the newest event it has
+  seen (`/history/since`, a few hundred bytes when nothing happened), and
+  a file imported, deleted or renamed starts a scan of the media libraries
+  of that kind and a Jellyfin library sync, so an imported title plays a
+  minute or two later instead of at the next 30-minute run. Several
+  imports share one sync, a sync it starts comes at most every 2 minutes
+  (`SyncGap`), and it shares the `library` job group, so two syncs never
+  run at once. Its place in each history and the work still owed (a
+  library that was being scanned already, a sync waiting for the gap) are
+  one `app_settings` row, `arr_imports`, so a restart loses nothing.
+  Nothing is set up in Radarr or Sonarr for it. Each run ends by marking
+  the episode requests whose every episode now plays here done
+  (`episodes.Done`).
+- `internal/scores` keeps MDBList's outside scores in `title_extras`: when
+  they are due again (7 days, 90 for a title MDBList has no entry for),
+  how an answer is saved (the title page and the worker share it), and the
+  worker's `scores-fill` job, which asks for them ahead of time, 200
+  titles a request: the library, then what people watched, then every
+  title Movie Night keeps, then the search catalog (`catalog.Service.Keys`).
+  It spends only `SCORES_FILL_SHARE` percent of MDBList's daily allowance,
+  read from MDBList's own answers, and keeps its count in `app_settings`
+  (`scores_fill`), so a restart carries on where it stopped.
+- `internal/images` is TMDB's pictures kept on disk (`IMAGE_DIR`, the
+  `movienight-images` volume shared by api and worker). A kept picture is
+  served with one open and one stat, no database or Valkey. A miss is
+  fetched from TMDB once (singleflight, detached from the request so the
+  others waiting still get it), written under a temporary name and
+  renamed into place. The API answers keep TMDB's paths (`poster`,
+  `backdrop`: "/abc.jpg") as they were, so app builds from before the
+  store keep working; the website and the phone app build `/img/` URLs
+  from them, and the digests and the player's backdrop get whole ones
+  (`images.URL`). The worker's `image-fill` job (`Filler`) fills the
+  store in at `IMAGE_FILL_PER_SECOND`, up to `IMAGE_STORE_MAX_GB`.
 - `internal/cache` keeps outside answers in Valkey with TTLs. Replicas share
   it, one call per key runs at a time, and text keys are hashed. A TMDB
   list keeps a copy for a day, served only when TMDB fails.
 - `internal/episodes` has season pages, ticks (a season is one statement),
   hearts and ratings. Jellyfin's played marks for ticked episodes are
   queued for a worker (`jfsync.AskMarks`), never sent from the request.
-- `internal/playback` has the Play sheet and "Finished it?". Asking and
-  finishing are single conditional UPDATEs, so a double tap records one
-  watch. It also runs Play here: a play session with the player
-  `in-browser`, which is never asked "Finished it?" because a stop past
-  90 % or into the credits records the watch through the same `Finish`.
+- `internal/upnext` is the worker's `up-next` and `up-next-changes` jobs:
+  the next episode of every show each profile is watching, from TMDB, kept
+  in `up_next_episodes`, which Home's Up next reads in its one query. The
+  full run is every 3 hours; every minute the changes run works out
+  what is marked stale: profiles whose episode history gained or lost rows
+  (a trigger on `history` marks them) and shows whose episodes in
+  Jellyfin's library changed (the library sync marks them). So a watch,
+  an untick or a requested episode landing shows in Up next within
+  minutes.
+- `internal/playback` runs Movie Night's own players (website, phone app,
+  TV): a play session per play, and a stop past 90 % or into the credits
+  records the watch (`recordWatch`). Closing a play is a single
+  conditional UPDATE, so a double tap records one watch.
 - `internal/playback/library.go` is Play here from a library: the plan,
   the tracks from the probe (external subtitle files after the file's own
   streams), chapters named Intro, Credits, Recap or Preview as Skip
@@ -149,7 +216,8 @@ alike:
   server's five-minute `WriteTimeout` never cuts a film.
 - `internal/libraries` is the API's and the worker's side of the media
   libraries: the libraries, scans through the media service (a Valkey
-  queue for Scan now, the `media-scan` job every 30 minutes), naming and
+  queue for Scan now, the `media-scan` job every 30 minutes, and
+  `arr-imports` after Radarr or Sonarr imports a file), naming and
   TMDB matching (an id in the name, else TMDB's search with the year, each
   name asked once per scan), hand matches that stay over rescans, the
   library search documents (`mn-*` ids in the `library` index), and the
@@ -190,7 +258,8 @@ alike:
   emails over SMTP or SMTP2GO, each person's periods in their own zone.
   Each send is claimed in Postgres first, so no email goes twice.
 - `internal/imdb` streams IMDb's ratings into a new table and swaps it in.
-  `internal/catalog` builds the Meilisearch catalog of rated TMDB titles.
+  `internal/catalog` builds the Meilisearch catalog of rated TMDB titles,
+  and the names for the vocabulary from TMDB's daily people export.
 
 "Because you watched" takes its seeds from `RecentSeeds`
 (`db/queries/lists_rows.sql`): the newest distinct titles watched. Two
@@ -259,15 +328,18 @@ person joined.
 
 | Key | Written by | Read by |
 | --- | --- | --- |
-| `c:jf:*` | Cached Jellyfin answers: `c:jf:continue:<user id>` (Home's Up next, 60 s), a season's episodes, the server id | Dropped by whatever makes them stale. `c:jf:continue:<id>` by ticks (after the worker's marks), "Finished it?", a plays sync that added plays and plugin events. Every `c:jf:*` by a library sync |
+| `c:jf:*` | Cached Jellyfin answers: `c:jf:continue:<user id>` (Home's Up next, 60 s), a season's episodes | Dropped by whatever makes them stale. `c:jf:continue:<id>` by ticks (after the worker's marks), a recorded watch, a plays sync that added plays and plugin events. Every `c:jf:*` by a library sync |
 | `task:jf-plays`, `task:jf-plays:pending:<id>` | The webhook and the plugin, asking for a person's plays soon | The worker |
 | `task:jf-marks`, `task:jf-marks:items:<id>` | Episode ticks: item id to the latest played or unplayed | The worker, which marks them in Jellyfin |
 | `task:ai-rows`, `task:ai-rows:pending:<id>` | Home, when "Picked for you" is missing or stale | The worker, which rebuilds them. Home says "being made" meanwhile |
 | `task:media-scan`, `task:media-scan:pending:<id>`, `task:media-scan:running:<id>` | Scan now and a library's add or change | The worker, which scans; the running key keeps two workers off one library |
 | `media:scan:<id>` | The worker, while a scan runs (state, files seen, to read, read) | The Libraries page |
 | `ai-rows:fail:<id>` | The worker, after a failed rebuild (back-off from 10 min, doubling to 6 h) | Home, which asks for nothing and says why |
-| `seerr:media` (hash), `seerr:media:at` | `internal/userstate` | Every card |
+| `arr:library` (hash), `arr:queue` (hash), their `:at`, `:lock` and `:new` keys | `internal/arr` | Every card |
+| `c:arr-live:*` | `internal/arr`: one title read live from Radarr or Sonarr (5 s, a copy kept 10 min for when they don't answer) | The title page's polling button |
 | `c:subs:search:*`, `subs:pick:*`, `subs:file:*` | `internal/subtitles`: a search's answer (an hour), each result's download address (an hour), a file's name and moviehash (a day) | The next search, the pick that follows it |
+| `lock:<kind>:<hash>`, `lock-wait:<kind>:<hash>` | `internal/lockout`: one count of wrong tries per account and kind (`password`, `password-known` per known device, `pin`, `tv-code`) and the time its wait ends; the key is a hash of the username or id, and lives a day from the last try | Every replica's sign-in, PIN check and TV code |
+| `rl:signin-checks:<hash>` | `internal/passwords`: password checks per network in the last minute (`SIGNIN_CHECKS_PER_MINUTE`) | Every replica's sign-in |
 | `subs:os:login`, `subs:os:quota`, `subs:os:refused` | OpenSubtitles: the shared login until its token expires, a used-up download quota until it resets, a refused login for 15 minutes | Every replica's searches and downloads |
 
 ## The media service
@@ -275,11 +347,11 @@ person joined.
 `media` runs next to the files: on this machine with
 `docker-compose.media.yml` (`MEDIA_FOLDER` mounted read-only at `/media`),
 or alone on the machine that holds them with
-`docker-compose.media-host.yml`. Only the
-api and the worker call it, at `MEDIA_URL`, with
-`Authorization: Bearer <MEDIA_SECRET>`. It opens nothing outside
-`MEDIA_LIBRARIES`, whatever it is asked. Its routes
-(`internal/media/protocol`):
+`docker-compose.media-host.yml`. The api and the worker call it, at
+`MEDIA_URL`, with `Authorization: Bearer <MEDIA_SECRET>`; with
+`MEDIA_ALLOWED_ORIGIN` set, browsers also fetch library files from its
+`/stream/` route. It opens nothing outside `MEDIA_LIBRARIES`, whatever it
+is asked. Its routes (`internal/media/protocol`):
 
 | Route | What it does |
 | --- | --- |
@@ -290,12 +362,33 @@ api and the worker call it, at `MEDIA_URL`, with
 | `GET /v1/attachments/<index>` | An attached font |
 | `POST /v1/stop?play=` | Ends a play's ffmpeg and removes its segments |
 | `GET /v1/status` | Running jobs and transcodes, the encoder, and the media folders |
+| `GET /stream/<ticket>/<part>` | Only with `MEDIA_ALLOWED_ORIGIN`, and the only route without the secret: what a library ticket opens, for the browser (below) |
 
-The browser never sees it. The api's stream proxy forwards a library
-ticket's requests, adding the file, the plan and the play from the ticket,
-which is HMAC-signed as for Jellyfin; the browser's query is dropped but
-for an external subtitle's name, which the media service checks is one of
-that video's own.
+A library ticket (`internal/ticket`) is HMAC-signed claims: the file, the
+plan, the play, whose play it is and when it expires. Its parts are
+`stream.<ext>` (the file, with Range), `main.m3u8`, `hls/init.mp4`,
+`hls/<n>.m4s`, `subtitles/<index>.<vtt or ass>` (with `?name=` for a file
+beside the video) and `attachments/<index>`; the browser's query is dropped
+but for that name, which the media service checks is one of the video's
+own. They reach the media service in one of two ways:
+
+- `MEDIA_PUBLIC_URL` empty: through the api's stream proxy, which checks the
+  ticket (signed with the api's key, from `SECRET_KEY`) and calls the
+  `/v1/` routes with the file, plan and play from it. The browser never
+  sees the media service.
+- `MEDIA_PUBLIC_URL` set: the play's addresses are on the media service's
+  `/stream/` route. The api signs the ticket with a key derived from
+  `MEDIA_SECRET` (HMAC with a fixed label, so the bearer secret itself never
+  signs anything), marked `m.` so either side knows the key with one HMAC
+  to check. The media service holds only that key: it can check library
+  tickets, never make or accept a Jellyfin one. It answers as the proxy
+  does (403 for a bad or expired ticket, the same Cache-Control, Range and
+  HEAD on the file, a stalled browser dropped after two minutes), with
+  `Access-Control-Allow-Origin` for `MEDIA_ALLOWED_ORIGIN` only and a
+  preflight for Range. The site's CSP adds the origin to `media-src` and
+  `connect-src`, and the styled subtitles' worker's to `connect-src`.
+  Reports, track switches and fresh tickets stay on the api, which checks
+  both kinds of ticket whenever libraries are on.
 
 How a play is sent (`internal/media/plan`): the file as it is when the
 browser plays its container, picture and default audio; a remux (the
@@ -413,8 +506,8 @@ time with GOMAXPROCS=4 and removes both at the end.
 
 The tests are behaviour tests over real HTTP against the real database.
 `internal/testenv` builds the app exactly as `cmd/api` does.
-`internal/testenv/fakes` stands in for TMDB, Seerr, Meilisearch, MDBList,
-Jellyfin, the subtitle sites and the AI model over HTTP
+`internal/testenv/fakes` stands in for TMDB, Radarr, Sonarr, Meilisearch,
+MDBList, Jellyfin, the subtitle sites and the AI model over HTTP
 (`testenv.StartFaked`). `internal/subtitles` tests each site's client
 against a fake of its own answers. A service's own
 tests use `internal/testbase`, which gives the database, Valkey and
@@ -453,7 +546,11 @@ The libraries suite (`e2e/libraries.mjs`) is a fresh install with no
 Jellyfin and a real media service on clips run.sh makes: an admin adds the
 libraries, the scan finds the files, and Chromium on a desktop and as a
 phone plays them direct, remuxed and transcoded, switches audio, shows
-subtitles, seeks, resumes and records the watch at the end.
+subtitles (styled ones too), seeks, resumes and records the watch at the
+end. It runs twice: with library files through the api's stream proxy,
+then with `MEDIA_PUBLIC_URL` on the media service's own port, another
+origin, where it also checks that nothing of a library file went through
+the api and that the CSP and CORS refused nothing.
 
 `e2e/run.sh` starts Postgres and Valkey as `test.sh` does. It serves the
 app with the fakes and a seeded library through

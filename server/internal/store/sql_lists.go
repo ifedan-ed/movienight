@@ -10,4 +10,5 @@ var (
 	RatingsPageSQL          = ratingsPage
 	UnwatchedLibraryPageSQL = unwatchedLibraryPage
 	RecentSeedsSQL          = recentSeeds
+	UpNextOwnSQL            = upNextOwn
 )

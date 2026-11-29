@@ -4,6 +4,70 @@
  */
 
 export interface paths {
+    "/api/v1/app/pair": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * App Pair Start
+         * @description A TV app asks for a sign-in code (no sign-in needed). It shows `code` and polls
+         *     /api/v1/app/pair/poll with `poll` every `interval` seconds; the code runs out after
+         *     `expires_in` seconds and is used once.
+         */
+        post: operations["app_pair_start_api_v1_app_pair_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/app/pair/poll": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * App Pair Poll
+         * @description `waiting` until someone enters the code, then `ok` with the device token, once.
+         *     410 when the code ran out or was collected.
+         */
+        post: operations["app_pair_poll_api_v1_app_pair_poll_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/app/sign-out": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * App Sign Out
+         * @description Signs out the device token this call is made with (any profile, kids' too). 400 for a
+         *     browser's sign-in, which signs out at /signout.
+         */
+        post: operations["app_sign_out_api_v1_app_sign_out_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/app/token": {
         parameters: {
             query?: never;
@@ -18,6 +82,47 @@ export interface paths {
          * @description Swap the one-time code from /app/connect for this device's token.
          */
         post: operations["app_token_api_v1_app_token_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Approvals
+         * @description Kids' requests waiting for a parent (not from a kid's profile).
+         */
+        get: operations["approvals_api_v1_approvals_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/approvals/{approval_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answer Approval
+         * @description Approve (the request goes to Radarr or Sonarr, kept as the kid's and approved by you) or
+         *     decline a kid's request.
+         */
+        post: operations["approval_answer_api_v1_approvals__approval_id__post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -99,8 +204,10 @@ export interface paths {
         /**
          * Password Sign In
          * @description The phone app's username and password sign-in (PASSWORD_SIGNIN): the same device token
-         *     as /app/token. 404 when password sign-in is off, 401 for a wrong pair, 429 after five wrong
-         *     passwords for one username from one address (for 15 minutes; the sign-in page counts too).
+         *     as /app/token, and a `known_device` card to send with the next one. 404 when password sign-in
+         *     is off, 401 for a wrong pair, 429 "Too many tries. Wait N minutes." once the account's wrong
+         *     passwords earn a wait (counted per account, the sign-in page's too; a phone sending its card
+         *     has its own gentler count), or past the per-network ceiling.
          */
         post: operations["password_sign_in_api_v1_auth_password_post"];
         delete?: never;
@@ -700,8 +807,9 @@ export interface paths {
         put?: never;
         /**
          * Pair Device
-         * @description Confirm the code Kodi (or another TV app) shows: it can then report
-         *     what you watch, and nothing else.
+         * @description Confirm the code a TV shows. A Kodi's (`kind` scrobble) can then report what you
+         *     watch, and nothing else; the Movie Night TV app's (`kind` app) is signed in to your account,
+         *     on the profile you are on, as a phone is.
          */
         post: operations["pair_device_api_v1_me_devices_pair_post"];
         delete?: never;
@@ -896,17 +1004,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/me/players": {
+    "/api/v1/me/push": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Get Players */
-        get: operations["get_players_api_v1_me_players_get"];
-        /** Put Players */
-        put: operations["put_players_api_v1_me_players_put"];
+        get?: never;
+        /**
+         * Set Push
+         * @description Keep this phone's APNs token: it is then told when a request arrives, and, on a
+         *     grown-up's profile, when a kid asks for a title. Follows the profile the phone is on.
+         */
+        put: operations["set_push_api_v1_me_push_put"];
+        post?: never;
+        /**
+         * Drop Push
+         * @description Stop notifications to this phone.
+         */
+        delete: operations["drop_push_api_v1_me_push_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/push/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Push Settings
+         * @description Which kinds of notification the profile in use wants (all, until changed).
+         */
+        get: operations["get_push_prefs_api_v1_me_push_settings_get"];
+        /**
+         * Put Push Settings
+         * @description Switch kinds of notification on or off for the profile in use.
+         */
+        put: operations["put_push_prefs_api_v1_me_push_settings_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -931,6 +1070,27 @@ export interface paths {
         post: operations["new_scrobble_token_api_v1_me_scrobble_token_post"];
         /** Drop Scrobble Token */
         delete: operations["drop_scrobble_token_api_v1_me_scrobble_token_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/subtitles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Subtitle Settings
+         * @description The person's subtitle language and when subtitles show by themselves.
+         */
+        get: operations["get_subtitles_api_v1_me_subtitles_get"];
+        /** Put Subtitle Settings */
+        put: operations["put_subtitles_api_v1_me_subtitles_put"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -999,7 +1159,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/play/open": {
+    "/api/v1/profiles": {
         parameters: {
             query?: never;
             header?: never;
@@ -1007,36 +1167,67 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Open Session
-         * @description Back in Movie Night: the Play to ask "Finished it?" about now, if any.
+         * Profiles
+         * @description The account's profiles, its own first, for the "Who's watching?" picker and the manage page,
+         *     with the avatars, colours and kids' age limits a profile can take.
          */
-        get: operations["open_session_api_v1_play_open_get"];
+        get: operations["profiles_api_v1_profiles_get"];
         put?: never;
-        post?: never;
+        /**
+         * Create Profile
+         * @description Add a profile to the account (not from a kid's profile).
+         */
+        post: operations["profile_create_api_v1_profiles_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/v1/play/{session_id}": {
+    "/api/v1/profiles/{profile_id}": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Get Session */
-        get: operations["get_session_api_v1_play__session_id__get"];
+        get?: never;
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete Profile
+         * @description Delete a profile with everything it did, and sign out the devices on it. Not the account's own
+         *     profile, nor the one in use.
+         */
+        delete: operations["profile_delete_api_v1_profiles__profile_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Profile
+         * @description Rename, change the look, or make it a kid's (not from a kid's profile).
+         */
+        patch: operations["profile_update_api_v1_profiles__profile_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/profiles/{profile_id}/pin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Profile Pin */
+        put: operations["profile_pin_api_v1_profiles__profile_id__pin_put"];
+        post?: never;
+        /** Clear Profile Pin */
+        delete: operations["profile_pin_api_v1_profiles__profile_id__pin_delete"];
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/v1/play/{session_id}/back": {
+    "/api/v1/profiles/{profile_id}/select": {
         parameters: {
             query?: never;
             header?: never;
@@ -1046,27 +1237,11 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Back
-         * @description The player sent the person back from this Play: whether to ask now.
+         * Select Profile
+         * @description Put this browser or device on a profile: every later request runs as it. A profile with a PIN
+         *     needs it (403 when wrong, 429 after 5 wrong ones in 15 minutes).
          */
-        post: operations["back_api_v1_play__session_id__back_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/play/{session_id}/finish": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Finish */
-        post: operations["finish_api_v1_play__session_id__finish_post"];
+        post: operations["profile_select_api_v1_profiles__profile_id__select_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1133,9 +1308,10 @@ export interface paths {
         };
         /**
          * Get Requests
-         * @description Seerr requests, newest first (everyone's, or yours), with live status
-         *     and download progress: 40 a page, every page reachable ("more"), and
-         *     how many in all.
+         * @description Requests made here (and those imported from before), newest first:
+         *     everyone's, or this profile's. Each with Radarr's or Sonarr's status and
+         *     download progress: 40 a page, every page reachable ("more"), and how
+         *     many in all.
          */
         get: operations["get_requests_api_v1_requests_get"];
         put?: never;
@@ -1307,7 +1483,7 @@ export interface paths {
         };
         /**
          * Subtitle Languages
-         * @description The languages Search online offers, and the person's own (Profile → Players).
+         * @description The languages Search online offers, and the person's own (Profile → Subtitles).
          */
         get: operations["subtitle_languages_api_v1_subtitles_languages_get"];
         put?: never;
@@ -1589,11 +1765,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Play Info */
+        /**
+         * Play Info
+         * @description Whether the title plays, and the episode a show's Play starts.
+         */
         get: operations["play_info_api_v1_title__media___tmdb_id__play_get"];
         put?: never;
-        /** Play */
-        post: operations["play_api_v1_title__media___tmdb_id__play_post"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1649,9 +1827,13 @@ export interface paths {
         put?: never;
         /**
          * Request Title
-         * @description Send the request to Seerr as this person. A 409 from Seerr (it already
-         *     has one) is not an error: the button moves to that request's status.
-         *     Shows can ask for some seasons only.
+         * @description Add the title to Radarr (a film) or Sonarr (a show) and search for it,
+         *     kept as this profile's request. One they want already is not an error
+         *     (already): the button moves to its status. Shows can ask for some
+         *     seasons, some single episodes (season and episode, as the season page
+         *     numbers them), or both; neither is the whole show. A show Sonarr has
+         *     gets those seasons and episodes added; an episode Sonarr wants or has
+         *     already is no new request.
          */
         post: operations["request_title_api_v1_title__media___tmdb_id__request_post"];
         delete?: never;
@@ -1708,11 +1890,31 @@ export interface paths {
         };
         /**
          * Get Status
-         * @description Fresh request and download state, for the polling request button. Seerr's record is shared
-         *     by every poller for a few seconds (one call per title per window).
+         * @description Fresh request and download state, for the polling request button. Radarr's or Sonarr's
+         *     answer is shared by every poller for a few seconds (one read per title per window).
          */
         get: operations["get_status_api_v1_title__media___tmdb_id__status_get"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/title/{media}/{tmdb_id}/subtitle-choice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Subtitle Choice
+         * @description The person picked a subtitle (or Off) in the player: the next play of the title starts with it, the same track on this file, the one most like it on another file or episode.
+         */
+        put: operations["subtitle_choice_api_v1_title__media___tmdb_id__subtitle_choice_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1894,6 +2096,21 @@ export interface components {
             matches: components["schemas"]["AiGuess"][];
             note?: string | null;
         };
+        AppPairPollOut: {
+            /** Format: int32 */
+            device_id?: number;
+            /** @enum {string} */
+            status: "waiting" | "ok";
+            token?: string;
+            user?: string;
+        };
+        AppPairStartIn: {
+            /** @default Movie Night on a TV */
+            device: string;
+            user?: string;
+        } & {
+            [key: string]: unknown;
+        };
         AppTokenIn: {
             code: string;
             verifier: string;
@@ -1903,14 +2120,43 @@ export interface components {
         AppTokenOut: {
             /** Format: int32 */
             device_id: number;
+            /** @description Keep it and send it with the next password sign-in */
+            known_device?: string;
             /** @default true */
             ok: boolean;
             token: string;
             user: string;
         };
-        BackOut: {
-            ask: boolean;
-            session: components["schemas"]["PlaySessionOut"];
+        Approval: {
+            card?: components["schemas"]["Card"];
+            created_at: string;
+            /** @default [] */
+            episodes: components["schemas"]["EpisodeMark"][];
+            /** Format: int32 */
+            id: number;
+            /** Format: int32 */
+            profile_id: number;
+            profile_name: string;
+            seasons: number[];
+        };
+        ApprovalAnswerIn: {
+            approve: boolean;
+        } & {
+            [key: string]: unknown;
+        };
+        ApprovalAnswerOut: {
+            /**
+             * @description Radarr or Sonarr wanted it already
+             * @default false
+             */
+            already: boolean;
+            /** @default false */
+            dry_run: boolean;
+            /** @default true */
+            ok: boolean;
+        };
+        ApprovalsOut: {
+            items: components["schemas"]["Approval"][];
         };
         Card: {
             backdrop?: string | null;
@@ -1924,7 +2170,8 @@ export interface components {
             jellyfin_url?: string | null;
             /** @example movie:603 */
             key: string;
-            media_status?: string | null;
+            /** @enum {string|null} */
+            media_status?: "pending" | "processing" | "partial" | "available" | null;
             /** @enum {string} */
             media_type: "movie" | "tv";
             overview?: string | null;
@@ -1933,8 +2180,11 @@ export interface components {
             /** Format: int64 */
             rating?: number | null;
             /** @enum {string|null} */
-            request?: "pending" | "processing" | "partial" | "available" | "dry_run" | null;
-            request_status?: string | null;
+            request?: "pending" | "processing" | "partial" | "available" | "dry_run" | "approval" | null;
+            request_episodes?: components["schemas"]["EpisodeMark"][];
+            request_seasons?: number[];
+            /** @enum {string|null} */
+            request_status?: "requested" | "dry_run" | "declined" | "failed" | null;
             requested_at?: string | null;
             requested_by?: string | null;
             title: string;
@@ -2008,12 +2258,6 @@ export interface components {
             /** @default true */
             ok: boolean;
         };
-        CustomPlayerIn: {
-            name: string;
-            template: string;
-        } & {
-            [key: string]: unknown;
-        };
         DeviceOut: {
             created_at: string;
             expires_at: string;
@@ -2070,6 +2314,8 @@ export interface components {
             overview?: string | null;
             /** Format: int64 */
             rating?: number | null;
+            /** @enum {string|null} */
+            request?: "pending" | "processing" | "available" | "approval" | null;
             /** Format: int64 */
             runtime?: number | null;
             still?: string | null;
@@ -2110,6 +2356,14 @@ export interface components {
             name?: string | null;
             /** Format: int64 */
             season?: number | null;
+        };
+        EpisodeRequest: {
+            /** Format: int64 */
+            episode: number;
+            /** @enum {string|null} */
+            request?: "pending" | "processing" | "available" | "dry_run" | "approval" | null;
+            /** Format: int64 */
+            season: number;
         };
         EpisodesIn: {
             episodes: components["schemas"]["EpisodeMark"][];
@@ -2156,12 +2410,6 @@ export interface components {
             vote?: number | null;
             /** Format: int64 */
             year?: number | null;
-        };
-        FinishIn: {
-            /** @enum {string} */
-            outcome: "watched" | "not_finished" | "dismissed";
-        } & {
-            [key: string]: unknown;
         };
         FolderProblem: {
             error: string;
@@ -2593,6 +2841,9 @@ export interface components {
             is_admin: boolean;
             jellyfin: components["schemas"]["JellyfinLink"];
             limits?: components["schemas"]["TextLimits"];
+            profile: components["schemas"]["Profile"];
+            /** Format: int64 */
+            profile_count: number;
             scrobble_token_set: boolean;
             stats: components["schemas"]["Stats"];
             time_zone?: string | null;
@@ -2641,10 +2892,6 @@ export interface components {
         OnlineSubtitlesOut: {
             tracks: components["schemas"]["OnlineSubtitle"][];
         };
-        /** OpenSessionOut */
-        OpenSessionOut: {
-            session?: components["schemas"]["PlaySessionOut"] | null;
-        };
         PageOut: {
             items: components["schemas"]["Card"][];
             more: boolean;
@@ -2660,6 +2907,8 @@ export interface components {
         };
         PairConfirmOut: {
             device: string;
+            /** @enum {string} */
+            kind: "app" | "scrobble";
             /** @default true */
             ok: boolean;
         };
@@ -2701,6 +2950,8 @@ export interface components {
              * @default Movie Night app
              */
             device: string;
+            /** @description The known_device a past password sign-in returned */
+            known_device?: string;
             password: string;
             username: string;
         } & {
@@ -2729,93 +2980,21 @@ export interface components {
             count: number;
             posters: string[];
         };
-        PlayIn: {
-            /** Format: int64 */
-            episode?: number | null;
-            player: string;
-            /**
-             * @default web
-             * @enum {string}
-             */
-            return_to: "web" | "app";
-            /** Format: int64 */
-            season?: number | null;
-            /** Format: int64 */
-            subtitle?: number | null;
-        } & {
-            [key: string]: unknown;
-        };
         PlayInfo: {
             available: boolean;
             /** Format: int64 */
-            chosen_subtitle?: number | null;
-            default_player: string;
-            /** Format: int64 */
             episode?: number | null;
-            /** @description Jellyfin has it: the outside players can play it */
-            in_jellyfin?: boolean;
-            /** @description Movie Night's own library has it: Play here plays that copy */
+            /** @description always false (app builds before 2026-11-28 then open their own player) */
+            in_jellyfin: boolean;
+            /** @description Movie Night's own library has it (the player plays that copy); otherwise Jellyfin's is played */
             in_library?: boolean;
-            jellyfin_item_id?: string | null;
-            linked: boolean;
-            players: components["schemas"]["Player"][];
-            /**
-             * Format: int64
-             * @default 0
-             */
-            resume_seconds: number;
+            /** @description always empty (app builds before 2026-11-28 read it) */
+            players: string[];
             /** Format: int64 */
             season?: number | null;
-            subtitle_language?: string | null;
-            /** @default [] */
-            subtitles: components["schemas"]["SubtitleTrack"][];
+            /** @description always empty (app builds before 2026-11-28 read it) */
+            subtitles: string[];
             title?: string | null;
-            web_url?: string | null;
-        };
-        PlayOut: {
-            session_id: string;
-            url: string;
-            web_url?: string | null;
-        };
-        PlaySessionOut: {
-            /** Format: int32 */
-            episode?: number | null;
-            id: string;
-            key?: string | null;
-            media_type: string;
-            player: string;
-            poster?: string | null;
-            /** Format: int32 */
-            season?: number | null;
-            started_at: string;
-            title: string;
-            /** Format: int32 */
-            tmdb_id?: number | null;
-        };
-        Player: {
-            builtin: boolean;
-            /** @default true */
-            enabled: boolean;
-            id: string;
-            name: string;
-            template?: string | null;
-        };
-        PlayerSettingsIn: {
-            ask_finished?: boolean | null;
-            /** @default [] */
-            custom: components["schemas"]["CustomPlayerIn"][];
-            default_player?: string | null;
-            enabled?: string[] | null;
-            subtitle_language?: string | null;
-        } & {
-            [key: string]: unknown;
-        };
-        PlayerSettingsOut: {
-            /** @default true */
-            ask_finished: boolean;
-            default_player: string;
-            players: components["schemas"]["Player"][];
-            subtitle_language?: string | null;
         };
         PosterRow: {
             /** @enum {string|null} */
@@ -2833,6 +3012,76 @@ export interface components {
             style: "poster";
             subtitle?: string | null;
             title: string;
+        };
+        Profile: {
+            /** @description The profile this sign-in is on */
+            active: boolean;
+            /** @description One of ProfilesOut.avatars; "" draws the name's first letter */
+            avatar: string;
+            /** @description One of ProfilesOut.colours */
+            colour: string;
+            /** Format: int32 */
+            id: number;
+            kid: boolean;
+            /** Format: int64 */
+            max_age?: number | null;
+            name: string;
+            /** @description The account's own profile (cannot be deleted or made a kid's) */
+            owner: boolean;
+            /** @description Switching to it asks for its 4-digit PIN */
+            pin: boolean;
+            /**
+             * @description A kid's requests: off, or each waits for a parent
+             * @enum {string}
+             */
+            requests: "off" | "approval";
+        };
+        ProfileIn: {
+            avatar?: string;
+            colour: string;
+            /** @default false */
+            kid: boolean;
+            /**
+             * Format: int64
+             * @description A kid's only: one of age_limits
+             */
+            max_age?: number;
+            name: string;
+            /**
+             * @description A kid's only
+             * @default off
+             * @enum {string}
+             */
+            requests: "off" | "approval";
+        } & {
+            [key: string]: unknown;
+        };
+        ProfilePINIn: {
+            /** @description 4 digits */
+            pin: string;
+        } & {
+            [key: string]: unknown;
+        };
+        ProfileSelectIn: {
+            pin?: string;
+        } & {
+            [key: string]: unknown;
+        };
+        ProfileSelectOut: {
+            /** @default true */
+            ok: boolean;
+            profile: components["schemas"]["Profile"];
+        };
+        ProfilesOut: {
+            /** Format: int32 */
+            active: number;
+            /** @description The ages a kid's max_age can be */
+            age_limits: number[];
+            avatars: string[];
+            /** @description False on a kid's profile: add, change and delete are refused */
+            can_manage: boolean;
+            colours: string[];
+            items: components["schemas"]["Profile"][];
         };
         Progress: {
             eta?: string | null;
@@ -2856,6 +3105,22 @@ export interface components {
         };
         ProvidersOut: {
             providers: components["schemas"]["Provider"][];
+        };
+        PushIn: {
+            /** @enum {string} */
+            platform: "ios";
+            sandbox?: boolean;
+            token: string;
+        } & {
+            [key: string]: unknown;
+        };
+        PushPrefs: {
+            asked: boolean;
+            episodes: boolean;
+            ready: boolean;
+            tv: boolean;
+        } & {
+            [key: string]: unknown;
         };
         QuickConnectIn: {
             secret: string;
@@ -2916,12 +3181,14 @@ export interface components {
             recommendations: components["schemas"]["Card"][];
         };
         RequestIn: {
+            episodes?: components["schemas"]["EpisodeMark"][] | null;
             seasons?: number[] | null;
         } & {
             [key: string]: unknown;
         };
         RequestOut: {
             already: boolean;
+            episodes?: components["schemas"]["EpisodeRequest"][];
             /** @default true */
             ok: boolean;
             state: components["schemas"]["TitleState"];
@@ -3055,6 +3322,8 @@ export interface components {
              */
             page: number;
             people: components["schemas"]["PersonHit"][];
+            /** @default false */
+            people_first: boolean;
             tmdb: components["schemas"]["Card"][];
         };
         Season: {
@@ -3074,6 +3343,8 @@ export interface components {
         };
         SeasonOut: {
             air_date?: string | null;
+            /** @default false */
+            can_request: boolean;
             episodes: components["schemas"]["Episode"][];
             name?: string | null;
             /** Format: int64 */
@@ -3159,6 +3430,17 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        SubtitleChoiceIn: {
+            forced?: boolean;
+            hearing_impaired?: boolean;
+            language?: string;
+            /** @description the play's stream ticket: which file it was picked on */
+            ticket: string;
+            /** @description the file's stream index, o<id> for a stored online subtitle, empty for Off */
+            track: string;
+        } & {
+            [key: string]: unknown;
+        };
         SubtitleDelayIn: {
             /** Format: double */
             delay_s: number;
@@ -3171,11 +3453,28 @@ export interface components {
             name: string;
         };
         SubtitleLanguagesOut: {
-            /** @description the person's subtitle language (Profile → Players), else en */
+            /** @description the person's subtitle language (Profile → Subtitles), else en */
             default: string;
             /** @description false: no subtitle source is set up, and the player hides Search online */
             enabled: boolean;
             languages: components["schemas"]["SubtitleLanguage"][];
+        };
+        SubtitlePrefs: {
+            /** @description ISO 639-2 (eng, ger...); empty for none */
+            subtitle_language?: string | null;
+            /**
+             * @description when a play starts with subtitles in subtitle_language: off; foreign (forced ones always, the full track when the audio is in another language); always
+             * @default foreign
+             * @enum {string}
+             */
+            subtitle_mode: "off" | "foreign" | "always";
+        };
+        SubtitlePrefsIn: {
+            subtitle_language?: string | null;
+            /** @enum {string|null} */
+            subtitle_mode?: "off" | "foreign" | "always" | null;
+        } & {
+            [key: string]: unknown;
         };
         SubtitleResult: {
             /** @description false while the source's download allowance is used up */
@@ -3206,15 +3505,6 @@ export interface components {
             /** @description sources that failed or are out of downloads, in plain words */
             notes: string[];
             results: components["schemas"]["SubtitleResult"][];
-        };
-        SubtitleTrack: {
-            default: boolean;
-            external: boolean;
-            /** Format: int64 */
-            index: number;
-            label: string;
-            language?: string | null;
-            text: boolean;
         };
         SyncOut: {
             counts: {
@@ -3350,7 +3640,7 @@ export interface components {
             /** Format: int64 */
             rating?: number | null;
             /** @enum {string|null} */
-            request?: "pending" | "processing" | "partial" | "available" | "dry_run" | null;
+            request?: "pending" | "processing" | "partial" | "available" | "dry_run" | "approval" | null;
             requested_at?: string | null;
             /**
              * Format: int64
@@ -3379,7 +3669,9 @@ export interface components {
             tmdb_id: number | null;
         };
         UpNextItem: {
+            air_date?: string | null;
             backdrop?: string | null;
+            download?: components["schemas"]["Progress"];
             /** Format: int64 */
             episode?: number | null;
             image_item?: string | null;
@@ -3387,17 +3679,24 @@ export interface components {
             key?: string | null;
             /** @enum {string|null} */
             media_type?: "movie" | "tv" | null;
+            /** @default false */
+            new: boolean;
+            /** @default true */
+            playable: boolean;
             poster?: string | null;
             /**
              * Format: int64
              * @default 0
              */
             progress: number;
+            /** @enum {string|null} */
+            request?: "pending" | "processing" | "available" | null;
             /** Format: int64 */
             runtime_min?: number | null;
             /** Format: int64 */
             season?: number | null;
             series_item?: string | null;
+            still?: string | null;
             subtitle?: string | null;
             title?: string;
             /** Format: int64 */
@@ -3431,11 +3730,11 @@ export interface components {
              * @description the audio output's channels (AudioContext maxChannelCount); 6 or more keeps surround sound in a library transcode
              */
             audio_channels?: number;
-            direct_audio: ("aac" | "mp3" | "opus" | "flac" | "ac3" | "eac3" | "vorbis" | "alac")[];
-            /** @description containers the video element plays as a file */
-            direct_containers: ("mp4" | "webm")[];
+            direct_audio: ("aac" | "mp3" | "opus" | "flac" | "ac3" | "eac3" | "vorbis" | "alac" | "dts" | "truehd")[];
+            /** @description containers the player plays as a file (mkv: the phone app's mpv) */
+            direct_containers: ("mp4" | "webm" | "mkv")[];
             direct_video: ("h264" | "hevc" | "av1" | "vp9" | "vp8")[];
-            hls_audio: ("aac" | "mp3" | "opus" | "flac" | "ac3" | "eac3" | "vorbis" | "alac")[];
+            hls_audio: ("aac" | "mp3" | "opus" | "flac" | "ac3" | "eac3" | "vorbis" | "alac" | "dts" | "truehd")[];
             hls_video: ("h264" | "hevc" | "av1" | "vp9" | "vp8")[];
         };
         WatchChapter: {
@@ -3457,6 +3756,11 @@ export interface components {
             caps: components["schemas"]["WatchCaps"];
             /** Format: int64 */
             episode?: number | null;
+            /**
+             * @description a Quality preset the server shrinks the stream to (watch answer's qualities); left out plays the file at its own quality
+             * @enum {string|null}
+             */
+            quality?: "1080p" | "720p" | "480p" | null;
             /** @description the ticket of the play this continues */
             replace?: string | null;
             /** Format: int64 */
@@ -3492,7 +3796,15 @@ export interface components {
             mode: "direct" | "hls";
             /** @description the episode after this one; left out at the end */
             next?: components["schemas"]["WatchNext"];
+            /** @description subtitles found online for this file, the household's */
+            online_subtitles: components["schemas"]["OnlineSubtitle"][];
             play_id: string;
+            /** @description the Quality presets that shrink this file, largest first; empty for a small file */
+            qualities: components["schemas"]["WatchQuality"][];
+            /** @description the preset this stream is shrunk to; empty: the file's own quality (also when the asked preset would not shrink it) */
+            quality: string;
+            /** @description a preset was asked for, every transcode slot was taken, and the film plays at its own quality instead */
+            quality_busy?: boolean;
             /**
              * Format: double
              * @description where the person left off; 0 from the start
@@ -3508,9 +3820,16 @@ export interface components {
             source?: "library" | "jellyfin";
             /**
              * Format: int64
-             * @description the subtitle to show at the start
+             * @description the file's subtitle to start with: the one picked for this title before, else the person's language and subtitle mode; on a restart, the burnt-in one
              */
             subtitle_index?: number | null;
+            /**
+             * Format: int64
+             * @description the stored online subtitle to start with instead (online_subtitles)
+             */
+            subtitle_online_id?: number | null;
+            /** @description Search online can find more (a subtitle source is set up) */
+            subtitle_search: boolean;
             subtitles: components["schemas"]["WatchTrack"][];
             /** @description the stream ticket: in every stream address and every report */
             ticket: string;
@@ -3518,6 +3837,24 @@ export interface components {
             /** Format: int64 */
             tmdb_id: number;
             url: string;
+            /** Format: int64 */
+            year?: number;
+        };
+        WatchQuality: {
+            /**
+             * Format: int64
+             * @description the whole stream's ceiling, bits per second
+             */
+            bitrate: number;
+            /** Format: int64 */
+            height: number;
+            /** @description what the watch request's quality takes */
+            id: string;
+            /**
+             * Format: int64
+             * @description the picture fits in width x height
+             */
+            width: number;
         };
         WatchReportIn: {
             /** Format: int64 */
@@ -3560,6 +3897,8 @@ export interface components {
             default: boolean;
             external?: boolean;
             forced?: boolean;
+            /** @description subtitles: for the hard of hearing (SDH) */
+            hearing_impaired?: boolean;
             /** Format: int64 */
             index: number;
             /** @description subtitles: text, ass or image */
@@ -3596,6 +3935,101 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    app_pair_start_api_v1_app_pair_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppPairStartIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PairStartOut"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    app_pair_poll_api_v1_app_pair_poll_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PairPollIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppPairPollOut"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    app_sign_out_api_v1_app_sign_out_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ok"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     app_token_api_v1_app_token_post: {
         parameters: {
             query?: never;
@@ -3616,6 +4050,70 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AppTokenOut"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    approvals_api_v1_approvals_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalsOut"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    approval_answer_api_v1_approvals__approval_id__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                approval_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApprovalAnswerIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalAnswerOut"];
                 };
             };
             /** @description Error */
@@ -5308,7 +5806,40 @@ export interface operations {
             };
         };
     };
-    get_players_api_v1_me_players_get: {
+    set_push_api_v1_me_push_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PushIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ok"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    drop_push_api_v1_me_push_delete: {
         parameters: {
             query?: never;
             header?: never;
@@ -5323,7 +5854,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PlayerSettingsOut"];
+                    "application/json": components["schemas"]["Ok"];
                 };
             };
             /** @description Error */
@@ -5337,7 +5868,36 @@ export interface operations {
             };
         };
     };
-    put_players_api_v1_me_players_put: {
+    get_push_prefs_api_v1_me_push_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushPrefs"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    put_push_prefs_api_v1_me_push_settings_put: {
         parameters: {
             query?: never;
             header?: never;
@@ -5346,7 +5906,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["PlayerSettingsIn"];
+                "application/json": components["schemas"]["PushPrefs"];
             };
         };
         responses: {
@@ -5356,7 +5916,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PlayerSettingsOut"];
+                    "application/json": components["schemas"]["PushPrefs"];
                 };
             };
             /** @description Error */
@@ -5415,6 +5975,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Ok"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    get_subtitles_api_v1_me_subtitles_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubtitlePrefs"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    put_subtitles_api_v1_me_subtitles_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubtitlePrefsIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubtitlePrefs"];
                 };
             };
             /** @description Error */
@@ -5525,7 +6147,7 @@ export interface operations {
             };
         };
     };
-    open_session_api_v1_play_open_get: {
+    profiles_api_v1_profiles_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -5540,7 +6162,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["OpenSessionOut"];
+                    "application/json": components["schemas"]["ProfilesOut"];
                 };
             };
             /** @description Error */
@@ -5554,12 +6176,45 @@ export interface operations {
             };
         };
     };
-    get_session_api_v1_play__session_id__get: {
+    profile_create_api_v1_profiles_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProfileIn"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Profile"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    profile_delete_api_v1_profiles__profile_id__delete: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                session_id: string;
+                profile_id: number;
             };
             cookie?: never;
         };
@@ -5571,7 +6226,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PlaySessionOut"];
+                    "application/json": components["schemas"]["Ok"];
                 };
             };
             /** @description Error */
@@ -5585,49 +6240,53 @@ export interface operations {
             };
         };
     };
-    back_api_v1_play__session_id__back_post: {
+    profile_update_api_v1_profiles__profile_id__patch: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                session_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BackOut"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    finish_api_v1_play__session_id__finish_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                session_id: string;
+                profile_id: number;
             };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["FinishIn"];
+                "application/json": components["schemas"]["ProfileIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Profile"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    profile_pin_api_v1_profiles__profile_id__pin_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                profile_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProfilePINIn"];
             };
         };
         responses: {
@@ -5638,6 +6297,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Ok"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    profile_pin_api_v1_profiles__profile_id__pin_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                profile_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ok"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    profile_select_api_v1_profiles__profile_id__select_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                profile_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProfileSelectIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileSelectOut"];
                 };
             };
             /** @description Error */
@@ -6621,42 +7346,6 @@ export interface operations {
             };
         };
     };
-    play_api_v1_title__media___tmdb_id__play_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                media: "movie" | "tv";
-                tmdb_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PlayIn"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PlayOut"];
-                };
-            };
-            /** @description Error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
     set_rating_api_v1_title__media___tmdb_id__rating_post: {
         parameters: {
             query?: never;
@@ -6877,6 +7566,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TitleState"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    subtitle_choice_api_v1_title__media___tmdb_id__subtitle_choice_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                media: "movie" | "tv";
+                tmdb_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubtitleChoiceIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ok"];
                 };
             };
             /** @description Error */

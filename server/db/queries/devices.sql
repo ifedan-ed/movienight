@@ -5,9 +5,11 @@
 -- name: DeleteExpiredAppCodes :exec
 DELETE FROM app_codes WHERE expires_at < now();
 
+-- profile_id: the profile the browser that made the code was on; the phone
+-- starts there (NULL: the account's own).
 -- name: CreateAppCode :exec
-INSERT INTO app_codes (code_hash, user_id, challenge, device, expires_at)
-VALUES ($1, $2, $3, $4, $5);
+INSERT INTO app_codes (code_hash, user_id, challenge, device, expires_at, profile_id)
+VALUES ($1, $2, $3, $4, $5, sqlc.narg(profile_id));
 
 -- TakeAppCode redeems a code in one statement: it is deleted only when it is
 -- unexpired AND the PKCE challenge matches, so a wrong verifier does not burn
@@ -16,18 +18,33 @@ VALUES ($1, $2, $3, $4, $5);
 -- name: TakeAppCode :one
 DELETE FROM app_codes
 WHERE code_hash = $1 AND challenge = $2 AND expires_at > now()
-RETURNING user_id, device;
+RETURNING user_id, device, profile_id;
 
 -- name: GetAppCode :one
 SELECT * FROM app_codes WHERE code_hash = $1;
 
 -- name: CreateAppToken :one
-INSERT INTO app_tokens (user_id, name, token_hash, scope, created_at)
-VALUES ($1, $2, $3, $4, now())
+INSERT INTO app_tokens (user_id, name, token_hash, scope, created_at, profile_id)
+VALUES ($1, $2, $3, $4, now(), sqlc.narg(profile_id))
 RETURNING *;
 
--- name: GetAppTokenByHash :one
-SELECT * FROM app_tokens WHERE token_hash = $1;
+-- AppTokenUser is the one query a device token costs: the token, the
+-- profile it is on (users: the account's own row while profile_id is NULL)
+-- and the account's username (admin rights follow it). The join re-checks
+-- that the profile belongs to the token's account. (Before profiles this
+-- was two queries: the token, then its person.)
+-- name: AppTokenUser :one
+SELECT sqlc.embed(app_tokens), sqlc.embed(users), acct.username AS account_username
+FROM app_tokens
+JOIN users acct ON acct.id = app_tokens.user_id
+JOIN users ON users.id = COALESCE(app_tokens.profile_id, app_tokens.user_id)
+          AND (app_tokens.profile_id IS NULL OR users.account_id = app_tokens.user_id)
+WHERE app_tokens.token_hash = $1;
+
+-- SetAppTokenProfile puts a phone or TV on a profile (NULL: the account's
+-- own row). internal/profiles checks the profile and its PIN first.
+-- name: SetAppTokenProfile :exec
+UPDATE app_tokens SET profile_id = sqlc.narg(profile_id) WHERE id = @id;
 
 -- name: TouchAppToken :exec
 UPDATE app_tokens SET last_used_at = now() WHERE id = $1;
@@ -60,27 +77,31 @@ DELETE FROM pair_codes WHERE expires_at < now();
 -- name: CountPairCodes :one
 SELECT count(*) FROM pair_codes;
 
+-- scope: 'scrobble' for Kodi, 'app' for the TV app (migration 0031).
 -- name: CreatePairCode :exec
-INSERT INTO pair_codes (code_hash, poll_hash, device, expires_at)
-VALUES ($1, $2, $3, $4);
+INSERT INTO pair_codes (code_hash, poll_hash, device, expires_at, scope)
+VALUES ($1, $2, $3, $4, @scope);
 
 -- ConfirmPairCode claims a TV's code for a person in one statement (only an
 -- unclaimed, unexpired code), so two people confirming the same code at once
 -- cannot both win.
+-- profile_id: the profile the person confirming is on; the TV reports
+-- that profile's watches.
 -- name: ConfirmPairCode :one
-UPDATE pair_codes SET user_id = $2
+UPDATE pair_codes SET user_id = $2, profile_id = sqlc.narg(profile_id)
 WHERE code_hash = $1 AND user_id IS NULL AND expires_at > now()
-RETURNING device;
+RETURNING device, scope;
 
 -- name: GetPairCode :one
 SELECT * FROM pair_codes WHERE code_hash = $1;
 
 -- CollectPairCode hands a confirmed code over exactly once: the row goes in
--- the same statement that reads it.
+-- the same statement that reads it. Only a code of the poll route's own
+-- scope is collected (0031), so a Kodi's secret never yields an app token.
 -- name: CollectPairCode :one
 DELETE FROM pair_codes
-WHERE poll_hash = $1 AND user_id IS NOT NULL AND expires_at > now()
-RETURNING user_id, device;
+WHERE poll_hash = $1 AND scope = @scope AND user_id IS NOT NULL AND expires_at > now()
+RETURNING user_id, device, profile_id;
 
 -- name: GetPairCodeByPoll :one
-SELECT * FROM pair_codes WHERE poll_hash = $1;
+SELECT * FROM pair_codes WHERE poll_hash = $1 AND scope = @scope;

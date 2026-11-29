@@ -9,3 +9,9 @@ __pycache__/
 *.db-wal
 secrets/
 e2e/node_modules/
+
+# The native Android TV app's Gradle output (tv-android/)
+tv-android/.gradle/
+tv-android/build/
+tv-android/app/build/
+tv-android/local.properties

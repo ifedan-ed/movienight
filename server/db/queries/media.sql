@@ -17,6 +17,11 @@ SELECT * FROM media_libraries WHERE id = $1;
 -- name: MediaLibraryIDs :many
 SELECT id FROM media_libraries ORDER BY id;
 
+-- MediaLibraryIDsOfKind is the libraries of one kind (movies or shows): a
+-- file Radarr imported is scanned for in the film libraries only.
+-- name: MediaLibraryIDsOfKind :many
+SELECT id FROM media_libraries WHERE kind = $1 ORDER BY id;
+
 -- name: MediaLibraryCreate :one
 INSERT INTO media_libraries (name, kind, paths) VALUES ($1, $2, @paths::text[]) RETURNING *;
 

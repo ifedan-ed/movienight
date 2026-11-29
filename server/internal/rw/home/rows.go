@@ -4,14 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"strconv"
 	"strings"
 	"time"
 
 	"movienight/server/internal/airows"
-	"movienight/server/internal/cache"
-	"movienight/server/internal/clients"
 	"movienight/server/internal/homecfg"
 	"movienight/server/internal/rows"
 	"movienight/server/internal/rw/schema"
@@ -136,153 +133,6 @@ func (r *routes) heroCards(ctx context.Context, u *store.User, tab string) ([]sc
 	}
 	if out == nil {
 		out = []schema.Card{}
-	}
-	return out, nil
-}
-
-// ---------------------------------------------------------------------------
-// Up next: Jellyfin's "Continue watching" and "Next up"
-// ---------------------------------------------------------------------------
-
-// Up next is cached for continueTTL under cache.ContinueKey; everything
-// that changes what the person watched forgets it (see there).
-const continueTTL = 60 * time.Second
-
-type continueData struct {
-	Resume []clients.JSON `json:"resume"`
-	Next   []clients.JSON `json:"next"`
-}
-
-// continueRow is every item of the person's Jellyfin "Continue watching"
-// and "Next up" (no cap), one per show, as wide items. No linked Jellyfin:
-// no row. Jellyfin failing: no row, logged (a deliberate degrade: Home
-// still loads).
-func (r *routes) continueRow(ctx context.Context, u *store.User, tab string) ([]schema.UpNextItem, error) {
-	if u.JellyfinUserID == nil || *u.JellyfinUserID == "" {
-		return nil, nil
-	}
-	jfUser := *u.JellyfinUserID
-	got, err := cache.Cached(ctx, r.d.Cache, cache.ContinueKey(u.ID), cache.Options{TTL: continueTTL},
-		func(ctx context.Context) (continueData, error) {
-			resume, err := r.d.Clients.Jellyfin.Resume(ctx, jfUser)
-			if err != nil {
-				return continueData{}, err
-			}
-			next, err := r.d.Clients.Jellyfin.NextUp(ctx, jfUser)
-			return continueData{Resume: resume, Next: next}, err
-		})
-	if err != nil {
-		r.d.Log.WarnContext(ctx, "Jellyfin's Up next couldn't be read; the row is left out", "err", err)
-		return nil, nil
-	}
-	media := homecfg.TabMedia(tab)
-	all := append(append([]clients.JSON{}, got.Resume...), got.Next...)
-	var seriesIDs []string
-	for _, it := range all {
-		if s, _ := it["SeriesId"].(string); s != "" {
-			seriesIDs = append(seriesIDs, s)
-		}
-	}
-	series := map[string]int{}
-	if len(seriesIDs) > 0 {
-		rows, err := r.d.Q.SeriesTMDBIDs(ctx, seriesIDs)
-		if err != nil {
-			return nil, err
-		}
-		for _, s := range rows {
-			series[s.JellyfinID] = int(s.TmdbID)
-		}
-	}
-	str := func(m clients.JSON, k string) *string {
-		if s, ok := m[k].(string); ok && s != "" {
-			return &s
-		}
-		return nil
-	}
-	intOf := func(m clients.JSON, k string) *int {
-		if f, ok := m[k].(float64); ok {
-			n := int(f)
-			return &n
-		}
-		return nil
-	}
-	var out []schema.UpNextItem
-	var keys []string
-	seen := map[string]bool{}
-	for _, it := range all {
-		kind, _ := it["Type"].(string)
-		e := schema.UpNextItem{JellyfinID: str(it, "Id"), ImageItem: str(it, "Id"), SeriesItem: str(it, "SeriesId")}
-		switch kind {
-		case "Movie":
-			if media == "tv" {
-				continue
-			}
-			ids, _ := it["ProviderIds"].(map[string]any)
-			if t, _ := ids["Tmdb"].(string); t != "" {
-				if n, err := strconv.Atoi(t); err == nil && n > 0 {
-					k := titles.Key("movie", n)
-					e.Key = &k
-				}
-			}
-			e.Title, _ = it["Name"].(string)
-		case "Episode":
-			if media == "movie" {
-				continue
-			}
-			sid, _ := it["SeriesId"].(string)
-			if seen[sid] {
-				continue // one per show
-			}
-			seen[sid] = true
-			if tid, ok := series[sid]; ok {
-				k := titles.Key("tv", tid)
-				e.Key = &k
-			}
-			e.Title, _ = it["SeriesName"].(string)
-			sn, en := "?", "?"
-			if s := intOf(it, "ParentIndexNumber"); s != nil {
-				sn = strconv.Itoa(*s)
-			}
-			if n := intOf(it, "IndexNumber"); n != nil {
-				en = strconv.Itoa(*n)
-			}
-			sub := fmt.Sprintf("S%s · E%s", sn, en)
-			if name, _ := it["Name"].(string); name != "" {
-				sub += " – " + name
-			}
-			e.Subtitle, e.Season, e.Episode = &sub, intOf(it, "ParentIndexNumber"), intOf(it, "IndexNumber")
-		default:
-			continue
-		}
-		if ud, ok := it["UserData"].(map[string]any); ok {
-			if p, ok := ud["PlayedPercentage"].(float64); ok {
-				e.Progress = int(math.Round(p))
-			}
-		}
-		if ticks, ok := it["RunTimeTicks"].(float64); ok {
-			if m := int(math.Round(ticks / 600_000_000)); m > 0 {
-				e.RuntimeMin = &m
-			}
-		}
-		if e.Key != nil {
-			keys = append(keys, *e.Key)
-		}
-		out = append(out, e)
-	}
-	metas, err := r.d.Titles.Ensure(ctx, keys, len(keys))
-	if err != nil {
-		return nil, err
-	}
-	for i := range out {
-		if out[i].Key == nil {
-			continue
-		}
-		m, id, _ := titles.Split(*out[i].Key)
-		mt := schema.MediaType(m)
-		out[i].MediaType, out[i].TMDBID = &mt, &id
-		if meta := metas[*out[i].Key]; meta != nil {
-			out[i].Backdrop, out[i].Poster = meta.BackdropPath, meta.PosterPath
-		}
 	}
 	return out, nil
 }

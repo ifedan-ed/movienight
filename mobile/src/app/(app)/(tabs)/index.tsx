@@ -13,6 +13,7 @@ import { Chip, ErrorBox, Loading, SectionTitle, tap } from "@/components/ui";
 import { api } from "@/lib/api";
 import { usePullRefresh } from "@/lib/pullRefresh";
 import { colors, gutter, img } from "@/lib/theme";
+import { focusRing, isTV } from "@/lib/tv";
 import { remember } from "@/lib/titleState";
 import type { Card, CardsOut, HomeOut, PosterRow, RowsOut } from "@/lib/types";
 
@@ -27,8 +28,11 @@ function moreHref(row: PosterRow, tab: Tab) {
 }
 
 function Hero({ items }: { items: Card[] }) {
-  const { width } = useWindowDimensions();
-  const w = width - gutter * 2;
+  const { width, height } = useWindowDimensions();
+  // A TV shows a wide, short slide with the next one peeking in, so the
+  // rows below stay on screen and right moves to the next slide.
+  const w = isTV ? Math.round(width * 0.62) : width - gutter * 2;
+  const h = isTV ? Math.min(height * 0.55, w * 0.42) : Math.min(520, w * 1.2);
   const [index, setIndex] = useState(0);
   useEffect(() => { items.forEach((c) => remember(c.key, c)); }, [items]);
   if (!items.length) return null;
@@ -36,7 +40,7 @@ function Hero({ items }: { items: Card[] }) {
     <View style={{ marginTop: 8 }}>
       <FlatList
         horizontal
-        pagingEnabled
+        pagingEnabled={!isTV}
         showsHorizontalScrollIndicator={false}
         data={items}
         keyExtractor={(c) => c.key}
@@ -46,7 +50,7 @@ function Hero({ items }: { items: Card[] }) {
         contentContainerStyle={{ paddingHorizontal: gutter, gap: 12 }}
         renderItem={({ item: c }) => {
           return (
-            <Pressable onPress={() => openTitle(c)} style={[st.slide, { width: w, height: Math.min(520, w * 1.2) }]}>
+            <Pressable onPress={() => openTitle(c)} style={({ focused }) => [st.slide, { width: w, height: h }, focused && focusRing]}>
               <Image source={img(c.backdrop, "w1280")} style={StyleSheet.absoluteFill} contentFit="cover" />
               <View style={st.slideShade} />
               <View style={st.slideInfo}>

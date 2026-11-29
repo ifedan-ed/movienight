@@ -91,3 +91,42 @@ func TestCleanUsername(t *testing.T) {
 		t.Error("a 201-character name was accepted")
 	}
 }
+
+func TestAProfileIsNeverLinkedToAnOIDCSignInAndFollowsItsAccountsAdminRights(t *testing.T) {
+	p, _ := testbase.Conns(t)
+	s := users.New(store.New(p), testbase.BaseEnv(t).Config(t)) // OWNER_USERNAME is "owner"
+	ctx := context.Background()
+	owner, err := s.GetOrCreate(ctx, "owner", "", "")
+	if err != nil || !owner.IsAdmin {
+		t.Fatal(owner, err)
+	}
+	var grownUp, kid store.User
+	for _, row := range []struct {
+		dst  *store.User
+		name string
+		kid  bool
+	}{{&grownUp, "owner~aaaa1111", false}, {&kid, "owner~bbbb2222", true}} {
+		var maxAge *int16
+		if row.kid {
+			ten := int16(10)
+			maxAge = &ten
+		}
+		u, err := store.New(p).CreateProfile(ctx, store.CreateProfileParams{Username: row.name, AccountID: &owner.ID,
+			Colour: "blue", IsKid: row.kid, MaxAge: maxAge, KidRequests: "off"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		*row.dst = u
+	}
+	// A provider letting someone pick a profile's username gets nothing.
+	if _, err := s.SignInOIDC(ctx, users.OIDCClaims{Subject: "sub-x", UsernameHint: grownUp.Username}); !errors.Is(err, users.ErrOIDCAccountTaken) {
+		t.Fatalf("a profile was linked to an OIDC sign-in: %v", err)
+	}
+	// Admin rights: the account's for a grown-up's profile, never a kid's.
+	if g, err := s.Visit(ctx, grownUp, owner.Username); err != nil || !g.IsAdmin {
+		t.Fatalf("grown-up's profile of the owner: %+v %v", g, err)
+	}
+	if k, err := s.Visit(ctx, kid, owner.Username); err != nil || k.IsAdmin {
+		t.Fatalf("kid's profile of the owner: %+v %v", k, err)
+	}
+}

@@ -1,0 +1,25 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.mpvplayer'
+version = '1.0.0'
+
+android {
+  namespace "expo.modules.mpvplayer"
+  defaultConfig {
+    versionCode 1
+    versionName "1.0.0"
+  }
+}
+
+dependencies {
+  // libmpv with FFmpeg, built by libmpv-android from mpv-android's build
+  // scripts (the build Findroid plays with). GPL-3.0-or-later as a whole;
+  // licences in mobile/README.md. Its minSdk is 26: the config plugin lets
+  // older phones install the app and the app offers "Play here" only on 26+.
+  // 1.0.0, not 1.1.0: 1.1.0's AAR asks for compileSdk 37, while Expo SDK 57
+  // compiles against 36 with AGP 8.12, whose highest supported is 36.
+  implementation 'dev.jdtech.mpv:libmpv:1.0.0'
+}

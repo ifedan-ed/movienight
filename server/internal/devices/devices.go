@@ -8,10 +8,16 @@
 // send a username and password (POST /api/v1/auth/password) and get the same
 // token (Issue). The token ("mn_app_...") opens the whole API.
 //
-// TVs (Kodi): the TV shows a short code (ABCD-2345, 10 minutes) and polls
-// with its own secret; the person types the code on the web; the TV's next
-// poll collects a token ("mn_kodi_...") that may only report what was
-// watched.
+// TVs: the TV shows a short code (ABCD-2345) and polls with its own secret;
+// a signed-in person types the code on the web or in the phone app; the
+// TV's next poll collects its token. Two kinds of TV use this, told apart
+// by the code's scope (migration 0031):
+//
+//   - Kodi (scope "scrobble", 10 minutes): its token ("mn_kodi_...") may
+//     only report what was watched;
+//   - the Android TV app (scope "app", 5 minutes), as Jellyfin's Quick
+//     Connect: its token ("mn_app_...") is a phone's, opening the whole API,
+//     so nobody has to type a password with a remote.
 //
 // Every token and code is stored as its sha256 only. A device token stops
 // working after DEVICE_IDLE_DAYS unused or DEVICE_MAX_DAYS after it signed
@@ -36,6 +42,7 @@ import (
 	"movienight/server/internal/apierr"
 	"movienight/server/internal/config"
 	"movienight/server/internal/crypto"
+	"movienight/server/internal/lockout"
 	"movienight/server/internal/store"
 )
 
@@ -53,7 +60,12 @@ const (
 const (
 	CodeTTL = 5 * time.Minute  // a phone's one-time code
 	FormTTL = 10 * time.Minute // a connect page stays valid
-	PairTTL = 10 * time.Minute // a TV's code
+	PairTTL = 10 * time.Minute // a Kodi's code
+	// AppPairTTL is shorter than Kodi's: the code hands over a token that
+	// opens the whole API, so it should not lie about for long. The TV app
+	// asks for a fresh code by itself when one runs out, so nobody waits on
+	// it.
+	AppPairTTL = 5 * time.Minute
 	// PollInterval is how often a TV polls (seconds), sent to it.
 	PollInterval = 3
 	// touchEvery: "last used" is written at most this often, so a busy
@@ -78,12 +90,14 @@ type Service struct {
 	q    *store.Queries
 	cfg  *config.Config
 	keys *crypto.Keys
-	now  func() time.Time
+	// tries counts wrong TV codes per account (ConfirmPair).
+	tries *lockout.Counter
+	now   func() time.Time
 }
 
 // New makes the service.
-func New(pool *pgxpool.Pool, cfg *config.Config, keys *crypto.Keys) *Service {
-	return &Service{pool: pool, q: store.New(pool), cfg: cfg, keys: keys, now: time.Now}
+func New(pool *pgxpool.Pool, cfg *config.Config, keys *crypto.Keys, tries *lockout.Counter) *Service {
+	return &Service{pool: pool, q: store.New(pool), cfg: cfg, keys: keys, tries: tries, now: time.Now}
 }
 
 // RedirectOK: the app's sign-in may only return to the app itself (and Expo
@@ -149,7 +163,9 @@ func (s *Service) CheckForm(username, challenge, redirect, device string, ts int
 }
 
 // MakeCode creates the one-time code the connect page hands the app.
-func (s *Service) MakeCode(ctx context.Context, userID int32, challenge, device string) (string, error) {
+// profileID is the profile the browser is on (nil: the account's own): the
+// phone starts on it, so a kid connecting a phone gets a kid's phone.
+func (s *Service) MakeCode(ctx context.Context, userID int32, profileID *int32, challenge, device string) (string, error) {
 	if err := s.q.DeleteExpiredAppCodes(ctx); err != nil {
 		return "", err
 	}
@@ -159,7 +175,7 @@ func (s *Service) MakeCode(ctx context.Context, userID int32, challenge, device 
 	code := crypto.NewToken(32)
 	err := s.q.CreateAppCode(ctx, store.CreateAppCodeParams{
 		CodeHash: crypto.TokenHash(code), UserID: userID, Challenge: challenge, Device: device,
-		ExpiresAt: s.now().Add(CodeTTL),
+		ExpiresAt: s.now().Add(CodeTTL), ProfileID: profileID,
 	})
 	return code, err
 }
@@ -194,7 +210,7 @@ func (s *Service) Redeem(ctx context.Context, code, verifier string) (*Redeemed,
 		if err != nil {
 			return err
 		}
-		token, dev, err := createAppToken(ctx, q, row.UserID, row.Device)
+		token, dev, err := createAppToken(ctx, q, row.UserID, row.ProfileID, row.Device)
 		if err != nil {
 			return err
 		}
@@ -212,8 +228,11 @@ func (s *Service) Redeem(ctx context.Context, code, verifier string) (*Redeemed,
 // password, checked by the caller: POST /api/v1/auth/password) the same kind
 // of device token the connect flow ends with, so everything after sign-in
 // (expiry, Signed-in devices, signing out) is one path for both.
+//
+// The phone starts on the account's own profile: whoever typed the password
+// is the account's owner.
 func (s *Service) Issue(ctx context.Context, u store.User, device string) (*Redeemed, error) {
-	token, dev, err := createAppToken(ctx, s.q, u.ID, device)
+	token, dev, err := createAppToken(ctx, s.q, u.ID, nil, device)
 	if err != nil {
 		return nil, err
 	}
@@ -221,28 +240,39 @@ func (s *Service) Issue(ctx context.Context, u store.User, device string) (*Rede
 }
 
 // createAppToken makes a phone's token; only its sha256 is stored.
-func createAppToken(ctx context.Context, q *store.Queries, userID int32, device string) (string, store.AppToken, error) {
+func createAppToken(ctx context.Context, q *store.Queries, userID int32, profileID *int32, device string) (string, store.AppToken, error) {
 	token := AppPrefix + crypto.NewToken(32)
 	dev, err := q.CreateAppToken(ctx, store.CreateAppTokenParams{
-		UserID: userID, Name: device, TokenHash: crypto.TokenHash(token), Scope: ScopeApp,
+		UserID: userID, Name: device, TokenHash: crypto.TokenHash(token), Scope: ScopeApp, ProfileID: profileID,
 	})
 	return token, dev, err
 }
 
-// UserForToken returns the person behind a device token of one of scopes,
+// Bound is a device token's sign-in: the token, the profile it is on
+// (User: the account's own row unless a profile was picked on it) and the
+// account's username, which admin rights follow (users.Service.Visit).
+type Bound struct {
+	Token           store.AppToken
+	User            store.User
+	AccountUsername string
+}
+
+// UserForToken returns the sign-in behind a device token of one of scopes,
 // or (nil, nil) when it is not one (unknown, wrong scope, not a device
 // token at all). An expired token is deleted and answers 401 saying why.
-func (s *Service) UserForToken(ctx context.Context, token string, scopes ...string) (*store.User, error) {
+// One query (AppTokenUser) reads the token and its profile together.
+func (s *Service) UserForToken(ctx context.Context, token string, scopes ...string) (*Bound, error) {
 	if !(strings.HasPrefix(token, AppPrefix) || strings.HasPrefix(token, ScrobblePrefix)) || len(token) > MaxTokenLength {
 		return nil, nil
 	}
-	dev, err := s.q.GetAppTokenByHash(ctx, crypto.TokenHash(token))
+	row, err := s.q.AppTokenUser(ctx, crypto.TokenHash(token))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	dev := row.AppToken
 	allowed := false
 	for _, sc := range scopes {
 		allowed = allowed || dev.Scope == sc
@@ -263,11 +293,13 @@ func (s *Service) UserForToken(ctx context.Context, token string, scopes ...stri
 			return nil, err
 		}
 	}
-	u, err := s.q.GetUserByID(ctx, dev.UserID)
-	if err != nil {
-		return nil, err // the row is CASCADE-deleted with its person, so this is a real error
-	}
-	return &u, nil
+	return &Bound{Token: dev, User: row.User, AccountUsername: row.AccountUsername}, nil
+}
+
+// SetProfile puts a device on a profile (nil: the account's own). The
+// caller (internal/profiles) has checked the profile and its PIN.
+func (s *Service) SetProfile(ctx context.Context, deviceID int32, profileID *int32) error {
+	return s.q.SetAppTokenProfile(ctx, store.SetAppTokenProfileParams{ID: deviceID, ProfileID: profileID})
 }
 
 // List returns a person's live devices, newest first, forgetting expired
@@ -281,6 +313,46 @@ func (s *Service) List(ctx context.Context, userID int32) ([]store.AppToken, err
 		return nil, err
 	}
 	return s.q.ListUserAppTokens(ctx, userID)
+}
+
+// SetPush keeps the APNs token of the phone signed in with deviceID, for
+// the iPhone app's notifications (internal/push). A token Apple gives one
+// install moves with it: the same token under an older sign-in goes.
+func (s *Service) SetPush(ctx context.Context, deviceID int32, token string, sandbox bool) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // a no-op after Commit
+	q := s.q.WithTx(tx)
+	if err := q.DeletePushTokenElsewhere(ctx, store.DeletePushTokenElsewhereParams{Token: token, AppTokenID: deviceID}); err != nil {
+		return err
+	}
+	if err := q.SetPushDevice(ctx, store.SetPushDeviceParams{AppTokenID: deviceID, Platform: "ios", Token: token, Sandbox: sandbox}); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// DropPush stops notifications to the phone signed in with deviceID.
+func (s *Service) DropPush(ctx context.Context, deviceID int32) error {
+	_, err := s.q.DeletePushDevice(ctx, deviceID)
+	return err
+}
+
+// PushPrefs is which kinds of notification a profile wants; every kind
+// while it has chosen nothing.
+func (s *Service) PushPrefs(ctx context.Context, profileID int32) (store.GetPushPrefsRow, error) {
+	p, err := s.q.GetPushPrefs(ctx, profileID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return store.GetPushPrefsRow{Ready: true, Asked: true, Episodes: true, Tv: true}, nil
+	}
+	return p, err
+}
+
+// SetPushPrefs keeps a profile's choice of notifications.
+func (s *Service) SetPushPrefs(ctx context.Context, profileID int32, ready, asked, episodes, tv bool) error {
+	return s.q.SetPushPrefs(ctx, store.SetPushPrefsParams{UserID: profileID, Ready: ready, Asked: asked, Episodes: episodes, Tv: tv})
 }
 
 // SignOut signs one of the person's own devices out; false when there is no
@@ -316,12 +388,25 @@ func NewPairCode() string {
 	return string(b[:4]) + "-" + string(b[4:])
 }
 
-// StartPair makes a new code for a TV and the secret it polls with. The
-// per-address limit is the caller's (internal/api); here is the install-wide
-// cap on codes waiting at once (PAIR_CODES_WAITING). Count and insert are not
-// one statement, so two replicas can each let one more through at the very
+// PairTTLFor is how long a code of scope stays valid.
+func PairTTLFor(scope string) time.Duration {
+	if scope == ScopeApp {
+		return AppPairTTL
+	}
+	return PairTTL
+}
+
+// StartPair makes a new code for a TV and the secret it polls with; scope
+// is ScopeScrobble for Kodi or ScopeApp for the TV app, chosen by the route
+// the TV called. The per-address limit is the caller's (internal/api), one
+// limit for both routes; here is the install-wide cap on codes waiting at
+// once (PAIR_CODES_WAITING), also shared. Count and insert are not one
+// statement, so two replicas can each let one more through at the very
 // edge: a soft cap, which is all it needs to be.
-func (s *Service) StartPair(ctx context.Context, device string) (code, poll string, err error) {
+func (s *Service) StartPair(ctx context.Context, scope, device string) (code, poll string, err error) {
+	if scope != ScopeScrobble && scope != ScopeApp {
+		return "", "", fmt.Errorf("devices: unknown pair scope %q", scope)
+	}
 	if err := s.q.DeleteExpiredPairCodes(ctx); err != nil {
 		return "", "", err
 	}
@@ -335,16 +420,27 @@ func (s *Service) StartPair(ctx context.Context, device string) (code, poll stri
 	device = strings.TrimSpace(device)
 	if device == "" {
 		device = "Kodi"
+		if scope == ScopeApp {
+			device = "Movie Night on a TV"
+		}
 	}
 	code, poll = NewPairCode(), crypto.NewToken(32)
 	err = s.q.CreatePairCode(ctx, store.CreatePairCodeParams{
 		CodeHash: crypto.TokenHash(NormalizeCode(code)), PollHash: crypto.TokenHash(poll),
-		Device: device, ExpiresAt: s.now().Add(PairTTL),
+		Device: device, ExpiresAt: s.now().Add(PairTTLFor(scope)), Scope: scope,
 	})
 	return code, poll, err
 }
 
-// ConfirmPair: the person typed the TV's code. Returns the device's name.
+// Confirmed is the TV a typed code belonged to: its name and the kind of
+// sign-in it gets (ScopeScrobble or ScopeApp), so the page that took the
+// code can say which.
+type Confirmed struct {
+	Device string
+	Scope  string
+}
+
+// ConfirmPair: the person typed the TV's code.
 //
 // Changed from the Python: the token is no longer made here and kept
 // (Fernet-encrypted) in pair_codes.token_enc until the TV collects it. It is
@@ -352,23 +448,57 @@ func (s *Service) StartPair(ctx context.Context, device string) (code, poll stri
 // collected leaves no phantom "signed-in" TV behind, and no token ever sits
 // in the database in any form but its hash. token_enc stays in the schema,
 // unused, until a later migration drops it.
-func (s *Service) ConfirmPair(ctx context.Context, userID int32, code string) (string, error) {
-	codeHash := crypto.TokenHash(NormalizeCode(code))
-	device, err := s.q.ConfirmPairCode(ctx, store.ConfirmPairCodeParams{CodeHash: codeHash, UserID: &userID})
-	if err == nil {
-		return device, nil
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return "", err
-	}
-	row, err := s.q.GetPairCode(ctx, codeHash)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !row.ExpiresAt.After(s.now())) {
-		return "", apierr.New(http.StatusNotFound, "That code isn't right or has run out; check the TV")
+//
+// profileID is the profile the person confirming is on (nil: the account's
+// own): a Kodi reports that profile's watches, and the TV app starts on it
+// (and then shows "Who's watching?" when the account has more than one).
+// One route takes both kinds of code, so a person never has to know which
+// kind of TV shows it.
+//
+// Guessing: a code is 8 characters of a 31-letter alphabet (31^8, about
+// 8.5e11 values), at most PAIR_CODES_WAITING (200) wait at once, and each
+// lives 5 or 10 minutes, so one guess finds some waiting code with odds
+// of about 1 in 4 billion. Only a signed-in person can type one, and the
+// wrong ones each account types are counted (lockout.TVCode: a few free,
+// growing waits, at most 10 a day), counted before the database is asked
+// so a burst is held to the count too. A code is not "killed" after wrong
+// tries: a wrong guess names no code (it matches none), so there is no
+// code to count against, and killing every waiting code after so many
+// wrong tries install-wide would let one person stop every TV signing in.
+func (s *Service) ConfirmPair(ctx context.Context, userID int32, profileID *int32, code string) (*Confirmed, error) {
+	try, err := s.tries.Begin(ctx, lockout.TVCode, fmt.Sprintf("account:%d", userID))
+	var many *lockout.TooMany
+	if errors.As(err, &many) {
+		return nil, apierr.New(http.StatusTooManyRequests, many.Text())
 	}
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	return "", apierr.New(http.StatusConflict, "That code was already used")
+	codeHash := crypto.TokenHash(NormalizeCode(code))
+	row, err := s.q.ConfirmPairCode(ctx, store.ConfirmPairCodeParams{CodeHash: codeHash, UserID: &userID, ProfileID: profileID})
+	if err == nil {
+		_ = try.Right(ctx)
+		return &Confirmed{Device: row.Device, Scope: row.Scope}, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		try.Void(ctx)
+		return nil, err
+	}
+	kept, err := s.q.GetPairCode(ctx, codeHash)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !kept.ExpiresAt.After(s.now())) {
+		// A wrong code, or one that ran out: the same answer either way
+		// (a guesser learns nothing), and the same count.
+		if errors.As(try.Wrong(ctx), &many) {
+			return nil, apierr.New(http.StatusTooManyRequests, many.Text())
+		}
+		return nil, apierr.New(http.StatusNotFound, "That code isn't right or has run out; check the TV")
+	}
+	// A real code, typed twice or the database away: no guess, taken back.
+	try.Void(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return nil, apierr.New(http.StatusConflict, "That code was already used")
 }
 
 // Collected is what a TV gets once its code is confirmed.
@@ -376,19 +506,23 @@ type Collected struct {
 	Token       string
 	Username    string
 	DisplayName string
+	// AccountUsername is the account's username (Username is the profile's).
+	AccountUsername string
+	DeviceID        int32 // its entry in Signed-in devices (the TV app signs itself out with it)
 }
 
-// CollectPair is the TV polling: (nil, nil) while waiting; the token once
-// confirmed, handed over exactly once (the row goes in the same transaction
-// that makes the token); 410 when the code is gone or expired.
-func (s *Service) CollectPair(ctx context.Context, poll string) (*Collected, error) {
+// CollectPair is the TV polling, for codes of scope only (the poll route's
+// own): (nil, nil) while waiting; the token once confirmed, handed over
+// exactly once (the row goes in the same transaction that makes the token);
+// 410 when the code is gone or expired.
+func (s *Service) CollectPair(ctx context.Context, scope, poll string) (*Collected, error) {
 	pollHash := crypto.TokenHash(poll)
 	var out *Collected
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		row, err := q.CollectPairCode(ctx, pollHash)
+		row, err := q.CollectPairCode(ctx, store.CollectPairCodeParams{PollHash: pollHash, Scope: scope})
 		if errors.Is(err, pgx.ErrNoRows) {
-			waiting, err := q.GetPairCodeByPoll(ctx, pollHash)
+			waiting, err := q.GetPairCodeByPoll(ctx, store.GetPairCodeByPollParams{PollHash: pollHash, Scope: scope})
 			if errors.Is(err, pgx.ErrNoRows) || (err == nil && !waiting.ExpiresAt.After(s.now())) {
 				return apierr.New(http.StatusGone, "This code ran out; start again on the TV")
 			}
@@ -400,21 +534,45 @@ func (s *Service) CollectPair(ctx context.Context, poll string) (*Collected, err
 		if row.UserID == nil { // excluded by the query; a guard, not a path
 			return apierr.New(http.StatusGone, "This code ran out; start again on the TV")
 		}
-		u, err := q.GetUserByID(ctx, *row.UserID)
+		// The TV names the profile it reports for (the account's own row
+		// unless it was paired from a profile).
+		shown := *row.UserID
+		if row.ProfileID != nil {
+			shown = *row.ProfileID
+		}
+		u, err := q.GetUserByID(ctx, shown)
 		if err != nil {
 			return err
 		}
-		token := ScrobblePrefix + crypto.NewToken(32)
-		if _, err := q.CreateAppToken(ctx, store.CreateAppTokenParams{
-			UserID: u.ID, Name: row.Device, TokenHash: crypto.TokenHash(token), Scope: ScopeScrobble,
-		}); err != nil {
+		// The token's kind follows the code's scope, never the caller.
+		prefix := ScrobblePrefix
+		if scope == ScopeApp {
+			prefix = AppPrefix
+		}
+		token := prefix + crypto.NewToken(32)
+		dev, err := q.CreateAppToken(ctx, store.CreateAppTokenParams{
+			UserID: *row.UserID, Name: row.Device, TokenHash: crypto.TokenHash(token), Scope: scope,
+			ProfileID: row.ProfileID,
+		})
+		if err != nil {
 			return err
 		}
 		name := u.Username
 		if u.DisplayName != nil && *u.DisplayName != "" {
 			name = *u.DisplayName
 		}
-		out = &Collected{Token: token, Username: u.Username, DisplayName: name}
+		// AccountUsername: the account's own username, which the TV app
+		// keeps as "signed in as" (as a phone's sign-in answers); Username
+		// and DisplayName stay the profile's, which Kodi has always shown.
+		acct := u.Username
+		if row.ProfileID != nil {
+			owner, err := q.GetUserByID(ctx, *row.UserID)
+			if err != nil {
+				return err
+			}
+			acct = owner.Username
+		}
+		out = &Collected{Token: token, Username: u.Username, DisplayName: name, AccountUsername: acct, DeviceID: dev.ID}
 		return nil
 	})
 	return out, err

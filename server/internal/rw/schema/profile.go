@@ -1,41 +1,18 @@
 package schema
 
-// ---- Players (GET/PUT /me/players; the Play sheet reads the same) ----
+// ---- Subtitles (GET/PUT /me/subtitles; every player reads the same) ----
 
-// Player is one player the Play sheet can offer.
-type Player struct {
-	ID       string  `json:"id"`
-	Name     string  `json:"name"`
-	Builtin  bool    `json:"builtin"`
-	Template *string `json:"template" required:"false" nullable:"true"`
-	Enabled  bool    `json:"enabled" default:"true" required:"false"`
+// SubtitlePrefs is the person's subtitle language and when subtitles show.
+type SubtitlePrefs struct {
+	Language *string `json:"subtitle_language" required:"false" nullable:"true" doc:"ISO 639-2 (eng, ger...); empty for none"`
+	Mode     string  `json:"subtitle_mode" enum:"off,foreign,always" default:"foreign" required:"false" doc:"when a play starts with subtitles in subtitle_language: off; foreign (forced ones always, the full track when the audio is in another language); always"`
 }
 
-// PlayerSettingsOut is the person's players and choices.
-type PlayerSettingsOut struct {
-	Players          []Player `json:"players"`
-	DefaultPlayer    string   `json:"default_player"`
-	SubtitleLanguage *string  `json:"subtitle_language" required:"false" nullable:"true"`
-	AskFinished      bool     `json:"ask_finished" default:"true" required:"false"`
-}
-
-// CustomPlayerIn is a player of one's own as typed.
-type CustomPlayerIn struct {
+// SubtitlePrefsIn changes them; a field left out stays as it is.
+type SubtitlePrefsIn struct {
 	_        struct{} `additionalProperties:"true"`
-	Name     string   `json:"name" minLength:"1" maxLength:"300"`
-	Template string   `json:"template" minLength:"4" maxLength:"5000"`
-}
-
-// PlayerSettingsIn saves the choices. Up to 20 players of one's own and 30
-// ticked: limits the owner keeps (docs/limits.md), refused with 422 in
-// plain words.
-type PlayerSettingsIn struct {
-	_                struct{}         `additionalProperties:"true"`
-	Custom           []CustomPlayerIn `json:"custom" required:"false" maxItems:"20" default:"[]"`
-	DefaultPlayer    *string          `json:"default_player" required:"false" nullable:"true" pattern:"^[a-z0-9_]{1,40}$"`
-	Enabled          []string         `json:"enabled" required:"false" nullable:"true" maxItems:"30"`
-	SubtitleLanguage *string          `json:"subtitle_language" required:"false" nullable:"true" maxLength:"3"`
-	AskFinished      *bool            `json:"ask_finished" required:"false" nullable:"true"`
+	Language *string  `json:"subtitle_language" required:"false" nullable:"true" maxLength:"3"`
+	Mode     *string  `json:"subtitle_mode" required:"false" nullable:"true" enum:"off,foreign,always"`
 }
 
 // ---- The Jellyfin account ----
@@ -130,7 +107,7 @@ type TextLimits struct {
 	BatchMaxItems    int `json:"batch_max_items" required:"false" default:"1000"`
 }
 
-// RequestsOut is a page of Seerr requests as cards.
+// RequestsOut is a page of requests as cards.
 type RequestsOut struct {
 	Items    []Card `json:"items"`
 	Page     int    `json:"page" default:"1" required:"false"`
@@ -161,6 +138,11 @@ type MeOut struct {
 	// compare it with their own and report theirs when it differs) or
 	// "manual" (picked in Profile; the apps report nothing).
 	TimeZoneMode string `json:"time_zone_mode" enum:"automatic,manual"`
+	// The profile this sign-in is on (the account's own until one is
+	// picked), and how many the account has: the apps show "Who's
+	// watching?" after sign-in when there is more than one.
+	Profile      Profile `json:"profile"`
+	ProfileCount int     `json:"profile_count"`
 }
 
 // TimeZoneIn is the zone the person's browser or phone reports: an IANA

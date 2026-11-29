@@ -77,7 +77,7 @@ func setup(t *testing.T, extra map[string]string) *fixture {
 	cfg := env.Config(t)
 	cl := clients.NewSet(cfg, kv, quiet)
 	cl.TMDB = clients.NewTMDB(http.DefaultClient, tmdb.URL, "k", "en-US", "US", false)
-	f.svc = New(cfg, pool, kv, cl, titles.New(store.New(pool), func() titles.Fetcher { return cl.TMDB }, quiet), quiet)
+	f.svc = New(cfg, pool, kv, cl, titles.New(store.New(pool), func() titles.Fetcher { return cl.TMDB }, "US", quiet), quiet)
 	if err := pool.QueryRow(context.Background(),
 		`INSERT INTO users (username, is_admin, created_at) VALUES ('alice', false, now()) RETURNING id`).Scan(&f.user); err != nil {
 		t.Fatal(err)

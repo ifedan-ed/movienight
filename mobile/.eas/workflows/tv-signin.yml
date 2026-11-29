@@ -1,0 +1,35 @@
+# The Android TV sign-in walkthrough (.maestro/tv/signin.yaml): the
+# android-tv-e2e test app built from this checkout, on an Android TV
+# emulator at 1920 x 1080, against the live server with a temporary test
+# account. Needs the EAS secrets MAESTRO_TV_USER and MAESTRO_TV_PASSWORD
+# (development environment) for the run only; delete them afterwards. The
+# screenshots are the job's artifacts. Building costs plan credit: for
+# another run on the same build use tv-signin-rerun.yml. Start with
+#   echo '{}' | npx eas-cli@latest workflow:run .eas/workflows/tv-signin.yml --non-interactive
+name: tv-signin
+
+on:
+  workflow_dispatch: {}
+
+jobs:
+  build:
+    name: Build the TV test app
+    type: build
+    params:
+      platform: android
+      profile: android-tv-e2e
+
+  tv:
+    name: Sign-in walkthrough (Android TV 1080p)
+    needs: [build]
+    type: maestro
+    environment: development
+    runs_on: linux-medium-nested-virtualization
+    params:
+      build_id: ${{ needs.build.outputs.build_id }}
+      flow_path: ['.maestro/tv/signin.yaml']
+      android_system_image_package: 'system-images;android-34;android-tv;x86'
+      device_identifier: 'tv_1080p'
+    hooks:
+      after_maestro_tests:
+        - run: mkdir -p ~/.maestro/tests/shots && cp -f *.png .maestro/tv/*.png ~/.maestro/tests/shots/ 2>/dev/null || true

@@ -123,6 +123,8 @@ func BaseEnv(t testing.TB) Env {
 		"JELLYFIN_BASE_URL": "http://jellyfin.test", "JELLYFIN_PUBLIC_URL": "https://jf.test",
 		"JELLYFIN_API_KEY": "test", "JELLYFIN_USER_ID": strings.Repeat("c", 32), "JELLYFIN_WEBHOOK_SECRET": "hook-secret",
 		"TMDB_API_KEY": "test", "MEILI_BASE_URL": "http://meili.test", "TIMEZONE": "America/New_York",
+		// Each test's own picture store, removed with the test.
+		"IMAGE_DIR": t.TempDir(),
 	}
 }
 

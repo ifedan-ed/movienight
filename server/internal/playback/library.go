@@ -18,12 +18,17 @@ import (
 	"movienight/server/internal/apierr"
 	"movienight/server/internal/cache"
 	"movienight/server/internal/clients"
+	"movienight/server/internal/images"
 	"movienight/server/internal/jsonx"
 	"movienight/server/internal/libraries"
 	"movienight/server/internal/media/plan"
 	"movienight/server/internal/media/probe"
+	"movienight/server/internal/media/protocol"
+	"movienight/server/internal/media/quality"
+	"movienight/server/internal/media/sidecar"
 	"movienight/server/internal/store"
 	"movienight/server/internal/stream"
+	"movienight/server/internal/ticket"
 	"movienight/server/internal/titles"
 )
 
@@ -50,50 +55,103 @@ func (s *Service) libraryFile(ctx context.Context, u store.User, media string, t
 func itemOf(f *libraries.File) string { return "lib-" + strconv.FormatInt(f.ID, 10) }
 
 // Too many transcodes: said before the player starts, rather than as a
-// failing stream.
-var errBusy = apierr.New(http.StatusServiceUnavailable, "Too many films are being converted right now. Try again in a moment.")
+// failing stream. A lower quality is always a transcode, so a switch to
+// one says that is what waits.
+var (
+	errBusy        = apierr.New(http.StatusServiceUnavailable, "Too many films are being converted right now. Try again in a moment.")
+	errBusyQuality = apierr.New(http.StatusServiceUnavailable, "A lower quality has to be converted, and too many films are being converted right now. Try again in a moment.")
+)
 
 // watchLibrary is Watch for a library file.
 func (s *Service) watchLibrary(ctx context.Context, u store.User, media string, tmdbID int, f *libraries.File,
-	r WatchRequest, prev *Claims) (Watch, error) {
+	r WatchRequest, prev *ticket.Claims) (Watch, error) {
 	if prev != nil && prev.Item != itemOf(f) {
 		return Watch{}, errNoTicket
 	}
-	pl, err := plan.Decide(f.Probe, r.Caps.plan(), r.Audio, r.Burn)
-	switch {
-	case errors.Is(err, plan.ErrNoAudio):
-		return Watch{}, apierr.New(http.StatusUnprocessableEntity, "The file has no such audio track")
-	case errors.Is(err, plan.ErrNoSubtitle):
-		return Watch{}, apierr.New(http.StatusUnprocessableEntity, "Only picture subtitles are burnt in")
-	case err != nil:
-		return Watch{}, errNotPlayable
+	// The subtitle to start with, on a new play: a picture subtitle is
+	// burnt in by the plan from the first second.
+	var start startSub
+	var err error
+	burn := r.Burn
+	if prev == nil && r.Burn == nil {
+		if start, err = s.startSubtitle(ctx, u, media, tmdbID, f.Season, f.Episode, itemOf(f), libraryCandidates(f.Probe),
+			probeLanguage(f.Probe, r.Audio)); err != nil {
+			return Watch{}, err
+		}
+		burn = start.burn
+	}
+	q, err := preset(r.Quality)
+	if err != nil {
+		return Watch{}, err
+	}
+	decide := func(q quality.Preset) (plan.Plan, error) {
+		pl, err := plan.Decide(f.Probe, r.Caps.plan(), r.Audio, burn, q)
+		switch {
+		case errors.Is(err, plan.ErrNoAudio):
+			return pl, apierr.New(http.StatusUnprocessableEntity, "The file has no such audio track")
+		case errors.Is(err, plan.ErrNoSubtitle):
+			return pl, apierr.New(http.StatusUnprocessableEntity, "Only picture subtitles are burnt in")
+		case err != nil:
+			return pl, errNotPlayable
+		}
+		return pl, nil
+	}
+	pl, err := decide(q)
+	if err != nil {
+		return Watch{}, err
 	}
 	media0 := s.library.Media()
-	if prev != nil {
-		// The play goes on with other tracks: its old ffmpeg ends now (the
-		// new one starts when the player asks for the new playlist).
-		if err := media0.Stop(ctx, prev.Play); err != nil {
-			s.log.InfoContext(ctx, "stopping the old play's ffmpeg failed", "err", err)
+	busy := false
+	// The transcode slots are checked before the old stream is stopped, so
+	// a switch the media service has no room for leaves the film playing
+	// as it was. A play whose own stream is a transcode already holds a
+	// slot, which stopping it frees for the new one: it is not refused.
+	if pl.Mode == plan.Transcode && !holdsTranscode(prev) {
+		if st, err := media0.Status(ctx); err == nil && st.Transcodes >= st.MaxTranscodes {
+			switch {
+			case pl.Quality == "":
+				return Watch{}, errBusy
+			case prev != nil:
+				return Watch{}, errBusyQuality
+			}
+			// A new play with a lower quality remembered on this device:
+			// the film plays at its own quality rather than not at all if
+			// that needs no transcode, and the answer says so (the player
+			// shows it), so the person can stop it to save their data.
+			orig, err := decide(quality.Original)
+			if err != nil {
+				return Watch{}, err
+			}
+			if orig.Mode == plan.Transcode {
+				return Watch{}, errBusy
+			}
+			pl, busy = orig, true
 		}
 	}
-	if pl.Mode == plan.Transcode {
-		if st, err := media0.Status(ctx); err == nil && st.Transcodes >= st.MaxTranscodes {
-			return Watch{}, errBusy
+	if prev != nil {
+		// The play goes on with other tracks or another quality: its old
+		// ffmpeg ends now (the new one starts when the player asks for the
+		// new playlist).
+		if err := media0.Stop(ctx, prev.Play); err != nil {
+			s.log.InfoContext(ctx, "stopping the old play's ffmpeg failed", "err", err)
 		}
 	}
 
 	p := f.Probe
 	out := Watch{Media: media, TMDBID: tmdbID, Key: titles.Key(media, tmdbID), Duration: p.Duration, Source: "library",
-		Audio: []Track{}, Subs: []Track{}, Chapters: []Mark{}, Segments: []Stretch{}, Fonts: []string{}}
+		Audio: []Track{}, Subs: []Track{}, Chapters: []Mark{}, Segments: []Stretch{}, Fonts: []string{},
+		Qualities: quality.Offer(plan.Source(p)), Quality: pl.Quality, QualityBusy: busy}
 	meta, err := s.titles.One(ctx, media, tmdbID)
 	if err != nil {
 		return Watch{}, err
 	}
 	out.Title = fmt.Sprintf("%s %d", media, tmdbID)
 	if meta != nil && meta.Title != "" {
-		out.Title = meta.Title
+		out.Title, out.Year = meta.Title, meta.Year
 		if meta.BackdropPath != nil && *meta.BackdropPath != "" {
-			out.Backdrop = "https://image.tmdb.org/t/p/w1280" + *meta.BackdropPath
+			// This server's copy (internal/images), as the Jellyfin
+			// branch's is its image proxy: one origin for the player.
+			out.Backdrop = images.URL("", "w1280", *meta.BackdropPath)
 		}
 	}
 	if media == "tv" && f.Season != nil && f.Episode != nil {
@@ -126,37 +184,52 @@ func (s *Service) watchLibrary(ctx context.Context, u store.User, media string, 
 			return Watch{}, err
 		}
 	}
-	out.Ticket = s.tickets.Sign(stream.Claims{Member: u.ID, Item: itemOf(f), Source: itemOf(f), Play: out.Play, File: f.Path,
+	// With MEDIA_PUBLIC_URL the ticket is signed with the media key and
+	// every address is on the media service's public route, so the bytes
+	// come straight from the machine with the files (package ticket).
+	out.Ticket = s.tickets.Sign(ticket.Claims{Member: u.ID, Item: itemOf(f), Source: itemOf(f), Play: out.Play, File: f.Path,
 		Plan: pl.String(), Runtime: int(p.Duration), Credits: credits})
+	prefix := stream.LibraryPrefix(s.cfg.Media.PublicURL)
 	if pl.Mode == plan.Direct {
-		out.Mode, out.URL = "direct", stream.FileURL(out.Ticket, p.Container)
+		out.Mode, out.URL = "direct", stream.FileURL(prefix, out.Ticket, p.Container)
 	} else {
-		out.Mode, out.URL = "hls", stream.LibraryHLSURL(out.Ticket)
+		out.Mode, out.URL = "hls", stream.LibraryHLSURL(prefix, out.Ticket)
 	}
 
-	out.Audio, out.Subs = libraryTracks(p, out.Ticket)
+	out.Audio, out.Subs = libraryTracks(p, prefix, out.Ticket)
 	if pl.Audio >= 0 {
 		a := pl.Audio
 		out.AudioIdx = &a
 	}
+	var burnt *int
 	if pl.Burn >= 0 {
 		b := pl.Burn
-		out.Burnt, out.Subtitle = &b, &b
-	} else if prefs, err := s.players.Get(ctx, u.ID); err != nil {
+		burnt = &b
+	}
+	if burnt != nil && start.burn == nil {
+		// A restart burning a picture subtitle in (start chose nothing).
+		start = startSub{}
+	}
+	if err := s.finishSubtitles(ctx, u, &out, burnt, start, itemOf(f)); err != nil {
 		return Watch{}, err
-	} else {
-		out.Subtitle = pickShown(out.Subs, deref(prefs.SubtitleLanguage))
 	}
 	for _, a := range p.Of("attachment") {
 		if isFontFile(a.MimeType, a.FileName) {
-			out.Fonts = append(out.Fonts, stream.AttachmentURL(out.Ticket, a.Index))
+			out.Fonts = append(out.Fonts, stream.AttachmentURL(prefix, out.Ticket, a.Index))
 		}
 	}
 	return out, nil
 }
 
-// Claims is a ticket's claims (stream.Claims), named here for brevity.
-type Claims = stream.Claims
+// holdsTranscode reports whether the play a restart replaces is itself a
+// library transcode (it holds one of the media service's slots).
+func holdsTranscode(prev *ticket.Claims) bool {
+	if prev == nil || !prev.Library() {
+		return false
+	}
+	pl, err := plan.Parse(prev.Plan)
+	return err == nil && pl.Mode == plan.Transcode
+}
 
 // plan turns the browser's caps into the decision's.
 func (c BrowserCaps) plan() plan.Caps {
@@ -201,9 +274,10 @@ func chapterKind(title string) string {
 }
 
 // libraryTracks lists a library file's audio and subtitle tracks, each
-// text or ASS subtitle with the proxy address the player reads it from.
-// External subtitle files come after the file's own streams.
-func libraryTracks(p *probe.Probe, ticket string) (audio, subs []Track) {
+// text or ASS subtitle with the address the player reads it from (under
+// prefix: stream.LibraryPrefix). External subtitle files come after the
+// file's own streams.
+func libraryTracks(p *probe.Probe, prefix, tk string) (audio, subs []Track) {
 	audio, subs = []Track{}, []Track{}
 	def, _ := p.DefaultAudio()
 	for _, st := range p.Of("audio") {
@@ -211,35 +285,66 @@ func libraryTracks(p *probe.Probe, ticket string) (audio, subs []Track) {
 			Language: langPtr(st.Language), Codec: st.Codec, Default: st.Index == def.Index, Channels: st.Channels})
 	}
 	for _, st := range p.Of("subtitle") {
-		t := Track{Index: st.Index, Label: streamLabel(st.Title, st.Language, 0, len(subs)+1), Language: langPtr(st.Language),
-			Codec: st.Codec, Kind: subKind(st.Codec), Default: st.Default, Forced: st.Forced}
+		forced, hi := subFlags(st.Title)
+		forced, hi = forced || st.Forced, hi || st.HI
+		t := Track{Index: st.Index, Label: subLabel(st.Language, st.Title, forced, hi, len(subs)+1), Language: langPtr(st.Language),
+			Codec: st.Codec, Kind: subKind(st.Codec), Default: st.Default, Forced: forced, HI: hi}
 		switch t.Kind {
 		case "text":
-			u := stream.SubtitleURL(ticket, st.Index, "vtt")
+			u := stream.SubtitleURL(prefix, tk, st.Index, "vtt")
 			t.URL = &u
 		case "ass":
-			u := stream.SubtitleURL(ticket, st.Index, "ass")
+			u := stream.SubtitleURL(prefix, tk, st.Index, "ass")
 			t.URL = &u
 		}
 		subs = append(subs, t)
 	}
 	for n, ext := range p.External {
 		index := p.ExternalIndex(n)
-		title := ext.Title
-		if ext.Forced {
-			title = strings.TrimSpace(title + " Forced")
-		}
-		t := Track{Index: index, Label: streamLabel(title, ext.Language, 0, len(subs)+1), Language: langPtr(ext.Language),
-			Codec: ext.Codec, Kind: subKind(ext.Codec), Default: ext.Default, Forced: ext.Forced, External: true}
+		t := Track{Index: index, Label: subLabel(ext.Language, ext.Title, ext.Forced, ext.HI, len(subs)+1),
+			Language: langPtr(ext.Language), Codec: ext.Codec, Kind: subKind(ext.Codec), Default: ext.Default,
+			Forced: ext.Forced, HI: ext.HI, External: true}
 		format := "vtt"
 		if t.Kind == "ass" {
 			format = "ass"
 		}
-		u := stream.ExternalSubtitleURL(ticket, index, format, ext.Name)
+		u := stream.ExternalSubtitleURL(prefix, tk, index, format, ext.Name)
 		t.URL = &u
 		subs = append(subs, t)
 	}
-	return audio, subs
+	return distinctTracks(audio), distinctTracks(subs)
+}
+
+// libraryCandidates are a library file's subtitles (its own streams, then
+// the files beside it) as the choice sees them.
+func libraryCandidates(p *probe.Probe) []SubCandidate {
+	var out []SubCandidate
+	for _, st := range p.Of("subtitle") {
+		forced, hi := subFlags(st.Title)
+		out = append(out, SubCandidate{Key: trackKey(st.Index), Language: st.Language, Forced: forced || st.Forced,
+			HI: hi || st.HI, Picture: subKind(st.Codec) == "image"})
+	}
+	for n, ext := range p.External {
+		out = append(out, SubCandidate{Key: trackKey(p.ExternalIndex(n)), Language: ext.Language, Forced: ext.Forced,
+			HI: ext.HI, Picture: subKind(ext.Codec) == "image"})
+	}
+	return out
+}
+
+// probeLanguage is the language of the audio track that plays: the one
+// asked for, else the file's default ("" when it names none).
+func probeLanguage(p *probe.Probe, audio *int) string {
+	def, _ := p.DefaultAudio()
+	a := def.Index
+	if audio != nil {
+		a = *audio
+	}
+	for _, st := range p.Of("audio") {
+		if st.Index == a {
+			return st.Language
+		}
+	}
+	return ""
 }
 
 func subKind(codec string) string {
@@ -252,23 +357,17 @@ func subKind(codec string) string {
 	return "text"
 }
 
-// languageNames name the commonest languages in labels.
-var languageNames = map[string]string{"eng": "English", "spa": "Spanish", "fre": "French", "ger": "German",
-	"por": "Portuguese", "ita": "Italian", "dut": "Dutch", "swe": "Swedish", "dan": "Danish", "nor": "Norwegian",
-	"fin": "Finnish", "pol": "Polish", "tur": "Turkish", "gre": "Greek", "ara": "Arabic", "heb": "Hebrew",
-	"hin": "Hindi", "jpn": "Japanese", "kor": "Korean", "chi": "Chinese", "rus": "Russian", "ukr": "Ukrainian",
-	"cze": "Czech", "hun": "Hungarian", "rum": "Romanian", "tha": "Thai", "vie": "Vietnamese", "ind": "Indonesian"}
-
-// streamLabel is a track's name in the menu: its language and its own title
-// ("English · Commentary"), the sound ("5.1"), else "Track n".
+// streamLabel is an audio track's name in the menu: its language and its
+// own title ("English · Commentary"), the sound ("5.1"), else "Track n".
 func streamLabel(title, lang string, channels, n int) string {
 	var parts []string
-	if name := languageNames[lang]; name != "" {
+	name := sidecar.Name(lang)
+	if name != "" {
 		parts = append(parts, name)
 	} else if lang != "" {
 		parts = append(parts, lang)
 	}
-	if title != "" && !strings.EqualFold(title, languageNames[lang]) {
+	if title != "" && !strings.EqualFold(title, name) {
 		parts = append(parts, title)
 	}
 	if channels > 0 {
@@ -294,10 +393,11 @@ func langPtr(l string) *string {
 	return &l
 }
 
+// isFontFile: the attachments the player is told about are the ones the
+// media service will serve (protocol.FontType).
 func isFontFile(mime, name string) bool {
-	m, n := strings.ToLower(mime), strings.ToLower(name)
-	return strings.Contains(m, "font") || strings.HasSuffix(n, ".ttf") || strings.HasSuffix(n, ".otf") ||
-		strings.HasSuffix(n, ".woff") || strings.HasSuffix(n, ".woff2")
+	_, ok := protocol.FontType(mime, name)
+	return ok
 }
 
 // seasonNamesFor is how long a season's episode names are kept.

@@ -1,0 +1,56 @@
+# EAS custom build of the native iPhone app (../ios: Swift and SwiftUI, its
+# Xcode project made by XcodeGen; ios/README.md) for the iPhone simulator:
+# the unit tests (XCTest, the app's and MovieNightKit's) run first on a
+# simulator, then a Debug build (which takes movienight://e2e-signin, for
+# the walkthrough) is packed for EAS's Maestro jobs. No credentials.
+# Used by eas.json's ios-native-sim profile.
+build:
+  name: Movie Night for iPhone (native, simulator)
+  steps:
+    - eas/checkout
+    - run:
+        name: Make the Xcode project (XcodeGen)
+        command: |
+          set -euo pipefail
+          ../ios/scripts/xcodegen.sh
+    - run:
+        name: Unit tests on a simulator
+        command: |
+          set -uo pipefail
+          cd ../ios
+          dest=$(scripts/simulator.sh)
+          echo "Simulator: $dest"
+          # The whole log is kept as an artifact; the console gets the
+          # errors, each test's result and the HLS clock measurements.
+          # EAS runs each step with bash -e: the exit code is caught, not fatal here.
+          code=0
+          # A live stream for HLSLiveSeekTests, when one is given (EAS env).
+          export TEST_RUNNER_LIVE_HLS_URL="${LIVE_HLS_URL:-}"
+          xcodebuild test -project MovieNight.xcodeproj -scheme MovieNight -destination "id=$dest" \
+            -derivedDataPath "$HOME/dd-test" CODE_SIGNING_ALLOWED=NO > "$HOME/xcodebuild-test.log" 2>&1 || code=$?
+          grep -E "error:|Test Case .*(passed|failed)|MN-HLS|MN-LIVE|Executed|\*\* TEST" "$HOME/xcodebuild-test.log" | sort -u | tail -400 || true
+          echo "xcodebuild test exit code: $code"
+          if [ "$code" != 0 ] && [ "${IOS_TESTS_STRICT:-true}" = "true" ]; then
+            tail -80 "$HOME/xcodebuild-test.log"; exit "$code"
+          fi
+    - run:
+        name: Build the app for the simulator
+        command: |
+          set -euo pipefail
+          cd ../ios
+          xcodebuild build -project MovieNight.xcodeproj -scheme MovieNight -configuration "${IOS_CONFIGURATION:-Debug}" \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath "$HOME/dd" \
+            CODE_SIGNING_ALLOWED=NO > "$HOME/xcodebuild-build.log" 2>&1 || { grep -E "error:" "$HOME/xcodebuild-build.log" | head -100; tail -40 "$HOME/xcodebuild-build.log"; exit 1; }
+          app="$HOME/dd/Build/Products/${IOS_CONFIGURATION:-Debug}-iphonesimulator/MovieNight.app"
+          test -d "$app"
+          tar -czf "$HOME/movienight-ios-sim.tar.gz" -C "$(dirname "$app")" MovieNight.app
+    - eas/upload_artifact:
+        name: Upload the simulator app
+        inputs:
+          type: application-archive
+          path: /Users/expo/movienight-ios-sim.tar.gz
+    - eas/upload_artifact:
+        name: Upload the logs
+        inputs:
+          type: build-artifact
+          path: /Users/expo/xcodebuild-*.log

@@ -42,6 +42,10 @@ FROM k
 WHERE EXISTS (SELECT 1 FROM library_items li WHERE li.media_type = k.media_type AND li.tmdb_id = k.tmdb_id)
    OR EXISTS (SELECT 1 FROM media_files f WHERE f.media_type = k.media_type AND f.tmdb_id = k.tmdb_id
                                            AND f.probe IS NOT NULL)
+UNION ALL
+SELECT 'a', k.media_type, k.tmdb_id, coalesce(t.min_age, -1)::integer, ''
+FROM k JOIN titles t ON t.key = k.media_type || ':' || k.tmdb_id::text
+WHERE $5::boolean AND t.ages_read
 `
 
 type StateForTitlesParams struct {
@@ -49,6 +53,7 @@ type StateForTitlesParams struct {
 	Ids    []int32
 	UserID int32
 	Tz     string
+	Ages   bool
 }
 
 type StateForTitlesRow struct {
@@ -77,7 +82,10 @@ type StateForTitlesRow struct {
 // film on distinct days in the person's zone (@tz), or distinct episodes of a
 // show seen: the same watch arriving twice on one day, a manual mark and a
 // Jellyfin play, counts once), l library (jf: the Jellyfin item id, ” when
-// only Movie Night's own library has it).
+// only Movie Night's own library has it), a: age rating (n: the title's
+// min_age, -1 when TMDB gave it none; only titles whose rating was read, and
+// only when @ages is true, which it is for a kid profile alone: an adult's
+// page skips the branch at once, before touching titles).
 // Each table on its own, by title (not through the library_titles view,
 // which the planner reads whole before joining).
 func (q *Queries) StateForTitles(ctx context.Context, arg StateForTitlesParams) ([]StateForTitlesRow, error) {
@@ -86,6 +94,7 @@ func (q *Queries) StateForTitles(ctx context.Context, arg StateForTitlesParams) 
 		arg.Ids,
 		arg.UserID,
 		arg.Tz,
+		arg.Ages,
 	)
 	if err != nil {
 		return nil, err

@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 470" width="960" height="470" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-labelledby="t d">
+  <title id="t">How a request goes</title>
+  <desc id="d">1: Movie Night adds the title to Radarr or Sonarr and asks for a search. 2: they send the release they found to the download client (qBittorrent or SABnzbd). 3: the download finishes. 4: Radarr or Sonarr imports the file into your folders. Movie Night reads back 5: the queue, for Downloading and how far; 6: their lists, for Available; 7: its own library scan or Jellyfin's sync, started within a minute of the import (Movie Night reads Radarr's and Sonarr's history every minute), after which the title plays.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#3b4252"/>
+    </marker>
+    <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#b7791f"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="960" height="470" rx="16" fill="#f7f7f5"/>
+
+  <!-- Movie Night and its button's four states -->
+  <rect x="30" y="40" width="220" height="300" rx="12" fill="#ffffff" stroke="#3b4252" stroke-width="2"/>
+  <text x="140" y="72" text-anchor="middle" font-size="19" font-weight="700" fill="#1f2430">Movie Night</text>
+  <text x="140" y="94" text-anchor="middle" font-size="13" fill="#5a6070">keeps who asked for what</text>
+  <g font-size="14" font-weight="600">
+    <rect x="50" y="112" width="180" height="36" rx="18" fill="#1f2430"/>
+    <text x="140" y="135" text-anchor="middle" fill="#ffffff">Request</text>
+    <rect x="50" y="160" width="180" height="36" rx="18" fill="#e8ecf4"/>
+    <text x="140" y="183" text-anchor="middle" fill="#1f2430">Requested</text>
+    <rect x="50" y="208" width="180" height="36" rx="18" fill="#e8ecf4"/>
+    <rect x="50" y="208" width="72" height="36" rx="18" fill="#f6d38b"/>
+    <text x="140" y="231" text-anchor="middle" fill="#1f2430">Downloading 40%</text>
+    <rect x="50" y="256" width="180" height="36" rx="18" fill="#e3f2e6"/>
+    <text x="140" y="279" text-anchor="middle" fill="#1d6b35">Available</text>
+  </g>
+  <text x="140" y="318" text-anchor="middle" font-size="13" fill="#5a6070">then Play</text>
+
+  <!-- Radarr / Sonarr -->
+  <rect x="400" y="40" width="220" height="140" rx="12" fill="#ffffff" stroke="#3b4252" stroke-width="2"/>
+  <text x="510" y="74" text-anchor="middle" font-size="19" font-weight="700" fill="#1f2430">Radarr · Sonarr</text>
+  <text x="510" y="100" text-anchor="middle" font-size="13" fill="#5a6070">films · shows and seasons</text>
+  <text x="510" y="124" text-anchor="middle" font-size="13" fill="#5a6070">search the indexers,</text>
+  <text x="510" y="142" text-anchor="middle" font-size="13" fill="#5a6070">import what finished</text>
+
+  <!-- download client -->
+  <rect x="710" y="40" width="220" height="140" rx="12" fill="#ffffff" stroke="#3b4252" stroke-width="2"/>
+  <text x="820" y="74" text-anchor="middle" font-size="19" font-weight="700" fill="#1f2430">Download client</text>
+  <text x="820" y="100" text-anchor="middle" font-size="13" fill="#5a6070">qBittorrent or SABnzbd</text>
+
+  <!-- folders -->
+  <rect x="400" y="270" width="530" height="70" rx="12" fill="#ffffff" stroke="#3b4252" stroke-width="2" stroke-dasharray="6 5"/>
+  <text x="665" y="300" text-anchor="middle" font-size="17" font-weight="700" fill="#1f2430">Your film and show folders</text>
+  <text x="665" y="322" text-anchor="middle" font-size="13" fill="#5a6070">the root folder each setting names</text>
+
+  <!-- what a request sets going -->
+  <line x1="252" y1="90" x2="396" y2="90" stroke="#3b4252" stroke-width="2" marker-end="url(#a)"/>
+  <text x="324" y="80" text-anchor="middle" font-size="12" font-weight="700" fill="#1f2430">1 add and search</text>
+  <line x1="622" y1="90" x2="706" y2="90" stroke="#3b4252" stroke-width="2" marker-end="url(#a)"/>
+  <text x="664" y="80" text-anchor="middle" font-size="12" font-weight="700" fill="#1f2430">2 grab</text>
+  <line x1="708" y1="140" x2="624" y2="140" stroke="#3b4252" stroke-width="2" marker-end="url(#a)"/>
+  <text x="666" y="160" text-anchor="middle" font-size="12" font-weight="700" fill="#1f2430">3 done</text>
+  <line x1="510" y1="182" x2="510" y2="266" stroke="#3b4252" stroke-width="2" marker-end="url(#a)"/>
+  <text x="522" y="228" font-size="12" font-weight="700" fill="#1f2430">4 import</text>
+
+  <!-- what Movie Night reads back -->
+  <g fill="none" stroke="#b7791f" stroke-width="2" stroke-dasharray="5 4">
+    <path d="M398 125 L330 125 L330 226 L254 226" marker-end="url(#b)"/>
+    <path d="M398 160 L360 160 L360 274 L254 274" marker-end="url(#b)"/>
+    <path d="M398 305 L254 305" marker-end="url(#b)"/>
+  </g>
+  <g font-size="12" font-weight="700" fill="#ffffff" text-anchor="middle">
+    <circle cx="292" cy="226" r="10" fill="#b7791f"/><text x="292" y="230">5</text>
+    <circle cx="292" cy="274" r="10" fill="#b7791f"/><text x="292" y="278">6</text>
+    <circle cx="292" cy="305" r="10" fill="#b7791f"/><text x="292" y="309">7</text>
+  </g>
+
+  <!-- key -->
+  <g font-size="13" fill="#1f2430">
+    <circle cx="44" cy="380" r="10" fill="#b7791f"/><text x="44" y="384" text-anchor="middle" font-size="12" font-weight="700" fill="#ffffff">5</text>
+    <text x="62" y="384">the queue: Downloading and how far (every 20 s)</text>
+    <circle cx="44" cy="408" r="10" fill="#b7791f"/><text x="44" y="412" text-anchor="middle" font-size="12" font-weight="700" fill="#ffffff">6</text>
+    <text x="62" y="412">their lists: Available once they have the file (every 2 min; an open title page every 5 s)</text>
+    <circle cx="44" cy="436" r="10" fill="#b7791f"/><text x="44" y="440" text-anchor="middle" font-size="12" font-weight="700" fill="#ffffff">7</text>
+    <text x="62" y="440">Movie Night's library scan or Jellyfin's sync, started within a minute of the import: it plays</text>
+  </g>
+</svg>

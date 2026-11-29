@@ -1,9 +1,10 @@
-// Boot: router, the "Rate what you watched" bar, "Finished it?" after a
-// Play in another player, and the service worker (installable app).
+// Boot: the profile in use (and "Who's watching?" when there are several),
+// router, the "Rate what you watched" bar, and the service worker
+// (installable app).
 import { get, post, reportTimeZone } from "./api.js";
 import { saveRating } from "./actions.js";
 import { currentName, onNavigate, start } from "./nav.js";
-import { checkOpenPlay } from "./play.js";
+import { boot, decorateTab } from "./profiles.js";
 import { stars, toast } from "./ui.js";
 import { h, icon, img, swap } from "./util.js";
 
@@ -42,13 +43,12 @@ async function refreshRateBar(name) {
 }
 
 onNavigate(refreshRateBar);
+// Before the first page: pages ask whether this is a kid's profile (no
+// settings, no Request when its requests are off). One small request.
+await boot();
 start();
+decorateTab();
 reportTimeZone(); // after start: the first page never waits for it
-
-// Coming back from VLC / Infuse: ask whether it was watched to the end
-// (checked 1.5 s after the page loads and each time the tab comes back).
-document.addEventListener("visibilitychange", () => { if (!document.hidden && currentName() !== "playdone") checkOpenPlay(); });
-setTimeout(() => { if (currentName() !== "playdone") checkOpenPlay(); }, 1500);
 
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));

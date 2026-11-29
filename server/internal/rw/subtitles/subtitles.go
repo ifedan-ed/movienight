@@ -19,6 +19,7 @@ import (
 
 	"movienight/server/internal/api"
 	"movienight/server/internal/apierr"
+	"movienight/server/internal/playback"
 	"movienight/server/internal/rw"
 	"movienight/server/internal/rw/schema"
 	"movienight/server/internal/store"
@@ -47,19 +48,19 @@ func Register(d *rw.Deps) {
 
 	huma.Register(h, rw.Op("subtitle_languages_api_v1_subtitles_languages_get", http.MethodGet,
 		"/api/v1/subtitles/languages", "Subtitle Languages", tag,
-		"The languages Search online offers, and the person's own (Profile → Players)."),
+		"The languages Search online offers, and the person's own (Profile → Subtitles)."),
 		func(ctx context.Context, _ *struct{}) (*rw.Body[schema.SubtitleLanguagesOut], error) {
 			id, err := d.User(ctx)
 			if err != nil {
 				return nil, err
 			}
-			prefs, err := d.Players.Get(ctx, id.User.ID)
+			prefs, err := d.SubPrefs.Get(ctx, id.User.ID)
 			if err != nil {
 				return nil, d.Fail(ctx, err)
 			}
 			lang := ""
-			if prefs.SubtitleLanguage != nil {
-				lang = *prefs.SubtitleLanguage
+			if prefs.Language != nil {
+				lang = *prefs.Language
 			}
 			out := schema.SubtitleLanguagesOut{Enabled: d.Subtitles.Enabled(), Default: subtitles.DefaultLanguage(lang).Code,
 				Languages: make([]schema.SubtitleLanguage, len(subtitles.Languages))}
@@ -90,7 +91,7 @@ func Register(d *rw.Deps) {
 			}
 			out := schema.OnlineSubtitlesOut{Tracks: make([]schema.OnlineSubtitle, len(ts))}
 			for i, t := range ts {
-				out.Tracks[i] = trackOut(t)
+				out.Tracks[i] = TrackOut(t)
 			}
 			return rw.Out(out), nil
 		})
@@ -166,7 +167,31 @@ func Register(d *rw.Deps) {
 			if err != nil {
 				return nil, d.Fail(ctx, err)
 			}
-			return rw.Out(trackOut(t)), nil
+			return rw.Out(TrackOut(t)), nil
+		})
+
+	huma.Register(h, rw.Op("subtitle_choice_api_v1_title__media___tmdb_id__subtitle_choice_put", http.MethodPut,
+		"/api/v1/title/{media}/{tmdb_id}/subtitle-choice", "Subtitle Choice", tag,
+		"The person picked a subtitle (or Off) in the player: the next play of the title starts with it, the same "+
+			"track on this file, the one most like it on another file or episode."),
+		func(ctx context.Context, in *struct {
+			TitlePath
+			Body schema.SubtitleChoiceIn
+		}) (*rw.Body[schema.Ok], error) {
+			id, err := d.User(ctx)
+			if err != nil {
+				return nil, err
+			}
+			it, err := item(ctx, d, id.User, in.Media, in.TMDBID, in.Body.Ticket)
+			if err != nil {
+				return nil, d.Fail(ctx, err)
+			}
+			b := in.Body
+			c := playback.SubCandidate{Key: b.Track, Language: b.Language, Forced: b.Forced, HI: b.HearingImpaired}
+			if err := d.Playback.RememberSubtitle(ctx, id.User, in.Media, in.TMDBID, it.File.Source, c); err != nil {
+				return nil, d.Fail(ctx, err)
+			}
+			return rw.Out(schema.Ok{Ok: true}), nil
 		})
 
 	huma.Register(h, rw.Op("subtitle_file_api_v1_subtitles__subtitle_id__file_get", http.MethodGet,
@@ -257,16 +282,14 @@ func item(ctx context.Context, d *rw.Deps, u store.User, media string, tmdbID in
 	return it, nil
 }
 
-func trackOut(t subtitles.Track) schema.OnlineSubtitle {
-	name := t.Language
-	if l, ok := subtitles.LanguageByCode(t.Language); ok {
-		name = l.Name
-	}
+// TrackOut is a stored subtitle as the API shows it (here and in the Watch
+// answer, rw/devices).
+func TrackOut(t subtitles.Track) schema.OnlineSubtitle {
 	kind := "text"
 	if t.Format == subtitles.FormatASS {
 		kind = "ass"
 	}
-	return schema.OnlineSubtitle{ID: t.ID, Label: name + " · " + subtitles.Labels[t.Source], Language: t.Language,
+	return schema.OnlineSubtitle{ID: t.ID, Label: t.Label(), Language: t.Language,
 		Source: t.Source, Release: t.Release, HearingImpaired: t.HearingImpaired, Kind: kind,
 		URL: "/api/v1/subtitles/" + strconv.FormatInt(t.ID, 10) + "/file", DelayS: t.Delay, CanRemove: t.CanRemove}
 }

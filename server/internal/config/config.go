@@ -14,8 +14,8 @@
 //   - A tunable with a documented value (OIDC_SESSION_DAYS 30,
 //     DEVICE_IDLE_DAYS 90, ...) keeps that value when unset: those are the
 //     product's stated limits (docs/limits.md), not guesses.
-//   - A half-configured optional service (SEERR_BASE_URL without
-//     SEERR_API_KEY, OIDC_ISSUER without OIDC_CLIENT_ID, ...) is an error, not
+//   - A half-configured optional service (RADARR_URL without
+//     RADARR_API_KEY, OIDC_ISSUER without OIDC_CLIENT_ID, ...) is an error, not
 //     "off": the Python quietly treated it as off, which hid typos.
 //
 // Every problem is collected and reported together, so a deploy fixes its
@@ -160,6 +160,12 @@ type Config struct {
 	// PAIR_STARTS_PER_ADDRESS: new TV codes per address (an IPv6 /64 counts
 	// as one) in 10 minutes. Default 10.
 	PairStartsPerAddress int
+	// SIGNIN_CHECKS_PER_MINUTE: password checks (the sign-in page and the
+	// app's password sign-in together) from one network (an IPv4 address,
+	// an IPv6 /64) a minute. A flood ceiling only, far above a household
+	// or a hall behind one address: each account has its own count of wrong
+	// passwords (internal/lockout), which is the real guard. Default 60.
+	SigninChecksPerMinute int
 	// PAIR_CODES_WAITING: unexpired TV codes waiting at once, install-wide.
 	// Default 200.
 	PairCodesWaiting int
@@ -181,13 +187,16 @@ type Config struct {
 	JellyfinAPIKey    string
 	JellyfinUserID    string
 
-	// The media libraries (config/media.go): MEDIA_URL and MEDIA_SECRET.
+	// The media libraries (config/media.go): MEDIA_URL, MEDIA_SECRET and
+	// MEDIA_PUBLIC_URL.
 	Media Media
 
-	// Seerr: optional, both or neither. DRY_RUN: requests are simulated.
-	SeerrBaseURL string
-	SeerrAPIKey  string
-	DryRun       bool
+	// Requests: Radarr for films and Sonarr for shows, each optional, each
+	// all four settings or none (config/arr.go). DRY_RUN: requests are
+	// recorded, nothing is sent.
+	Radarr Arr
+	Sonarr Arr
+	DryRun bool
 
 	// TMDB: required.
 	TMDBAPIKey      string
@@ -225,6 +234,12 @@ type Config struct {
 	// ---- Online subtitle sources (config/subtitles.go) ----
 	Subtitles Subtitles
 
+	// ---- TMDB's pictures, kept on this server (config/images.go) ----
+	Images Images
+
+	// ---- Notifications to the iPhone app through APNs (config/push.go) ----
+	Push Push
+
 	// The worker's schedule, digests and AI rows (jobs.go).
 	JobSettings
 }
@@ -238,8 +253,12 @@ func (c *Config) SigninEnabled() bool { return c.PasswordSignin || c.OIDCEnabled
 // JellyfinEnabled reports whether a Jellyfin server is set up.
 func (c *Config) JellyfinEnabled() bool { return c.JellyfinBaseURL != "" }
 
-// SeerrEnabled, MDBListEnabled and AIEnabled report the optional services.
-func (c *Config) SeerrEnabled() bool   { return c.SeerrBaseURL != "" }
+// RequestsEnabled, MDBListEnabled and AIEnabled report the optional
+// services. Requests are on with Radarr or Sonarr, or with DRY_RUN (a test
+// install records them without either).
+func (c *Config) RequestsEnabled() bool {
+	return c.Radarr.Enabled() || c.Sonarr.Enabled() || c.DryRun
+}
 func (c *Config) MDBListEnabled() bool { return c.MDBListAPIKey != "" }
 func (c *Config) AIEnabled() bool      { return c.LiteLLMAPIKey != "" && c.LiteLLMModel != "" }
 
@@ -333,6 +352,7 @@ func LoadFrom(lookup func(string) (string, bool)) (*Config, error) {
 	c.DeviceMaxDays = r.positive("DEVICE_MAX_DAYS", 365)
 	c.PairStartsPerAddress = r.positive("PAIR_STARTS_PER_ADDRESS", 10)
 	c.PairCodesWaiting = r.positive("PAIR_CODES_WAITING", 200)
+	c.SigninChecksPerMinute = r.positive("SIGNIN_CHECKS_PER_MINUTE", 60)
 	c.ReportedMaxChars = r.positive("REPORTED_MAX_CHARS", 500)
 	c.JellyfinWebhookSecret = r.optional("JELLYFIN_WEBHOOK_SECRET")
 
@@ -348,15 +368,14 @@ func LoadFrom(lookup func(string) (string, bool)) (*Config, error) {
 		r.fail("JELLYFIN_BASE_URL, JELLYFIN_PUBLIC_URL, JELLYFIN_API_KEY and JELLYFIN_USER_ID must be set together (or all left out for no Jellyfin)")
 	}
 	c.Media = r.media()
+	if strings.HasPrefix(c.PublicURL, "https://") && strings.HasPrefix(c.Media.PublicURL, "http://") {
+		// A page on https may not load video from http: the browser
+		// blocks it as mixed content, and every library play would fail.
+		r.fail("MEDIA_PUBLIC_URL must be https when PUBLIC_URL is")
+	}
 
-	c.SeerrBaseURL = strings.TrimRight(r.optional("SEERR_BASE_URL"), "/")
-	c.SeerrAPIKey = r.optional("SEERR_API_KEY")
-	if (c.SeerrBaseURL == "") != (c.SeerrAPIKey == "") {
-		r.fail("SEERR_BASE_URL and SEERR_API_KEY must be set together (or both left out for no Seerr)")
-	}
-	if c.SeerrBaseURL != "" {
-		r.absoluteURL("SEERR_BASE_URL", c.SeerrBaseURL)
-	}
+	c.Radarr = r.arr("RADARR")
+	c.Sonarr = r.arr("SONARR")
 	c.DryRun = r.boolean("DRY_RUN", false)
 
 	c.TMDBAPIKey = r.required("TMDB_API_KEY")
@@ -390,6 +409,8 @@ func LoadFrom(lookup func(string) (string, bool)) (*Config, error) {
 	c.RW = r.readWrite()
 	c.ErrorReports = r.errorReports()
 	c.Subtitles = r.subtitles()
+	c.Images = r.images()
+	c.Push = r.push()
 
 	c.JobSettings = r.jobSettings()
 

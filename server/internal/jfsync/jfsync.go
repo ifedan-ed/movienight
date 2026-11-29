@@ -128,9 +128,10 @@ type NotRead struct{ Msg string }
 
 func (e *NotRead) Error() string { return e.Msg }
 
-// LibraryResult is what one sync did.
+// LibraryResult is what one sync did. WithoutSig: series Jellyfin gave
+// neither field of episodesSig for.
 type LibraryResult struct {
-	Items, Removed, Indexed, WithoutID int
+	Items, Removed, Indexed, WithoutID, WithoutSig int
 }
 
 func (r LibraryResult) String() string {
@@ -197,8 +198,15 @@ func (s *Service) Library(ctx context.Context) (LibraryResult, error) {
 		if t, ok := ParseTime(jsonx.Str(it, "DateCreated")); ok {
 			added = &t
 		}
+		var sig *string
+		if media == "tv" {
+			if sig = episodesSig(it); sig == nil {
+				res.WithoutSig++
+			}
+		}
 		params = append(params, store.SyncLibraryUpsertParams{JellyfinID: id, MediaType: media, TmdbID: tmdbOf(it),
-			Title: jsonx.Str(it, "Name"), Year: jsonx.IntPtr(it, "ProductionYear"), DateAdded: added, SyncedAt: now})
+			Title: jsonx.Str(it, "Name"), Year: jsonx.IntPtr(it, "ProductionYear"), DateAdded: added, SyncedAt: now,
+			EpisodesSig: sig})
 		seen = append(seen, id)
 	}
 	if kept > 0 && len(seen) == 0 {
@@ -219,6 +227,12 @@ func (s *Service) Library(ctx context.Context) (LibraryResult, error) {
 	if res.WithoutID > 0 {
 		s.log.WarnContext(ctx, "library sync: items without an id were not stored", "count", res.WithoutID)
 	}
+	if res.WithoutSig > 0 {
+		// Said, not guessed around: their new episodes reach Up next only
+		// with its 3-hourly run.
+		s.log.WarnContext(ctx, "library sync: Jellyfin gave no DateLastMediaAdded or RecursiveItemCount for some series; "+
+			"Up next notices their new episodes only at its full run", "count", res.WithoutSig)
+	}
 	at := status.Now()
 	if err := s.status.Record(ctx, status.Library, status.Value{"ok": true, "at": at, "last_good_at": at,
 		"problem": nil, "items": res.Items, "removed": res.Removed, "no_id": res.WithoutID, "kept": res.Items}); err != nil {
@@ -235,12 +249,47 @@ func (s *Service) Library(ctx context.Context) (LibraryResult, error) {
 	return res, nil
 }
 
+// episodesSig is what a series' episodes in the library look like:
+// when episodes were last added and how many there are. Up next compares it
+// with the last read's to know which shows' episodes changed (a requested
+// episode landed, a file was deleted or upgraded), without reading any
+// show's episodes. nil when Jellyfin sent neither field.
+func episodesSig(it jsonx.Obj) *string {
+	added := jsonx.Str(it, "DateLastMediaAdded")
+	count, hasCount := jsonx.Int(it, "RecursiveItemCount")
+	if added == "" && !hasCount {
+		return nil
+	}
+	sig := added + " " + strconv.Itoa(count)
+	return &sig
+}
+
 // applyLibrary writes a complete read in one transaction: every title, and
-// what Jellyfin no longer lists removed. A failure changes nothing.
+// what Jellyfin no longer lists removed. A failure changes nothing. First,
+// while the rows still hold the last read, the shows whose episodes changed
+// are marked for Up next (SyncLibraryMarkShows).
 func (s *Service) applyLibrary(ctx context.Context, params []store.SyncLibraryUpsertParams, seen []string) (int64, error) {
+	mark := store.SyncLibraryMarkShowsParams{Ids: []string{}, TmdbIds: []int32{}, Sigs: []string{}}
+	for _, p := range params {
+		if p.MediaType != "tv" {
+			continue
+		}
+		var tmdb int32
+		if p.TmdbID != nil {
+			tmdb = *p.TmdbID
+		}
+		sig := ""
+		if p.EpisodesSig != nil {
+			sig = *p.EpisodesSig
+		}
+		mark.Ids, mark.TmdbIds, mark.Sigs = append(mark.Ids, p.JellyfinID), append(mark.TmdbIds, tmdb), append(mark.Sigs, sig)
+	}
 	var removed int64
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
+		if err := q.SyncLibraryMarkShows(ctx, mark); err != nil {
+			return err
+		}
 		if err := execBatch(q.SyncLibraryUpsert(ctx, params)); err != nil {
 			return err
 		}

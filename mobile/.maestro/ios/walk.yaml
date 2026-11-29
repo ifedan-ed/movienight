@@ -1,0 +1,36 @@
+# The native iPhone app (../ios), walked on an iPhone simulator on EAS
+# against the live server as the screenshot user (MAESTRO_E2E_ACCESS,
+# through scripts/e2e.sh), on a test build (ios-native-sim: Debug, which
+# takes movienight://e2e-signin). Run by .eas/workflows/ios-walk-rerun.yml,
+# once in light and once in dark appearance.
+#
+# Every screen gets a screenshot; then a film plays (The Martian, from Movie
+# Night's own library: MKV with DTS, so HLS with the picture copied): the
+# position moves, +10 s and -10 s land 10 s away (read from the test build's
+# exact position), a drag far along the bar lands there, the delay moves,
+# a subtitle's line holds through a pause, and Resume offers the second it
+# stopped at.
+appId: com.example.movienight
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "Movie Night"
+    timeout: 60000
+- runFlow:
+    when:
+      visible: "Sign in with a code"
+    commands:
+      - takeScreenshot: ios-01-signin
+      - tapOn: "Sign in with a code"
+      - extendedWaitUntil:
+          visible:
+            id: "pair-code"
+          timeout: 20000
+      - takeScreenshot: ios-02-signin-code
+      - tapOn: "Cancel"
+- runFlow:
+    file: link.yaml
+    env:
+      LINK: "movienight://e2e-signin?token=${MAESTRO_E2E_ACCESS}&server=https%3A%2F%2Fmovienight.example.com"
+- runFlow: walk-body.yaml

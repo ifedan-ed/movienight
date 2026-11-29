@@ -24,6 +24,7 @@ type AppCode struct {
 	Challenge string
 	Device    string
 	ExpiresAt time.Time
+	ProfileID *int32
 }
 
 type AppSetting struct {
@@ -39,6 +40,7 @@ type AppToken struct {
 	CreatedAt  time.Time
 	LastUsedAt *time.Time
 	Scope      string
+	ProfileID  *int32
 }
 
 type Digest struct {
@@ -126,13 +128,14 @@ type JobRun struct {
 }
 
 type LibraryItem struct {
-	JellyfinID string
-	MediaType  string
-	TmdbID     *int32
-	Title      string
-	Year       *int32
-	DateAdded  *time.Time
-	SyncedAt   time.Time
+	JellyfinID  string
+	MediaType   string
+	TmdbID      *int32
+	Title       string
+	Year        *int32
+	DateAdded   *time.Time
+	SyncedAt    time.Time
+	EpisodesSig *string
 }
 
 type LibraryTitle struct {
@@ -234,6 +237,8 @@ type PairCode struct {
 	UserID    *int32
 	TokenEnc  *string
 	ExpiresAt time.Time
+	ProfileID *int32
+	Scope     string
 }
 
 type PlaySession struct {
@@ -252,15 +257,72 @@ type PlaySession struct {
 	AskedAt        *time.Time
 }
 
+type PushDevice struct {
+	AppTokenID int32
+	Platform   string
+	Token      string
+	Sandbox    bool
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+}
+
+type PushPref struct {
+	UserID   int32
+	Ready    bool
+	Asked    bool
+	Episodes bool
+	Tv       bool
+}
+
+type PushToldEpisode struct {
+	UserID  int32
+	TmdbID  int32
+	Season  int32
+	Episode int32
+	ToldAt  time.Time
+}
+
 type Request struct {
 	ID             int32
 	MediaType      string
 	TmdbID         int32
 	SeerrRequestID *int32
 	Status         string
-	DryRun         bool
 	CreatedAt      time.Time
 	UserID         int32
+	Seasons        []int32
+	ApprovedBy     *int32
+	NotifiedAt     *time.Time
+	Episodes       []byte
+	DoneAt         *time.Time
+}
+
+type RequestApproval struct {
+	ID         int32
+	ProfileID  int32
+	MediaType  string
+	TmdbID     int32
+	Seasons    []int32
+	CreatedAt  time.Time
+	NotifiedAt *time.Time
+	Episodes   []byte
+}
+
+type SeerrUserMap struct {
+	SeerrUserID int32
+	UserID      int32
+}
+
+type SubtitleChoice struct {
+	UserID          int32
+	MediaType       string
+	TmdbID          int32
+	File            string
+	Track           string
+	Language        string
+	Forced          bool
+	HearingImpaired bool
+	ChosenAt        time.Time
 }
 
 type Title struct {
@@ -281,23 +343,49 @@ type Title struct {
 	ImdbID        *string
 	Detailed      bool
 	FetchedAt     time.Time
+	MinAge        *int16
+	AgesRead      bool
 }
 
 type TitleExtra struct {
-	Key          string
-	ImdbRating   *float64
-	ImdbVotes    *int32
-	RtCritics    *int32
-	RtAudience   *int32
-	RtUrl        *string
-	TraktRating  *float64
-	TraktVotes   *int32
-	WikiTitle    *string
-	WikiExtract  *string
-	FetchedAt    time.Time
-	Metacritic   *int32
-	Letterboxd   *float64
-	MdblistScore *int32
+	Key            string
+	ImdbRating     *float64
+	ImdbVotes      *int32
+	RtCritics      *int32
+	RtAudience     *int32
+	RtUrl          *string
+	TraktRating    *float64
+	TraktVotes     *int32
+	WikiTitle      *string
+	WikiExtract    *string
+	FetchedAt      time.Time
+	Metacritic     *int32
+	Letterboxd     *float64
+	MdblistScore   *int32
+	MdblistUnknown bool
+}
+
+type UpNextEpisode struct {
+	UserID     int32
+	TmdbID     int32
+	Season     int32
+	Episode    int32
+	Name       string
+	AirDate    pgtype.Date
+	StillPath  *string
+	IsNew      bool
+	JellyfinID *string
+	ComputedAt time.Time
+}
+
+type UpNextStaleProfile struct {
+	UserID int32
+	Seq    int64
+}
+
+type UpNextStaleShow struct {
+	TmdbID int32
+	Seq    int64
 }
 
 type User struct {
@@ -312,13 +400,19 @@ type User struct {
 	JellyfinUserName  *string
 	JellyfinTokenEnc  *string
 	JellyfinLinkedAt  *time.Time
-	SeerrUserID       *int32
 	ScrobbleTokenHash *string
 	OidcSub           *string
 	PasswordHash      *string
 	SessionEpoch      int32
 	TimeZone          *string
 	TimeZoneManual    bool
+	AccountID         *int32
+	Avatar            string
+	Colour            string
+	IsKid             bool
+	MaxAge            *int16
+	KidRequests       string
+	PinHash           *string
 }
 
 type UserRating struct {
@@ -374,4 +468,5 @@ type WebSession struct {
 	CreatedAt  time.Time
 	LastSeenAt time.Time
 	ExpiresAt  time.Time
+	ProfileID  *int32
 }

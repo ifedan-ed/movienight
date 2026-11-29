@@ -1,0 +1,6 @@
+MovieNight.xcodeproj/
+.build/
+DerivedData/
+build/
+*.xcuserstate
+MovieNight/Info.plist

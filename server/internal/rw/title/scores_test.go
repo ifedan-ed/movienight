@@ -3,10 +3,16 @@ package title_test
 // Outside scores on a title page.
 
 import (
+	"context"
+	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
 
+	scorefill "movienight/server/internal/scores"
+	"movienight/server/internal/settings"
+	"movienight/server/internal/store"
 	"movienight/server/internal/testenv/fakes"
 )
 
@@ -119,5 +125,30 @@ func TestALibraryTitleWithoutRottenTomatoesUsesJellyfins(t *testing.T) {
 	s, _ := scores(t, e, "/api/v1/title/movie/603/scores")
 	if s["rt_critics"] != 91.0 || s["mdblist_score"] != 70.0 {
 		t.Fatal(s)
+	}
+}
+
+// Filled in the background (package scores), a library title's page reads
+// the kept scores and asks MDBList nothing, so it shows them at once, and
+// still shows them while MDBList is down.
+func TestFilledScoresAreReadWithoutAskingMDBList(t *testing.T) {
+	e := start(t)
+	e.s.SeedLibrary(t)
+	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+	fill := scorefill.NewFiller(e.s.Pool, e.s.App.Clients.MDBList, settings.New(store.New(e.s.Pool)), 70, nil, quiet)
+	if sum, err := fill.Fill(context.Background()); err != nil || sum.Saved != 2 {
+		t.Fatal(sum, err)
+	}
+	e.f.MDBList.Reset()
+	e.f.MDBList.Fail("/tmdb/movie/603", 503)
+	e.f.MDBList.Fail("/tmdb/show/1399", 503)
+	for _, path := range []string{"/api/v1/title/movie/603/scores", "/api/v1/title/tv/1399/scores"} {
+		s, note := scores(t, e, path)
+		if s["rt_critics"] != 83.0 || s["mdblist_score"] != 82.0 || note != nil {
+			t.Fatal(path, s, note)
+		}
+	}
+	if calls := e.f.MDBList.Calls(); len(calls) != 0 {
+		t.Fatal("asked MDBList:", calls)
 	}
 }

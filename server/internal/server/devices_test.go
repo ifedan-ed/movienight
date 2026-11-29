@@ -7,6 +7,7 @@ package server_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -290,7 +293,7 @@ func pair(t *testing.T, s *testenv.Server, user, device string) (string, string)
 	}
 	typed := strings.ToLower(strings.ReplaceAll(start.Code, "-", " "))
 	confirm := s.Client(user, true).Do(t, "POST", "/api/v1/me/devices/pair", `{"code":"`+typed+`"}`)
-	if confirm.StatusCode != 200 || confirm.Body != `{"ok":true,"device":"`+device+`"}` {
+	if confirm.StatusCode != 200 || confirm.Body != `{"ok":true,"device":"`+device+`","kind":"scrobble"}` {
 		t.Fatalf("%d %s", confirm.StatusCode, confirm.Body)
 	}
 	r := poll(t, tv, start.Poll)
@@ -385,6 +388,132 @@ func TestOneAddressCannotBlockPairingForEveryTV(t *testing.T) {
 	}
 }
 
+// ---------------------------------------------------------------------------
+// The TV app's sign-in by code (Quick Connect): pair_codes of scope "app".
+
+type appPoll struct {
+	Status   string `json:"status"`
+	Token    string `json:"token"`
+	User     string `json:"user"`
+	DeviceID int    `json:"device_id"`
+}
+
+func startAppPair(t *testing.T, tv *testenv.Client, device string) pairStart {
+	t.Helper()
+	r := tv.Do(t, "POST", "/api/v1/app/pair", `{"device":"`+device+`"}`)
+	var out pairStart
+	if r.StatusCode != 200 || json.Unmarshal([]byte(r.Body), &out) != nil {
+		t.Fatalf("%d %s", r.StatusCode, r.Body)
+	}
+	return out
+}
+
+func appPollOnce(t *testing.T, tv *testenv.Client, secret string) (*testenv.Response, appPoll) {
+	t.Helper()
+	r := tv.Do(t, "POST", "/api/v1/app/pair/poll", `{"poll":"`+secret+`"}`)
+	var out appPoll
+	_ = json.Unmarshal([]byte(r.Body), &out)
+	return r, out
+}
+
+func TestTVAppSignsInWithACodeEnteredOnAPhone(t *testing.T) {
+	s := testenv.Start(t, testbase.BaseEnv(t))
+	tv := s.Client("", true) // the TV app: no sign-in, the app's header
+	start := startAppPair(t, tv, "Movie Night on SHIELD")
+	// Shorter-lived than a Kodi's code: it hands over a full token.
+	if !tvCodeRe.MatchString(start.Code) || start.ExpiresIn != 300 || start.Interval != 3 {
+		t.Fatalf("%+v", start)
+	}
+	if r, got := appPollOnce(t, tv, start.Poll); r.StatusCode != 200 || r.Body != `{"status":"waiting"}` || got.Token != "" {
+		t.Fatalf("%d %s", r.StatusCode, r.Body)
+	}
+	// Entered on a signed-in phone, typed loosely.
+	phone := bearer(s, appToken(t, s, "alice"), true)
+	typed := strings.ToLower(strings.ReplaceAll(start.Code, "-", ""))
+	confirm := phone.Do(t, "POST", "/api/v1/me/devices/pair", `{"code":"`+typed+`"}`)
+	if confirm.StatusCode != 200 || confirm.Body != `{"ok":true,"device":"Movie Night on SHIELD","kind":"app"}` {
+		t.Fatalf("%d %s", confirm.StatusCode, confirm.Body)
+	}
+	r, got := appPollOnce(t, tv, start.Poll)
+	if r.StatusCode != 200 || got.Status != "ok" || !strings.HasPrefix(got.Token, "mn_app_") || got.User != "alice" || got.DeviceID == 0 {
+		t.Fatalf("%d %s", r.StatusCode, r.Body)
+	}
+	if r, _ := appPollOnce(t, tv, start.Poll); r.StatusCode != http.StatusGone { // handed over once
+		t.Fatal(r.StatusCode, r.Body)
+	}
+	// The TV's token is a phone's: the whole API, listed as an app, and
+	// signed out like one.
+	tvApp := bearer(s, got.Token, true)
+	if m := me(t, tvApp); m.User != "alice" {
+		t.Fatalf("%+v", m)
+	}
+	var found bool
+	for _, d := range listDevices(t, tvApp) {
+		found = found || (d.ID == got.DeviceID && d.Name == "Movie Night on SHIELD" && d.Kind == "app")
+	}
+	if !found {
+		t.Fatalf("the TV is not in Signed-in devices: %+v", listDevices(t, tvApp))
+	}
+	ok(t, tvApp.Do(t, "DELETE", "/api/v1/me/devices/"+itoa(got.DeviceID), nil), 200)
+	ok(t, tvApp.Do(t, "GET", "/api/v1/me", nil), http.StatusUnauthorized)
+	// The code is gone after use: entering it again finds nothing.
+	ok(t, phone.Do(t, "POST", "/api/v1/me/devices/pair", `{"code":"`+start.Code+`"}`), http.StatusNotFound)
+}
+
+func TestAKodiSecretNeverCollectsAnAppTokenNorTheOtherWayRound(t *testing.T) {
+	s := testenv.Start(t, testbase.BaseEnv(t))
+	alice := s.Client("alice", true)
+	tv := s.Client("", true)
+	app := startAppPair(t, tv, "TV")
+	kodi := startPair(t, tv, "Kodi")
+	ok(t, alice.Do(t, "POST", "/api/v1/me/devices/pair", `{"code":"`+app.Code+`"}`), 200)
+	ok(t, alice.Do(t, "POST", "/api/v1/me/devices/pair", `{"code":"`+kodi.Code+`"}`), 200)
+	// Each poll route answers only its own kind of code: the other's
+	// secret is as good as unknown, and does not use the code up.
+	if r := poll(t, tv, app.Poll); r.StatusCode != http.StatusGone {
+		t.Fatalf("an app code through Kodi's poll: %d %s", r.StatusCode, r.Body)
+	}
+	if r, _ := appPollOnce(t, tv, kodi.Poll); r.StatusCode != http.StatusGone {
+		t.Fatalf("a Kodi code through the app's poll: %d %s", r.StatusCode, r.Body)
+	}
+	if _, got := appPollOnce(t, tv, app.Poll); !strings.HasPrefix(got.Token, "mn_app_") {
+		t.Fatalf("%+v", got)
+	}
+	var k struct{ Token string }
+	_ = json.Unmarshal([]byte(poll(t, tv, kodi.Poll).Body), &k)
+	if !strings.HasPrefix(k.Token, "mn_kodi_") {
+		t.Fatalf("%+v", k)
+	}
+}
+
+func TestAnExpiredTVAppCodeIsGoneForBoth(t *testing.T) {
+	s := testenv.Start(t, testbase.BaseEnv(t))
+	tv := s.Client("", true)
+	start := startAppPair(t, tv, "TV")
+	if _, err := s.Pool.Exec(context.Background(), "UPDATE pair_codes SET expires_at = now() - interval '1 second'"); err != nil {
+		t.Fatal(err)
+	}
+	ok(t, s.Client("alice", true).Do(t, "POST", "/api/v1/me/devices/pair", `{"code":"`+start.Code+`"}`), http.StatusNotFound)
+	if r, _ := appPollOnce(t, tv, start.Poll); r.StatusCode != http.StatusGone {
+		t.Fatal(r.StatusCode, r.Body)
+	}
+}
+
+func TestTVAppAndKodiShareOneLimitPerAddress(t *testing.T) {
+	env := testbase.BaseEnv(t)
+	env["TRUSTED_PROXY"] = "127.0.0.0/8"
+	s := testenv.Start(t, env)
+	tv := s.Client("", true)
+	tv.Headers.Set("X-Forwarded-For", "203.0.113.9")
+	for i := 0; i < 5; i++ {
+		startPair(t, tv, "Kodi")
+		startAppPair(t, tv, "TV")
+	}
+	if r := tv.Do(t, "POST", "/api/v1/app/pair", `{}`); r.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("%d %s", r.StatusCode, r.Body)
+	}
+}
+
 func TestTooManyCodesWaitingInstallWide(t *testing.T) {
 	env := testbase.BaseEnv(t)
 	env["PAIR_CODES_WAITING"] = "2"
@@ -470,4 +599,41 @@ func TestScrobbleTokensAndTheJellyfinSecret(t *testing.T) {
 	if code, _ := probe(t, srv, "/jellyfin", "X-MovieNight-Token", "hook-secreT"); code != 401 {
 		t.Fatal("a wrong secret:", code)
 	}
+}
+
+func TestWrongTVCodesAreCountedPerAccount(t *testing.T) {
+	// Guessing a TV's code (the /link page, the phone app): each signed-in
+	// account's wrong codes count (lockout.TVCode), before the database is
+	// asked, so a burst is held too. Four are free, the fifth waits a
+	// minute and even a right code waits then; another account is
+	// untouched, and the TV's code still works for it.
+	s := testenv.Start(t, testbase.BaseEnv(t))
+	tv := s.Client("", true)
+	start := startAppPair(t, tv, "Living room TV")
+	mallory := s.Client("mallory", true)
+	var wg sync.WaitGroup
+	var notFound, waits atomic.Int32
+	for i := 0; i < 30; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			r := mallory.Do(t, "POST", "/api/v1/me/devices/pair", fmt.Sprintf(`{"code":"ZZZZ-%04d"}`, i))
+			switch r.StatusCode {
+			case http.StatusNotFound:
+				notFound.Add(1)
+			case http.StatusTooManyRequests:
+				waits.Add(1)
+			default:
+				t.Errorf("%d %s", r.StatusCode, r.Body)
+			}
+		}(i)
+	}
+	wg.Wait()
+	if n := notFound.Load(); n > 4 {
+		t.Fatalf("%d wrong codes answered plainly; 4 are free", n)
+	}
+	if r := mallory.Do(t, "POST", "/api/v1/me/devices/pair", `{"code":"`+start.Code+`"}`); r.StatusCode != http.StatusTooManyRequests || !strings.Contains(r.Body, "Too many tries. Wait") {
+		t.Fatalf("a right code during the wait: %d %s", r.StatusCode, r.Body)
+	}
+	ok(t, s.Client("alice", true).Do(t, "POST", "/api/v1/me/devices/pair", `{"code":"`+start.Code+`"}`), 200)
 }

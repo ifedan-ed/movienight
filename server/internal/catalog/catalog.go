@@ -17,6 +17,9 @@
 // held them. What is kept for the whole run is only what must be: the
 // index's current id -> hash map, the ids seen, and the word counts for the
 // spelling vocabulary.
+//
+// The spelling vocabulary also gets the words of people's names (names.go),
+// from TMDB's daily people export: one download, read while the titles are.
 package catalog
 
 import (
@@ -66,6 +69,9 @@ type Summary struct {
 	Changed     int    `json:"changed"`
 	Removed     int    `json:"removed"`
 	FailedPages int    `json:"failed_pages"`
+	// Names is how many name words (and pairs) the spelling vocabulary got (0 when
+	// TMDB's people export couldn't be read and the old ones were kept).
+	Names int `json:"names"`
 	// Meilisearch's task ids, to follow the embedding.
 	Tasks []int `json:"tasks"`
 }
@@ -77,11 +83,12 @@ type Service struct {
 	cl        *clients.Set
 	log       *slog.Logger
 	firstYear int
+	maxPeople int
 }
 
 // New makes the service.
 func New(cfg *config.Config, pool *pgxpool.Pool, cl *clients.Set, log *slog.Logger) *Service {
-	return &Service{cfg: cfg, pool: pool, cl: cl, log: log, firstYear: FirstYear}
+	return &Service{cfg: cfg, pool: pool, cl: cl, log: log, firstYear: FirstYear, maxPeople: MaxPeople}
 }
 
 // Built reports whether the catalog was ever built (a run's status is kept;
@@ -115,6 +122,18 @@ func (s *Service) Sync(ctx context.Context) (Summary, error) {
 	defer cancel()
 	sk := &sink{s: s, current: current, seen: make(map[string]struct{}, len(current)), counts: map[string]int{}, cancel: cancel}
 
+	// People's names are read while TMDB's titles are: one download from
+	// another host, so it takes nothing from the API calls' pace.
+	type namesRead struct {
+		words map[string]int
+		err   error
+	}
+	namesDone := make(chan namesRead, 1)
+	go func() {
+		words, err := s.names(ctx)
+		namesDone <- namesRead{words, err}
+	}()
+
 	failed := 0
 	for _, kind := range []struct {
 		media string
@@ -127,6 +146,7 @@ func (s *Service) Sync(ctx context.Context) (Summary, error) {
 	if sk.err == nil {
 		sk.flush(ctx)
 	}
+	names := <-namesDone // the run's context ends it too
 	if sk.err != nil {
 		return Summary{}, sk.err
 	}
@@ -164,8 +184,23 @@ func (s *Service) Sync(ctx context.Context) (Summary, error) {
 		s.log.WarnContext(ctx, "catalog: some of TMDB couldn't be read; no title removed, the spelling vocabulary kept as it was",
 			"failed_pages", failed)
 	}
+	// The names are their own read: saved when it was whole, whatever the
+	// titles' read did, and kept as they were when it was not (a missing
+	// list would have "Seth Rogen" read as a typo again).
+	if names.err == nil {
+		raw, err := json.Marshal(names.words)
+		if err != nil {
+			return Summary{}, err
+		}
+		if err := q.SetAppSetting(ctx, store.SetAppSettingParams{Key: spelling.NamesKey, Value: string(raw)}); err != nil {
+			return Summary{}, err
+		}
+	} else {
+		s.log.WarnContext(ctx, "catalog: TMDB's people export couldn't be read; the names in the spelling vocabulary kept as they were",
+			"err", names.err)
+	}
 	sum := Summary{At: status.ISO(started), Titles: len(sk.seen), Changed: sk.changed, Removed: len(gone),
-		FailedPages: failed, Tasks: sk.tasks}
+		FailedPages: failed, Names: len(names.words), Tasks: sk.tasks}
 	if sum.Tasks == nil {
 		sum.Tasks = []int{}
 	}

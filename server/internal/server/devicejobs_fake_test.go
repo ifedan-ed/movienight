@@ -37,7 +37,6 @@ type up struct {
 	items      map[string]map[string]any   // item id -> item
 	episodes   map[string][]map[string]any // series id -> episodes
 	marked     []string                    // "user/item" marked played
-	serverID   string
 	// Jellyfin playback (Play here): PlaybackInfo's media source, the
 	// file it streams, segments, and what came in.
 	source    map[string]any   // PlaybackInfo's media source; a remux when direct play is refused
@@ -60,7 +59,7 @@ type up struct {
 func newUp(t *testing.T) *up {
 	u := &up{played: map[string][]map[string]any{}, playedErr: map[string]int{}, items: map[string]map[string]any{},
 		episodes: map[string][]map[string]any{}, titles: map[string]map[string]any{}, find: map[string]map[string]any{},
-		docs: map[string]string{}, serverID: "5e1f" + strings.Repeat("0", 28)}
+		docs: map[string]string{}}
 	mux := http.NewServeMux()
 	write := func(w http.ResponseWriter, v any) {
 		w.Header().Set("Content-Type", "application/json")
@@ -142,6 +141,14 @@ func newUp(t *testing.T) *up {
 		u.mu.Unlock()
 		http.ServeContent(w, r, "film.mp4", time.Unix(0, 0), bytes.NewReader(file))
 	})
+	// One subtitle track as a file (the stream proxy's subtitle route).
+	mux.HandleFunc("GET /jf/Videos/{id}/{source}/Subtitles/{n}/0/{file}", func(w http.ResponseWriter, r *http.Request) {
+		u.mu.Lock()
+		u.mediaAuth = append(u.mediaAuth, r.Header.Get("Authorization"))
+		u.mu.Unlock()
+		w.Header().Set("Content-Type", "text/vtt")
+		fmt.Fprintf(w, "WEBVTT\n\n00:00.000 --> 00:01.000\ntrack %s of %s\n", r.PathValue("n"), r.PathValue("source"))
+	})
 	mux.HandleFunc("GET /jf/videos/{id}/master.m3u8", func(w http.ResponseWriter, r *http.Request) {
 		u.mu.Lock()
 		u.mediaAuth = append(u.mediaAuth, r.Header.Get("Authorization"))
@@ -176,9 +183,6 @@ func newUp(t *testing.T) *up {
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		u.positions = append(u.positions, fmt.Sprintf("%s/%s/%v", r.URL.Query().Get("userId"), r.PathValue("id"), body["PlaybackPositionTicks"]))
 		write(w, map[string]any{})
-	})
-	mux.HandleFunc("GET /jf/System/Info/Public", func(w http.ResponseWriter, r *http.Request) {
-		write(w, map[string]any{"Id": u.serverID})
 	})
 	mux.HandleFunc("GET /tmdb/{media}/{id}", func(w http.ResponseWriter, r *http.Request) {
 		u.mu.Lock()
@@ -285,7 +289,7 @@ func startUp(t *testing.T, env testbase.Env) (*testenv.Server, *up) {
 // userID makes the person (their first request) and returns their id.
 func userID(t *testing.T, s *testenv.Server, name string) int32 {
 	t.Helper()
-	if r := s.Client(name, false).Do(t, "GET", "/api/v1/me/players", nil); r.StatusCode != 200 {
+	if r := s.Client(name, false).Do(t, "GET", "/api/v1/me/subtitles", nil); r.StatusCode != 200 {
 		t.Fatalf("%d %s", r.StatusCode, r.Body)
 	}
 	var id int32

@@ -66,7 +66,7 @@ export default function JellyfinSettings() {
           <View style={st.panel}>
             <Icon name="tickFill" size={44} color={colors.ok} />
             <Text style={st.h2}>Connected{j.user_name ? ` as ${j.user_name}` : ""}</Text>
-            <Text style={st.p}>To {j.server}. Your Jellyfin plays come into your history and Play opens VLC, Infuse or your own player.</Text>
+            <Text style={st.p}>To {j.server}. Your Jellyfin plays, and the ones in Infuse or Kodi through it, come into your history, and what you watch here reaches Jellyfin.</Text>
             {/* The last plays read failed, or some plays have no date (not added). */}
             {j.plays_notice ? <Text style={[st.p, { color: "#f3d79a" }]}>{j.plays_notice}</Text> : null}
             <Button kind="danger" label="Disconnect" onPress={async () => {
@@ -78,7 +78,7 @@ export default function JellyfinSettings() {
           </View>
         ) : (
           <>
-            <Text style={st.p}>{j?.linked ? "Your Jellyfin plays already come in. One more step: sign in once so Play can open VLC, Infuse or your own player." : `Connect your account on ${j?.server || "your Jellyfin"} so your plays come in and Play can open VLC or Infuse.`}</Text>
+            <Text style={st.p}>{j?.linked ? "Your Jellyfin plays already come in. One more step: sign in once so what you play here shows in Jellyfin as yours." : `Connect your account on ${j?.server || "your Jellyfin"} so your plays come in and what you play here shows in Jellyfin as yours.`}</Text>
             <View style={st.panel}>
               <Text style={st.h2}>Quick Connect</Text>
               <Text style={st.p}>In a Jellyfin app where you’re signed in, open Settings → Quick Connect and type this code:</Text>

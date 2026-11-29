@@ -1,5 +1,5 @@
-// Package fakes stands in for TMDB, Seerr, Meilisearch, MDBList, Jellyfin
-// and the AI model over real HTTP, so tests run the real clients (package
+// Package fakes stands in for TMDB, Radarr, Sonarr, Meilisearch, MDBList,
+// Jellyfin and the AI model over real HTTP, so tests run the real clients (package
 // clients) against canned answers and never reach the internet. Titles are made up from their
 // ids: movie 603 is "Movie 603", show 1399 has 3 seasons of 10 episodes.
 //
@@ -10,12 +10,18 @@ package fakes
 import (
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/color"
+	"image/draw"
+	"image/jpeg"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // JSON is a canned answer.
@@ -158,6 +164,34 @@ func basic(media string, id int) JSON {
 	return b
 }
 
+// Cert is a made-up title's certification, the same every time, so tests
+// of kid profiles have titles of every kind: ids divisible by 4 are for
+// everyone (G, TV-Y), other even ids for 8 and up (PG, TV-PG), odd ids for
+// adults (R, TV-MA: movie 603 and show 1399, the library's two).
+func Cert(media string, id int) string {
+	movie, tv := "R", "TV-MA"
+	switch {
+	case id%4 == 0:
+		movie, tv = "G", "TV-Y"
+	case id%2 == 0:
+		movie, tv = "PG", "TV-PG"
+	}
+	if media == "tv" {
+		return tv
+	}
+	return movie
+}
+
+// withCerts adds the certifications as TMDB appends them.
+func withCerts(d JSON, media string, id int) JSON {
+	if media == "tv" {
+		d["content_ratings"] = JSON{"results": []JSON{{"iso_3166_1": "US", "rating": Cert(media, id)}}}
+	} else {
+		d["release_dates"] = JSON{"results": []JSON{{"iso_3166_1": "US", "release_dates": []JSON{{"certification": Cert(media, id)}}}}}
+	}
+	return d
+}
+
 func details(media string, id int) JSON {
 	d := basic(media, id)
 	d["credits"] = JSON{"cast": []JSON{{"id": 1, "name": "Actor One", "character": "Lead"}},
@@ -165,7 +199,7 @@ func details(media string, id int) JSON {
 	d["videos"] = JSON{"results": []JSON{{"site": "YouTube", "key": "abc", "type": "Trailer", "official": true}}}
 	d["watch/providers"] = JSON{"results": JSON{"US": JSON{"link": "https://x",
 		"flatrate": []JSON{{"provider_id": 8, "provider_name": "Netflix", "logo_path": "/n.png"}}}}}
-	d["release_dates"] = JSON{"results": []JSON{{"iso_3166_1": "US", "release_dates": []JSON{{"certification": "R"}}}}}
+	withCerts(d, media, id)
 	if media == "tv" {
 		var seasons []JSON
 		for n := 1; n <= 3; n++ {
@@ -175,8 +209,9 @@ func details(media string, id int) JSON {
 		d["seasons"] = seasons
 		d["number_of_seasons"], d["number_of_episodes"], d["status"] = 3, 30, "Ended"
 		d["created_by"] = []JSON{{"name": "Cree Ator"}}
+		// Sonarr finds shows by TheTVDB id (the fake Sonarr knows these).
+		d["external_ids"] = JSON{"tvdb_id": TVDBOf(id)}
 		d["last_episode_to_air"] = JSON{"season_number": 3, "episode_number": 10, "name": "Finale", "air_date": "2013-06-09"}
-		d["content_ratings"] = JSON{"results": []JSON{{"iso_3166_1": "US", "rating": "TV-MA"}}}
 	}
 	return d
 }
@@ -191,10 +226,42 @@ func Season(number int) JSON {
 	return JSON{"name": fmt.Sprintf("Season %d", number), "air_date": fmt.Sprintf("201%d-04-17", number), "poster_path": nil, "episodes": eps}
 }
 
+// SetShow makes show id's details and seasons on this fake (in place of
+// the made-up 3 seasons of 10): seasons[i] is season i+1, one air date per
+// episode ("2026-11-20"; "" for an episode listed without a date yet).
+// Episode N is named "Episode N" with the still "/st<id>-<season>-<N>.jpg".
+func (t *TMDB) SetShow(id int, status string, seasons ...[]string) {
+	d := details("tv", id)
+	var list []JSON
+	for i, eps := range seasons {
+		list = append(list, JSON{"season_number": i + 1, "name": fmt.Sprintf("Season %d", i+1), "episode_count": len(eps)})
+	}
+	d["seasons"], d["status"], d["number_of_seasons"] = list, status, len(seasons)
+	delete(d, "last_episode_to_air")
+	t.Override(fmt.Sprintf("GET /tv/%d", id), func(w http.ResponseWriter, _ *http.Request) { Reply(w, d) })
+	for i, dates := range seasons {
+		var eps []JSON
+		for e, date := range dates {
+			ep := JSON{"episode_number": e + 1, "name": fmt.Sprintf("Episode %d", e+1),
+				"still_path": fmt.Sprintf("/st%d-%d-%d.jpg", id, i+1, e+1), "air_date": nil}
+			if date != "" {
+				ep["air_date"] = date
+			}
+			eps = append(eps, ep)
+		}
+		season := JSON{"name": fmt.Sprintf("Season %d", i+1), "episodes": eps}
+		t.Override(fmt.Sprintf("GET /tv/%d/season/%d", id, i+1), func(w http.ResponseWriter, _ *http.Request) { Reply(w, season) })
+	}
+}
+
 func tmdbRoute(_ *Server, w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 	q := r.URL.Query()
 	switch {
+	case len(parts) == 4 && parts[0] == "t" && parts[1] == "p":
+		// TMDB's pictures (image.tmdb.org/t/p/<size>/<file>): the client's
+		// base is URL + "/t/p" (ImagesURL).
+		picture(w, parts[2], parts[3])
 	case len(parts) == 2 && (parts[0] == "movie" || parts[0] == "tv") && isNum(parts[1]):
 		id, _ := strconv.Atoi(parts[1])
 		if id >= NoSuchTitle {
@@ -205,7 +272,11 @@ func tmdbRoute(_ *Server, w http.ResponseWriter, r *http.Request) {
 			Reply(w, details(parts[0], id))
 			return
 		}
-		Reply(w, basic(parts[0], id))
+		b := basic(parts[0], id)
+		if ap := q.Get("append_to_response"); strings.Contains(ap, "release_dates") || strings.Contains(ap, "content_ratings") {
+			withCerts(b, parts[0], id)
+		}
+		Reply(w, b)
 	case len(parts) == 4 && parts[0] == "tv" && parts[2] == "season":
 		n, _ := strconv.Atoi(parts[3])
 		Reply(w, Season(n))
@@ -259,75 +330,47 @@ func tmdbRoute(_ *Server, w http.ResponseWriter, r *http.Request) {
 
 func isNum(s string) bool { _, err := strconv.Atoi(s); return err == nil }
 
-// ---------------------------------------------------------------------------
-// Seerr
-// ---------------------------------------------------------------------------
+// ImagesURL is the fake TMDB's picture address, as clients.TMDBImagesURL.
+func (t *TMDB) ImagesURL() string { return t.URL + "/t/p" }
 
-// Seerr is the fake Seerr: nothing requested, no users, a 201 for a request
-// (DRY_RUN in the test install keeps the client from sending it anyway).
-type Seerr struct {
-	*Server
-	mu    sync.Mutex
-	Media []JSON          // its /media table
-	Info  map[string]JSON // "movie:603" -> mediaInfo of /movie/603
-	Reqs  []JSON          // its /request list
-}
+// NoPicture starts the file names TMDB has no picture for (404).
+const NoPicture = "missing"
 
-// NewSeerr starts it.
-func NewSeerr(t testing.TB) *Seerr {
-	s := &Seerr{Info: map[string]JSON{}}
-	s.Server = newServer(t, func(_ *Server, w http.ResponseWriter, r *http.Request) { s.route(w, r) })
-	return s
-}
-
-// SetMedia replaces its /media table while the server runs.
-func (s *Seerr) SetMedia(media []JSON) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.Media = media
-}
-
-// SetInfo sets a title's live record.
-func (s *Seerr) SetInfo(key string, info JSON) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.Info[key] = info
-}
-
-func (s *Seerr) route(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	p := strings.TrimPrefix(r.URL.Path, "/api/v1")
-	parts := strings.Split(strings.Trim(p, "/"), "/")
-	switch {
-	case p == "/media":
-		skip, _ := strconv.Atoi(r.URL.Query().Get("skip"))
-		take, _ := strconv.Atoi(r.URL.Query().Get("take"))
-		end := min(len(s.Media), skip+take)
-		var out []JSON
-		if skip < end {
-			out = s.Media[skip:end]
-		}
-		Reply(w, JSON{"results": out, "pageInfo": JSON{"results": len(s.Media)}})
-	case len(parts) == 2 && (parts[0] == "movie" || parts[0] == "tv"):
-		info := s.Info[parts[0]+":"+parts[1]]
-		if info == nil {
-			Reply(w, JSON{"id": parts[1]})
-			return
-		}
-		Reply(w, JSON{"id": parts[1], "mediaInfo": info})
-	case p == "/request" && r.Method == http.MethodGet:
-		Reply(w, JSON{"results": s.Reqs, "pageInfo": JSON{"results": len(s.Reqs)}})
-	case p == "/request" && r.Method == http.MethodPost:
-		w.WriteHeader(http.StatusCreated)
-		Reply(w, JSON{"id": 99})
-	case p == "/user":
-		Reply(w, JSON{"results": []JSON{}, "pageInfo": JSON{"results": 0}})
-	case p == "/user/import-from-jellyfin":
-		Reply(w, []JSON{{"id": 7, "jellyfinUserId": "f"}})
-	default:
+// picture is a made-up picture of the size asked for: a JPEG (or a PNG
+// for .png) in one colour worked out from the name, so each title's
+// pictures differ in a screenshot. Posters ("/p603.jpg") are 2:3,
+// backdrops and stills 16:9, "h632" is 632 high.
+func picture(w http.ResponseWriter, size, name string) {
+	if strings.HasPrefix(name, NoPicture) {
 		notFound(w)
+		return
 	}
+	n, err := strconv.Atoi(size[1:])
+	if err != nil || n < 1 || n > 2000 {
+		notFound(w)
+		return
+	}
+	width, height := n, n*3/2
+	switch {
+	case size[0] == 'h':
+		width, height = n*2/3, n
+	case !strings.HasPrefix(name, "p"):
+		height = n * 9 / 16
+	}
+	sum := 0
+	for _, ch := range name {
+		sum = sum*31 + int(ch)
+	}
+	fill := color.RGBA{R: uint8(60 + sum%150), G: uint8(60 + (sum/7)%150), B: uint8(60 + (sum/49)%150), A: 255}
+	im := image.NewRGBA(image.Rect(0, 0, width, height))
+	draw.Draw(im, im.Bounds(), &image.Uniform{C: fill}, image.Point{}, draw.Src)
+	if strings.HasSuffix(name, ".png") {
+		w.Header().Set("Content-Type", "image/png")
+		_ = png.Encode(w, im)
+		return
+	}
+	w.Header().Set("Content-Type", "image/jpeg")
+	_ = jpeg.Encode(w, im, &jpeg.Options{Quality: 70})
 }
 
 // ---------------------------------------------------------------------------
@@ -335,12 +378,16 @@ func (s *Seerr) route(w http.ResponseWriter, r *http.Request) {
 // ---------------------------------------------------------------------------
 
 // Meili is the fake Meilisearch. The library index answers movie 603 with
-// a weak score; the catalog index answers whatever Catalog holds.
+// a weak score; the catalog index answers whatever Catalog holds. A search
+// by keywords only (no "hybrid") finds only the hits whose title holds the
+// query, as Meilisearch's own would.
 type Meili struct {
 	*Server
-	mu      sync.Mutex
-	Catalog []JSON
-	Queries []string // catalog searches, in order
+	mu       sync.Mutex
+	Catalog  []JSON
+	Queries  []string // catalog searches, in order
+	Keywords []string // searches by keywords only (either index), in order
+	Fetches  []int    // the offsets of the catalog's document pages read, in order
 }
 
 // NewMeili starts it.
@@ -352,20 +399,49 @@ func NewMeili(t testing.TB) *Meili {
 
 func (m *Meili) route(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	if len(parts) == 4 && parts[0] == "indexes" && parts[1] == "catalog" && parts[2] == "documents" && parts[3] == "fetch" {
+		// A page of the catalog's documents, as Meilisearch lists them.
+		var body struct {
+			Offset int `json:"offset"`
+			Limit  int `json:"limit"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		m.mu.Lock()
+		m.Fetches = append(m.Fetches, body.Offset)
+		docs := m.Catalog
+		m.mu.Unlock()
+		page := []JSON{}
+		if body.Offset < len(docs) {
+			page = docs[body.Offset:min(body.Offset+body.Limit, len(docs))]
+		}
+		Reply(w, JSON{"results": page, "offset": body.Offset, "limit": body.Limit, "total": len(docs)})
+		return
+	}
 	if len(parts) == 3 && parts[0] == "indexes" && parts[2] == "search" {
 		var body struct {
-			Q      string `json:"q"`
-			Limit  int    `json:"limit"`
-			Filter string `json:"filter"`
+			Q      string          `json:"q"`
+			Limit  int             `json:"limit"`
+			Filter string          `json:"filter"`
+			Hybrid json.RawMessage `json:"hybrid"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		media := strings.TrimPrefix(body.Filter, "media_type = ")
+		keywords := body.Hybrid == nil
+		found := func(d JSON) bool {
+			title, _ := d["title"].(string)
+			return !keywords || strings.Contains(strings.ToLower(title), strings.ToLower(body.Q))
+		}
+		if keywords {
+			m.mu.Lock()
+			m.Keywords = append(m.Keywords, body.Q)
+			m.mu.Unlock()
+		}
 		if parts[1] == "catalog" {
 			m.mu.Lock()
 			m.Queries = append(m.Queries, body.Q)
 			var hits []JSON
 			for _, d := range m.Catalog {
-				if media == "" || d["media_type"] == media {
+				if (media == "" || d["media_type"] == media) && found(d) {
 					hits = append(hits, d)
 				}
 			}
@@ -376,7 +452,11 @@ func (m *Meili) route(w http.ResponseWriter, r *http.Request) {
 			Reply(w, JSON{"hits": hits})
 			return
 		}
-		Reply(w, JSON{"hits": []JSON{{"id": strings.Repeat("a", 32), "tmdb_id": 603, "media_type": "movie", "title": "Movie 603", "_rankingScore": 0.62}}})
+		hits := []JSON{}
+		if lib := (JSON{"id": strings.Repeat("a", 32), "tmdb_id": 603, "media_type": "movie", "title": "Movie 603", "_rankingScore": 0.62}); found(lib) {
+			hits = append(hits, lib)
+		}
+		Reply(w, JSON{"hits": hits})
 		return
 	}
 	Reply(w, JSON{"taskUid": 1})
@@ -387,21 +467,102 @@ func (m *Meili) route(w http.ResponseWriter, r *http.Request) {
 // ---------------------------------------------------------------------------
 
 // MDBList is the fake MDBList: one top list (2194, "Latest TV Shows") of
-// show 1399 and movie 603, and scores for any title.
-type MDBList struct{ *Server }
+// show 1399 and movie 603, and scores for any title below NoSuchTitle (a
+// title from there up is one MDBList has no entry for: 404 alone, left
+// out of a batch).
+//
+// It keeps a daily allowance as MDBList does: every answer but /user's
+// carries X-RateLimit-Limit, -Remaining and -Reset (unless NoHeaders), each
+// title lookup spends one request (a batch one, or one per title with
+// BatchCostsPerTitle), and with none left it refuses with 429 and
+// Retry-After. /user states the allowance in its body and spends nothing.
+type MDBList struct {
+	*Server
+	mu sync.Mutex
+	// Limit, Remaining and ResetAt are the allowance; a test may set them
+	// (SetAllowance) to start a day or to spend it.
+	Limit, Remaining   int
+	ResetAt            time.Time
+	BatchCostsPerTitle bool
+	NoHeaders          bool
+	// Batches is the TMDB ids of each batch lookup, in order ("movie" or
+	// "show" first).
+	Batches [][]string
+}
 
-// NewMDBList starts it.
+// NewMDBList starts it with 1,000 requests a day, the free plan's, all left.
 func NewMDBList(t testing.TB) *MDBList {
-	return &MDBList{newServer(t, mdblistRoute)}
+	m := &MDBList{Limit: 1000, Remaining: 1000, ResetAt: time.Now().UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)}
+	m.Server = newServer(t, func(_ *Server, w http.ResponseWriter, r *http.Request) { m.route(w, r) })
+	return m
+}
+
+// SetAllowance sets the allowance left and when it starts again.
+func (m *MDBList) SetAllowance(limit, remaining int, reset time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.Limit, m.Remaining, m.ResetAt = limit, remaining, reset
+}
+
+// Left is the requests left today.
+func (m *MDBList) Left() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.Remaining
+}
+
+// BatchesSoFar is a copy of Batches.
+func (m *MDBList) BatchesSoFar() [][]string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([][]string(nil), m.Batches...)
 }
 
 // TopList is the raw list MDBList sends.
 var TopList = JSON{"id": 2194, "name": "Latest TV Shows", "slug": "latest-tv-shows", "user_name": "gary", "description": "",
 	"mediatype": "show", "items": 2, "likes": 10, "dynamic": true}
 
-func mdblistRoute(_ *Server, w http.ResponseWriter, r *http.Request) {
+// MDBListInfo is MDBList's info for one title, as its lookups send it.
+func MDBListInfo(kind string, id int) JSON {
+	return JSON{"score": 82, "type": kind, "ids": JSON{"tmdb": id, "trakt": 481}, "ratings": []JSON{
+		{"source": "imdb", "value": 8.7, "votes": 100}, {"source": "tomatoes", "value": 83, "url": "/m/x"},
+		{"source": "trakt", "value": 87, "votes": 60}}}
+}
+
+// spend takes cost requests from the allowance; false (with the 429
+// written) when there aren't that many left.
+func (m *MDBList) spend(w http.ResponseWriter, cost int) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.Remaining < cost {
+		m.headers(w)
+		w.Header().Set("Retry-After", strconv.Itoa(max(1, int(time.Until(m.ResetAt).Seconds()))))
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"error": "Daily API limit exceeded!"}`))
+		return false
+	}
+	m.Remaining -= cost
+	m.headers(w)
+	return true
+}
+
+func (m *MDBList) headers(w http.ResponseWriter) {
+	if m.NoHeaders {
+		return
+	}
+	w.Header().Set("X-RateLimit-Limit", strconv.Itoa(m.Limit))
+	w.Header().Set("X-RateLimit-Remaining", strconv.Itoa(m.Remaining))
+	w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(m.ResetAt.Unix(), 10))
+}
+
+func (m *MDBList) route(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 	switch {
+	case r.URL.Path == "/user":
+		m.mu.Lock()
+		body := JSON{"plan": "Free", "rate_limit": m.Limit, "rate_limit_remaining": m.Remaining, "rate_limit_reset": m.ResetAt.Unix()}
+		m.mu.Unlock()
+		Reply(w, body)
 	case r.URL.Path == "/lists/top", r.URL.Path == "/lists/search":
 		Reply(w, []JSON{TopList})
 	case len(parts) == 3 && parts[0] == "lists" && parts[2] == "items":
@@ -411,11 +572,42 @@ func mdblistRoute(_ *Server, w http.ResponseWriter, r *http.Request) {
 		})
 	case parts[0] == "lists":
 		Reply(w, []JSON{TopList})
-	case parts[0] == "tmdb":
+	case len(parts) == 2 && parts[0] == "tmdb" && r.Method == http.MethodPost:
+		// The batch lookup: {"ids": ["603", ...]}, at most 200.
+		var body struct {
+			IDs []string `json:"ids"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.IDs) == 0 || len(body.IDs) > 200 {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		cost := 1
+		if m.BatchCostsPerTitle {
+			cost = len(body.IDs)
+		}
+		if !m.spend(w, cost) {
+			return
+		}
+		m.mu.Lock()
+		m.Batches = append(m.Batches, append([]string{parts[1]}, body.IDs...))
+		m.mu.Unlock()
+		out := []JSON{}
+		for _, raw := range body.IDs {
+			if id, err := strconv.Atoi(raw); err == nil && id < NoSuchTitle {
+				out = append(out, MDBListInfo(parts[1], id))
+			}
+		}
+		Reply(w, out)
+	case len(parts) == 3 && parts[0] == "tmdb":
+		if !m.spend(w, 1) {
+			return
+		}
 		id, _ := strconv.Atoi(parts[2])
-		Reply(w, JSON{"score": 82, "ids": JSON{"tmdb": id, "trakt": 481}, "ratings": []JSON{
-			{"source": "imdb", "value": 8.7, "votes": 100}, {"source": "tomatoes", "value": 83, "url": "/m/x"},
-			{"source": "trakt", "value": 87, "votes": 60}}})
+		if id >= NoSuchTitle {
+			notFound(w)
+			return
+		}
+		Reply(w, MDBListInfo(parts[1], id))
 	case r.URL.Path == "/search/any":
 		Reply(w, JSON{"search": []JSON{{"ids": JSON{"tmdbid": 22705}, "type": "movie", "title": "Cheeky", "year": 2000}}})
 	default:
@@ -428,7 +620,10 @@ func mdblistRoute(_ *Server, w http.ResponseWriter, r *http.Request) {
 // ---------------------------------------------------------------------------
 
 // Jellyfin is the fake Jellyfin: a library of movie 603 ("a"×32) and show
-// 1399 ("b"×32) whose seasons have 10 episodes each; nothing to resume.
+// 1399 ("b"×32) whose seasons have 10 episodes each (SetEpisodes changes
+// that, as a download landing would); nothing to resume. The library
+// listing (the library sync's read) lists both, with the series'
+// DateLastMediaAdded and RecursiveItemCount following SetEpisodes.
 //
 // Quick Connect hands out one Jellyfin account per code asked for (as a
 // real server does when different people approve their codes): the first is
@@ -447,6 +642,88 @@ type Jellyfin struct {
 	// no media.
 	MediaDir     string
 	playSessions int
+	// seasons is the episodes of show 1399 in the library per season (nil:
+	// 10 in every season); mediaAdded when SetEpisodes last changed them.
+	seasons    map[int]int
+	mediaAdded time.Time
+	showGone   bool            // RemoveShow: the listing has the films only
+	films      []int           // AddFilm: more films in the listing
+	items      map[string]JSON // SetItem: an item's own answer
+}
+
+// SetItem makes one item's read (/Users/{id}/Items/{item}) answer item
+// instead of the stock film, so a test can give it its own media streams.
+func (j *Jellyfin) SetItem(id string, item JSON) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.items == nil {
+		j.items = map[string]JSON{}
+	}
+	j.items[id] = item
+}
+
+// AddFilm puts a film (by TMDB id) in the library listing, as if a file of
+// it had just landed in Jellyfin's folders. Its item id is "f" and the id.
+func (j *Jellyfin) AddFilm(tmdbID int) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.films = append(j.films, tmdbID)
+}
+
+// RemoveShow takes show 1399 out of the library listing.
+func (j *Jellyfin) RemoveShow() {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.showGone = true
+}
+
+// SetEpisodes makes season of show 1399 hold episodes 1 to n in the
+// library (other seasons then hold none until set), as if they had just
+// been added.
+func (j *Jellyfin) SetEpisodes(season, n int) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.seasons == nil {
+		j.seasons = map[int]int{}
+	}
+	j.seasons[season] = n
+	j.mediaAdded = time.Now().UTC()
+}
+
+// episodesIn is how many episodes season has (under j.mu).
+func (j *Jellyfin) episodesIn(season int) int {
+	if j.seasons == nil {
+		return 10
+	}
+	return j.seasons[season]
+}
+
+// libraryItems is the library listing: the film and the series.
+func (j *Jellyfin) libraryItems() []JSON {
+	count, added := 0, time.Date(2026, 9, 2, 0, 0, 0, 0, time.UTC)
+	for _, n := range j.seasons {
+		count += n
+	}
+	if j.seasons == nil {
+		count = 30 // three seasons of 10
+	}
+	if !j.mediaAdded.IsZero() {
+		added = j.mediaAdded
+	}
+	film := JSON{"Id": strings.Repeat("a", 32), "Type": "Movie", "Name": "Movie 603", "ProductionYear": 2000,
+		"ProviderIds": JSON{"Tmdb": "603"}, "DateCreated": "2026-09-01T00:00:00Z"}
+	out := []JSON{film}
+	for _, id := range j.films {
+		item := fmt.Sprintf("f%d", id)
+		out = append(out, JSON{"Id": item + strings.Repeat("0", 32-len(item)), "Type": "Movie", "Name": fmt.Sprintf("Movie %d", id),
+			"ProductionYear": 2000, "ProviderIds": JSON{"Tmdb": strconv.Itoa(id)}, "DateCreated": time.Now().UTC().Format(time.RFC3339)})
+	}
+	if j.showGone {
+		return out
+	}
+	return append(out, JSON{"Id": strings.Repeat("b", 32), "Type": "Series", "Name": "Show 1399", "ProductionYear": 2011,
+		"ProviderIds": JSON{"Tmdb": "1399"}, "DateCreated": "2026-09-02T00:00:00Z",
+		"DateLastMediaAdded": added.Format(time.RFC3339Nano), "RecursiveItemCount": count})
 }
 
 // NewJellyfin starts it.
@@ -472,10 +749,13 @@ func (j *Jellyfin) route(w http.ResponseWriter, r *http.Request) {
 	case len(parts) == 3 && parts[0] == "Shows" && parts[2] == "Episodes":
 		season, _ := strconv.Atoi(r.URL.Query().Get("Season")) // as the client sends it
 		var items []JSON
-		for e := 1; e <= 10; e++ {
+		for e := 1; e <= j.episodesIn(season); e++ {
 			id := fmt.Sprintf("ep%d%02d", season, e)
 			items = append(items, JSON{"Id": id + strings.Repeat("0", 32-len(id)), "ParentIndexNumber": season, "IndexNumber": e, "LocationType": "FileSystem"})
 		}
+		Reply(w, JSON{"Items": items, "TotalRecordCount": len(items)})
+	case len(parts) == 3 && parts[0] == "Users" && parts[2] == "Items" && r.URL.Query().Get("IncludeItemTypes") == "Movie,Series":
+		items := j.libraryItems()
 		Reply(w, JSON{"Items": items, "TotalRecordCount": len(items)})
 	case strings.Contains(p, "/PlayedItems/"):
 		Reply(w, JSON{})
@@ -516,6 +796,10 @@ func (j *Jellyfin) route(w http.ResponseWriter, r *http.Request) {
 	case p == "/Sessions/Logout":
 		w.WriteHeader(http.StatusNoContent)
 	case len(parts) == 4 && parts[0] == "Users" && parts[2] == "Items":
+		if it, ok := j.items[parts[3]]; ok {
+			Reply(w, it)
+			return
+		}
 		// The file's media source with an embedded and an external English
 		// subtitle (the Play sheet offers both and puts the file's in the
 		// player's link), as the Python's browser-test fake had it.

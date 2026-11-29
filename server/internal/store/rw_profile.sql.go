@@ -313,11 +313,10 @@ func (q *Queries) ExportWatchlist(ctx context.Context, userID int32) ([]ExportWa
 
 const linkJellyfin = `-- name: LinkJellyfin :one
 UPDATE users SET
-    seerr_user_id = CASE WHEN jellyfin_user_id IS DISTINCT FROM $1::text THEN NULL ELSE seerr_user_id END,
     jellyfin_user_id = $1::text, jellyfin_user_name = $2,
     jellyfin_token_enc = $3, jellyfin_linked_at = now()
 WHERE id = $4
-RETURNING id, username, email, display_name, is_admin, created_at, last_seen_at, jellyfin_user_id, jellyfin_user_name, jellyfin_token_enc, jellyfin_linked_at, seerr_user_id, scrobble_token_hash, oidc_sub, password_hash, session_epoch, time_zone, time_zone_manual
+RETURNING id, username, email, display_name, is_admin, created_at, last_seen_at, jellyfin_user_id, jellyfin_user_name, jellyfin_token_enc, jellyfin_linked_at, scrobble_token_hash, oidc_sub, password_hash, session_epoch, time_zone, time_zone_manual, account_id, avatar, colour, is_kid, max_age, kid_requests, pin_hash
 `
 
 type LinkJellyfinParams struct {
@@ -327,8 +326,7 @@ type LinkJellyfinParams struct {
 	ID               int32
 }
 
-// LinkJellyfin saves a Jellyfin sign-in. A different Jellyfin account
-// means a different Seerr user, so the remembered one is dropped then.
+// LinkJellyfin saves a Jellyfin sign-in.
 func (q *Queries) LinkJellyfin(ctx context.Context, arg LinkJellyfinParams) (User, error) {
 	row := q.db.QueryRow(ctx, linkJellyfin,
 		arg.JellyfinUserID,
@@ -349,13 +347,19 @@ func (q *Queries) LinkJellyfin(ctx context.Context, arg LinkJellyfinParams) (Use
 		&i.JellyfinUserName,
 		&i.JellyfinTokenEnc,
 		&i.JellyfinLinkedAt,
-		&i.SeerrUserID,
 		&i.ScrobbleTokenHash,
 		&i.OidcSub,
 		&i.PasswordHash,
 		&i.SessionEpoch,
 		&i.TimeZone,
 		&i.TimeZoneManual,
+		&i.AccountID,
+		&i.Avatar,
+		&i.Colour,
+		&i.IsKid,
+		&i.MaxAge,
+		&i.KidRequests,
+		&i.PinHash,
 	)
 	return i, err
 }
@@ -397,7 +401,7 @@ func (q *Queries) SetScrobbleTokenHash(ctx context.Context, arg SetScrobbleToken
 
 const unlinkJellyfin = `-- name: UnlinkJellyfin :exec
 UPDATE users SET jellyfin_user_id = NULL, jellyfin_user_name = NULL, jellyfin_token_enc = NULL,
-                 jellyfin_linked_at = NULL, seerr_user_id = NULL
+                 jellyfin_linked_at = NULL
 WHERE id = $1
 `
 

@@ -29,9 +29,10 @@ ARG FFMPEG_VERSION=7:7.1.5-0+deb13u1
 RUN apt-get update \
  && apt-get install -y --no-install-recommends "ffmpeg=${FFMPEG_VERSION}" ca-certificates tzdata \
  && rm -rf /var/lib/apt/lists/* \
- && mkdir -p /cache && chown 1000:1000 /cache
-# /cache: the media service's cache folder in compose. A new named volume
-# takes this folder's owner, so the service (uid 1000) can write it.
+ && mkdir -p /cache /images && chown 1000:1000 /cache /images
+# /cache: the media service's cache folder in compose; /images: the api's
+# and the worker's picture store (IMAGE_DIR). A new named volume takes its
+# folder's owner, so the services (uid 1000) can write them.
 COPY --from=build /out/ /usr/local/bin/
 COPY web /app/web
 # The Kodi add-on and the Jellyfin plugin, served at /kodi/ and /jellyfin/.

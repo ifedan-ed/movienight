@@ -27,6 +27,50 @@ function expect(cond, message) {
   if (!cond) throw new Error(message);
 }
 
+// A title not in any library: the big button is Request, and nothing is
+// written under it.
+async function requestButton(page, name) {
+  await step("Request has no note under it", async () => {
+    await page.goto(`${BASE}/title/movie/777`, { waitUntil: "networkidle" });
+    const btn = page.locator(".btn-request", { hasText: "Request" });
+    await btn.waitFor({ timeout: 10000 });
+    const note = await btn.evaluate((b) => (b.nextElementSibling ? b.nextElementSibling.className : ""));
+    expect(!/btn-note/.test(note), "a note is still written under Request");
+    expect(await page.getByText("Jellyfin").count() === 0, "the title page names Jellyfin");
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}-request.png` });
+  });
+}
+
+// TMDB's pictures come from Movie Night's own store (/img/), never from
+// image.tmdb.org; the first ones on screen have loaded.
+async function picturesFlow(page, name, go) {
+  await step("posters and backdrops load from Movie Night's own pictures", async () => {
+    const tmdb = [];
+    const watch = (r) => { if (r.url().includes("image.tmdb.org")) tmdb.push(r.url()); };
+    page.on("request", watch);
+    const loaded = async (selector, what) => {
+      const pic = page.locator(selector).first();
+      await pic.waitFor({ timeout: 10000 });
+      await pic.scrollIntoViewIfNeeded();
+      await page.waitForFunction((el) => el.complete && el.naturalWidth > 0, await pic.elementHandle(), { timeout: 10000 });
+      const src = await pic.evaluate((el) => el.src);
+      expect(src.startsWith(`${BASE}/img/`), `${what} comes from ${src}`);
+    };
+    await go("/");
+    await loaded("section.row .card .poster img", "a poster");
+    await loaded("section.hero img.bd", "the banner's backdrop");
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}-home-pictures.png` });
+    await go("/title/movie/603");
+    await loaded(".d-hero > img", "the title page's backdrop");
+    await loaded(".d-head .poster img", "the title page's poster");
+    const bad = await page.evaluate(() => [...document.images].map((i) => i.src).filter((s) => s && !s.startsWith(location.origin)));
+    expect(bad.length === 0, `pictures from elsewhere: ${bad.join(", ")}`);
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}-title-pictures.png` });
+    page.off("request", watch);
+    expect(tmdb.length === 0, `asked TMDB directly: ${tmdb.join(", ")}`);
+  });
+}
+
 // zone: the time zone the browser runs in (each person's days follow it).
 async function run(name, browserType, device, zone) {
   console.log(`${name}:`);
@@ -45,6 +89,8 @@ async function run(name, browserType, device, zone) {
     await page.waitForSelector("section.row .card", { timeout: 15000 });
     expect(await page.locator(".err-box").count() === 0, "an error box is showing");
   });
+
+  await picturesFlow(page, name, go);
 
   await step("the browser's time zone is reported once", async () => {
     let stored = null;
@@ -290,6 +336,54 @@ async function run(name, browserType, device, zone) {
     await page.waitForSelector(".trow a.tx[href='/title/tv/1399/season/1?episode=1'] .h-rated:has-text('6/10')", { timeout: 5000 });
   });
 
+  // TMDB's search (the fake) finds "Some Person" for anything: named, the
+  // People section leads; the line saying what was searched keeps the
+  // page's margin.
+  await step("a search that names a person shows people first", async () => {
+    await go("/search?q=Some%20Person");
+    await page.waitForSelector(".section-label", { timeout: 10000 });
+    const labels = await page.locator(".section-label").allInnerTexts();
+    expect(labels[0] === "People", `sections: ${labels.join(", ")}`);
+    expect(await page.locator(".person b", { hasText: "Some Person" }).count() === 1, "the person is not listed");
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}-search-person.png` });
+    await go("/search?q=Movie%20777");
+    await page.waitForSelector(".section-label", { timeout: 10000 });
+    expect((await page.locator(".section-label").allInnerTexts())[0] !== "People", "people first for a title");
+  });
+
+  await requestButton(page, name);
+
+  await step("Profile links to Requests; Watchlist counts in the singular", async () => {
+    await go("/profile");
+    await page.waitForSelector("a.trow[href='/requests']", { timeout: 5000 });
+    const wl = await page.locator("a.trow[href='/collection/watchlist'] .tx span").innerText();
+    expect(!/^1 titles$/.test(wl), `the watchlist row says ${wl}`);
+  });
+
+  // Not an admin: the page says so without asking for the list (no 403
+  // in the console).
+  await step("Libraries tells a non-admin so without a refused call", async () => {
+    const asked = [];
+    const watch = (r) => { if (r.url().endsWith("/api/v1/libraries")) asked.push(r.url()); };
+    page.on("request", watch);
+    await go("/settings/libraries");
+    await page.waitForSelector(".note:has-text('Only admins')", { timeout: 5000 });
+    page.off("request", watch);
+    expect(asked.length === 0, "the admin list was asked for");
+  });
+
+  await step("an episode's tick, heart and stars sit in a row beside the still", async () => {
+    await go("/title/tv/1399/season/1");
+    await page.waitForSelector(".ep", { timeout: 10000 });
+    const ep = page.locator(".ep").first();
+    const marks = await ep.locator(".ep-marks").boundingBox();
+    const still = await ep.locator(".ep-still").boundingBox();
+    expect(marks.height < 60, `the marks are ${marks.height}px tall (stacked)`);
+    expect(marks.x > still.x + still.width - 1, "the marks are under the still");
+    await ep.click();
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}-season.png` });
+  });
+
   await step("connect Jellyfin with Quick Connect", async () => {
     await go("/settings/jellyfin");
     await page.locator("button", { hasText: "Get a code" }).click();
@@ -297,17 +391,29 @@ async function run(name, browserType, device, zone) {
     await page.waitForSelector("h2:has-text('Connected')", { timeout: 10000 });
   });
 
-  await step("Play offers the players and builds a VLC link with subtitles", async () => {
+  // Play opens Movie Night's own player at once: no sheet, no outside
+  // players, whether or not Jellyfin is connected.
+  await step("Play opens the player at once, with no players to pick", async () => {
     await go("/title/movie/603");
     await page.locator(".d-primary .btn-play").click();
-    await page.waitForSelector(".sheet .player", { timeout: 5000 });
-    expect(await page.locator(".sheet .player").count() >= 2, "fewer than two players offered");
-    await page.locator(".sheet .player", { hasText: "VLC" }).first().click();
-    const resp = page.waitForResponse((r) => r.url().endsWith("/api/v1/title/movie/603/play") && r.request().method() === "POST");
-    await page.locator(".sheet .btn-play").click().catch(() => {});
-    const body = await (await resp).json();
-    expect(body.url.startsWith("vlc-x-callback://x-callback-url/stream?url="), "not a VLC link");
-    expect(body.url.includes("Stream.srt"), "no subtitle file in the link");
+    await page.waitForURL(/\/watch\/movie\/603$/, { timeout: 10000 });
+    expect(await page.locator(".sheet .player").count() === 0, "a players sheet showed");
+    const info = await (await ctx.request.get(`${BASE}/api/v1/title/movie/603/play`)).json();
+    expect(info.available === true && info.in_jellyfin === false && info.players.length === 0, `play info ${JSON.stringify(info)}`);
+    await go("/title/movie/603");
+  });
+
+  await step("Subtitles sets the language and when subtitles show", async () => {
+    await go("/settings/subtitles");
+    await page.locator("button.trow", { hasText: "Show subtitles" }).click();
+    await page.locator(".sheet .opt", { hasText: "Always" }).click();
+    await page.waitForSelector("button.trow:has-text('Always')", { timeout: 5000 });
+    const got = await (await ctx.request.get(`${BASE}/api/v1/me/subtitles`)).json();
+    expect(got.subtitle_mode === "always", `mode ${got.subtitle_mode}`);
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}-subtitles.png` });
+    await page.locator("button.trow", { hasText: "Show subtitles" }).click();
+    await page.locator(".sheet .opt", { hasText: "Forced and foreign audio" }).click();
+    await page.waitForSelector("button.trow:has-text('Forced and foreign audio')", { timeout: 5000 });
   });
 
   await playerFlow(page, name);
@@ -395,11 +501,14 @@ async function playerFlow(page, name) {
 
   await step("Play here opens the player and plays the file as it is", async () => {
     await page.goto(`${BASE}/title/movie/603`, { waitUntil: "networkidle" });
+    const answer = page.waitForResponse((r) => r.url().endsWith("/api/v1/title/movie/603/watch"));
     await page.locator(".d-primary .btn-play").click();
-    await page.locator(".sheet button", { hasText: "Play here" }).click();
     await page.waitForURL(/\/watch\/movie\/603$/);
     await page.waitForSelector("video.pl-video", { timeout: 10000 });
     await until(page, "playing", async () => (await at(page)) > 1);
+    // English audio with the default mode shows no subtitle.
+    const w = await (await answer).json();
+    expect((w.subtitle_index ?? null) === null, `started with subtitle ${w.subtitle_index}`);
     expect(reqs.some((u) => /\/api\/v1\/stream\/[^/]+\/stream\.mp4$/.test(u)), "not the file itself");
     expect(!reqs.some((u) => /api_key|ApiKey/i.test(u)), "a key in an address");
     expect(await page.locator("#tabbar").isHidden(), "the tab bar shows over the player");
@@ -432,11 +541,21 @@ async function playerFlow(page, name) {
     await page.keyboard.press("[");
     await page.keyboard.press("[");
     expect(await page.evaluate(() => localStorage.getItem("mn:subdelay:movie:603")) === null, "the delay did not reset");
-    await pick(page, "Subtitles", "Français");
+    await pick(page, "Subtitles", "French");
     await page.waitForSelector(".pl-cue:has-text('Bonjour')", { timeout: 5000 });
     await page.waitForTimeout(300);
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}-player-subtitles.png` });
     await page.keyboard.press("Escape");
+  });
+
+  // The pick is the title's now: the next play starts with it, its file
+  // read alongside the video.
+  await step("the next play starts with the subtitle picked", async () => {
+    await page.reload({ waitUntil: "networkidle" });
+    await page.waitForSelector("video.pl-video");
+    await video(page, (v) => v.pause());
+    await seekTo(page, 5);
+    await page.waitForSelector(".pl-cue:has-text('Bonjour')", { timeout: 5000 });
   });
 
   // Search online against the fake subtitle sites (fakes/subtitles.go):
@@ -447,6 +566,7 @@ async function playerFlow(page, name) {
   await step("Search online finds the file's subtitle, shows it, and keeps it with its delay", async () => {
     await wake();
     await page.locator(`.pl-btn[aria-label="Subtitles"]`).click();
+    expect(await page.locator(".pl-menu .pl-mi").first().textContent() === "Download subtitles", "Download subtitles is not first");
     await page.locator(".pl-find").click();
     await page.waitForSelector(".pl-res", { timeout: 10000 });
     expect(await page.locator(".pl-select").inputValue() === "en", "the language is not English");
@@ -472,7 +592,9 @@ async function playerFlow(page, name) {
     await page.reload({ waitUntil: "networkidle" });
     await page.waitForSelector("video.pl-video");
     await video(page, (v) => v.pause());
-    await pick(page, "Subtitles", "English · OpenSubtitles");
+    await wake();
+    await page.locator(`.pl-btn[aria-label="Subtitles"]`).click();
+    expect(await page.locator(".pl-mi[aria-checked='true']").textContent() === "English · OpenSubtitles", "the online pick did not start the play");
     await page.keyboard.press("Escape");
     await seekTo(page, 3.5);
     await page.waitForSelector(".pl-cue:has-text('Online hello')", { timeout: 5000 }); // the delay came back
@@ -492,6 +614,30 @@ async function playerFlow(page, name) {
     await page.waitForSelector("video.pl-video");
     if (await video(page, (v) => v.paused)) await page.locator(".pl-big").click();
     await until(page, "playing", async () => (await at(page)) > 1);
+  });
+
+  // A phone: a tap shows the controls when hidden and hides them when
+  // shown, never pausing; a double tap on the right third jumps 10 s on.
+  if (name !== "desktop") await step("a tap shows and hides the controls; a double tap on a side jumps", async () => {
+    const box = await page.locator("video.pl-video").boundingBox();
+    const idle = () => page.locator(".pl").evaluate((el) => el.classList.contains("idle"));
+    const tapAt = (fx, fy) => page.touchscreen.tap(box.x + box.width * fx, box.y + box.height * fy);
+    await until(page, "the controls asleep", idle, 8000);
+    await tapAt(0.5, 0.3);
+    expect(!(await idle()), "a tap did not show the controls");
+    expect(!(await video(page, (v) => v.paused)), "a tap paused");
+    await page.waitForTimeout(400);
+    await tapAt(0.5, 0.3);
+    expect(await idle(), "a tap did not hide the controls");
+    expect(!(await video(page, (v) => v.paused)), "a tap paused");
+    await page.waitForTimeout(400);
+    const t = await at(page);
+    await tapAt(0.85, 0.3);
+    await tapAt(0.85, 0.3);
+    await until(page, "10 s on", async () => (await at(page)) > t + 8, 5000);
+    expect(!(await video(page, (v) => v.paused)), "the double tap paused");
+    await page.waitForTimeout(400);
+    expect(await idle(), "the double tap left the controls showing");
   });
 
   await step("speed goes up and down with < and >", async () => {
@@ -515,8 +661,34 @@ async function playerFlow(page, name) {
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}-player-playing.png` });
   });
 
+  // A picture subtitle is burnt in: one fresh stream (no second one from
+  // the old stream's ended segments), a word on the picture until it plays.
+  await step("a burnt-in subtitle restarts the stream once and says so while it prepares", async () => {
+    const watches = [];
+    const count = (r) => { if (r.url().endsWith("/api/v1/title/movie/603/watch") && r.method() === "POST") watches.push(r.url()); };
+    page.on("request", count);
+    await page.locator(".pl-osd").evaluate((el) => {
+      window.__osd = [];
+      new MutationObserver(() => { if (!el.hidden) window.__osd.push(el.textContent); }).observe(el, { attributes: true, childList: true, subtree: true });
+    });
+    if (await page.locator(".pl-menu").isVisible()) await page.keyboard.press("Escape");
+    await wake();
+    await page.locator(`.pl-btn[aria-label="Subtitles"]`).click();
+    await page.locator(".pl-mi", { has: page.locator("small", { hasText: "burnt in" }) }).click();
+    await until(page, "playing again", async () => !(await video(page, (v) => v.paused)) && (await page.locator(".pl-spin").isHidden()), 20000);
+    const seen = await page.evaluate(() => window.__osd);
+    expect(seen.includes("Preparing subtitles…"), `the picture said ${seen.join(" | ")}`);
+    await until(page, "the note gone", async () => page.locator(".pl-osd").isHidden(), 3000);
+    await page.waitForTimeout(1500);
+    page.off("request", count);
+    expect(watches.length === 1, `${watches.length} fresh streams asked for`);
+    await pick(page, "Subtitles", "Off");
+    await until(page, "the clean stream playing", async () => !(await video(page, (v) => v.paused)), 20000);
+    await page.keyboard.press("Escape");
+  });
+
   await step("styled subtitles draw with JASSUB", async () => {
-    await pick(page, "Subtitles", "English \\(styled\\)");
+    await pick(page, "Subtitles", "English · Styled");
     await page.waitForSelector(".JASSUB canvas", { timeout: 15000, state: "attached" });
     await pick(page, "Subtitles", "Off");
     await until(page, "JASSUB gone", async () => (await page.locator(".JASSUB").count()) === 0, 5000);
@@ -544,13 +716,42 @@ async function playerFlow(page, name) {
     await page.locator(`.pl-top .pl-btn[aria-label="Back"]`).click();
     await stopped;
     await page.waitForSelector(".d-primary .btn-play", { timeout: 10000 });
+    // The title page Back showed again reads the stop, without a reload.
+    await page.waitForSelector(".d-resume:has-text('Stopped at 0:4')", { timeout: 5000 });
     await page.locator(".d-primary .btn-play").click();
-    await page.locator(".sheet button", { hasText: "Play here" }).click();
     const resume = page.locator(".pl-resume button", { hasText: /Resume from 0:4[01]/ });
     await resume.waitFor({ timeout: 10000 });
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}-player-resume.png` });
+    // Behind the prompt nothing moves: not the keys, not a click on the bar.
+    for (const k of ["ArrowRight", "ArrowLeft", "End", "k"]) await page.keyboard.press(k);
+    const bar = await page.locator(".pl-seekwrap").boundingBox();
+    await page.mouse.click(bar.x + bar.width * 0.7, bar.y + bar.height / 2);
+    expect(await resume.isVisible(), "the prompt went away");
+    expect(await at(page) === 0 && await page.locator(".pl-time").first().innerText() === "0:00", "the time moved behind the prompt");
+    await resume.focus();
     await resume.click();
     await until(page, "resumed", async () => (await at(page)) >= 40);
+  });
+
+  await step("c goes through Off and the text subtitles, never a burnt-in one", async () => {
+    const watches = [];
+    const count = (r) => { if (r.url().endsWith("/api/v1/title/movie/603/watch")) watches.push(r.url()); };
+    await wake();
+    await page.locator(`.pl-btn[aria-label="Subtitles"]`).click();
+    const picture = await page.locator(".pl-mi", { has: page.locator("small", { hasText: "burnt in" }) }).locator("span").innerText();
+    await page.keyboard.press("Escape");
+    page.on("request", count);
+    await page.locator(".pl").focus();
+    const said = [];
+    for (let i = 0; i < 5; i++) {
+      await page.keyboard.press("c");
+      said.push(await page.locator(".pl-osd").innerText());
+    }
+    page.off("request", count);
+    expect(said.includes("Subtitles off") && !said.includes(picture), `c went ${said.join(" → ")} (${picture} is burnt in)`);
+    expect(watches.length === 0, "c restarted the stream");
+    // Back to none for the steps after.
+    for (let i = 0; i < 5 && (await page.locator(".pl-osd").innerText()) !== "Subtitles off"; i++) await page.keyboard.press("c");
   });
 
   await step("the keyboard works the player", async () => {
@@ -589,6 +790,8 @@ async function wide() {
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.setViewportSize({ width: 1280, height: 720 });
+  await requestButton(page, "desktop");
+  await picturesFlow(page, "desktop", async (path) => { await page.goto(BASE + path, { waitUntil: "networkidle" }); await page.waitForTimeout(400); });
   await playerFlow(page, "desktop");
   await step("no script errors in the player", async () => { expect(errors.length === 0, errors.join(" | ")); });
 

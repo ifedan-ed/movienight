@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"movienight/server/internal/media/probe"
+	"movienight/server/internal/media/quality"
 )
 
 // Mode is how the file is sent.
@@ -64,6 +65,11 @@ type Plan struct {
 	// ToneMap turns HDR into SDR while transcoding, so the picture is not
 	// washed out on an ordinary screen.
 	ToneMap bool
+	// Quality is the Quality menu's preset the transcode is shrunk to
+	// (quality.Presets: its picture box, its -maxrate and its audio); ""
+	// is Original. Part of Key, so each quality has its own job and
+	// folder on the media service, and segments of two never mix.
+	Quality string
 }
 
 // What the HLS segments (fragmented MP4) and the file containers hold.
@@ -72,9 +78,12 @@ var (
 	// transcoded.
 	segmentVideo = []string{"h264", "hevc", "av1"}
 	segmentAudio = []string{"aac", "mp3", "ac3", "eac3", "opus", "flac", "alac"}
-	// What a browser plays inside each container it plays as a file.
-	containerVideo = map[string][]string{"mp4": {"h264", "hevc", "av1", "vp9"}, "webm": {"vp8", "vp9", "av1"}}
-	containerAudio = map[string][]string{"mp4": {"aac", "mp3", "opus", "flac", "ac3", "eac3", "alac"}, "webm": {"opus", "vorbis"}}
+	// What a player takes inside each container it plays as a file. MKV is
+	// the phone app's (mpv), never a browser's; the same table as jfplay's.
+	containerVideo = map[string][]string{"mp4": {"h264", "hevc", "av1", "vp9"}, "webm": {"vp8", "vp9", "av1"},
+		"mkv": {"h264", "hevc", "av1", "vp9", "vp8"}}
+	containerAudio = map[string][]string{"mp4": {"aac", "mp3", "opus", "flac", "ac3", "eac3", "alac"}, "webm": {"opus", "vorbis"},
+		"mkv": {"aac", "mp3", "opus", "flac", "ac3", "eac3", "vorbis", "alac", "dts", "truehd"}}
 	// Picture subtitle codecs: only burning them in shows them.
 	pictureSubs = []string{"hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub", "pgssub"}
 )
@@ -93,8 +102,11 @@ var (
 // it plays the file as it is, remux when it takes the picture as it is,
 // transcode otherwise. audio picks an audio track (nil: the file's
 // default); burn a picture subtitle to draw in (nil: none), which always
-// means a transcode.
-func Decide(p *probe.Probe, c Caps, audio, burn *int) (Plan, error) {
+// means a transcode. q is the Quality menu's choice: a preset that shrinks
+// the file (quality.Preset.Shrinks) is a transcode to it; Original, or a
+// preset the file already fits in, changes nothing (the plan's Quality
+// stays "", which is how the caller learns the file plays as it is).
+func Decide(p *probe.Probe, c Caps, audio, burn *int, q quality.Preset) (Plan, error) {
 	v, ok := p.Video()
 	if !ok {
 		return Plan{}, errors.New("the file has no picture")
@@ -120,31 +132,51 @@ func Decide(p *probe.Probe, c Caps, audio, burn *int) (Plan, error) {
 		pl.Burn = s.Index
 	}
 
+	capped := q.Shrinks(Source(p))
+	if capped {
+		pl.Quality = q.ID
+	}
+
 	// Direct: the container, the picture and the default audio as they
 	// are, and no other audio track asked for (a browser plays only the
 	// file's default one).
-	if pl.Burn < 0 && (pl.Audio < 0 || pl.Audio == def.Index) && playsFile(p.Container, v, a, pl.Audio >= 0, c) {
+	if !capped && pl.Burn < 0 && (pl.Audio < 0 || pl.Audio == def.Index) && playsFile(p.Container, v, a, pl.Audio >= 0, c) {
 		pl.Mode = Direct
 		return pl, nil
 	}
 
 	pl.Mode = Transcode
-	if pl.Burn < 0 && copiesVideo(v, c) {
+	if !capped && pl.Burn < 0 && copiesVideo(v, c) {
 		pl.Mode = Remux
 	}
 	if pl.Mode == Transcode {
 		pl.ToneMap = isHDR(v)
 	}
 	if pl.Audio >= 0 {
-		pl.AudioCopy = slices.Contains(segmentAudio, a.Codec) && slices.Contains(c.HLSAudio, a.Codec)
+		// A capped play always encodes its sound to the preset's AAC: the
+		// cap is for the whole stream, and a copied lossless or AC-3 track
+		// would take much of it.
+		pl.AudioCopy = !capped && slices.Contains(segmentAudio, a.Codec) && slices.Contains(c.HLSAudio, a.Codec)
 		if !pl.AudioCopy {
 			pl.Channels = 2
-			if a.Channels >= 6 && c.AudioChannels >= 6 {
+			if a.Channels >= 6 && c.AudioChannels >= 6 && (!capped || q.Surround) {
 				pl.Channels = 6
 			}
 		}
 	}
 	return pl, nil
+}
+
+// Source is what the Quality menu needs of a file: its picture's size and
+// its bitrate (the picture's own when ffprobe read one, which Matroska
+// rarely has, else the whole file's).
+func Source(p *probe.Probe) quality.Source {
+	v, _ := p.Video()
+	rate := v.BitRate
+	if rate <= 0 {
+		rate = p.BitRate
+	}
+	return quality.Source{Width: v.Width, Height: v.Height, Bitrate: rate}
 }
 
 func playsFile(container string, v, a probe.Stream, hasAudio bool, c Caps) bool {
@@ -187,6 +219,9 @@ func (p Plan) String() string {
 	if p.ToneMap {
 		q.Set("tm", "1")
 	}
+	if p.Quality != "" {
+		q.Set("q", p.Quality)
+	}
 	return q.Encode()
 }
 
@@ -197,7 +232,7 @@ func Parse(s string) (Plan, error) {
 		return Plan{}, fmt.Errorf("plan: %w", err)
 	}
 	for k := range q {
-		if !slices.Contains([]string{"m", "a", "ac", "ch", "b", "tm"}, k) {
+		if !slices.Contains([]string{"m", "a", "ac", "ch", "b", "tm", "q"}, k) {
 			return Plan{}, fmt.Errorf("plan: unknown key %q", k)
 		}
 	}
@@ -234,6 +269,17 @@ func Parse(s string) (Plan, error) {
 	}
 	if p.Burn >= 0 && p.Mode != Transcode {
 		return Plan{}, errors.New("plan: a burnt-in subtitle needs a transcode")
+	}
+	// Only a preset of the fixed list, and only on a transcode: no size or
+	// bitrate ever comes from the ticket itself.
+	if q.Get("q") != "" {
+		if _, ok := quality.Lookup(q.Get("q")); !ok {
+			return Plan{}, fmt.Errorf("plan: unknown quality %q", q.Get("q"))
+		}
+		if p.Mode != Transcode {
+			return Plan{}, errors.New("plan: a quality needs a transcode")
+		}
+		p.Quality = q.Get("q")
 	}
 	return p, nil
 }

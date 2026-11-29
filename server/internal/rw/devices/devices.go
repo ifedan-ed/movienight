@@ -1,7 +1,7 @@
 // Package devices is the routes other apps and Movie Night's own players
 // call: scrobbles from the Kodi add-on and other players, the Jellyfin
-// Webhook plugin and the Movie Night plugin for Jellyfin, playing a title in
-// an outside player and "Finished it?", Movie Night's own player, and the
+// Webhook plugin and the Movie Night plugin for Jellyfin, the play info a
+// Play button asks for, Movie Night's own players (the watch API), and the
 // manual syncs.
 //
 // The handlers authenticate and validate; packages scrobble, playback and

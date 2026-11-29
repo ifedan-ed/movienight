@@ -186,17 +186,34 @@ type RelatedOut struct {
 	Collection      *RelatedCollection `json:"collection" required:"false"`
 }
 
-// RequestIn is a request's seasons (shows only; none: all).
+// RequestIn is what of a show is asked for: some seasons, some single
+// episodes, or both; neither is the whole show. Films take neither.
 type RequestIn struct {
 	_       struct{} `additionalProperties:"true"`
 	Seasons []int    `json:"seasons,omitempty" required:"false" nullable:"true" maxItems:"1000"`
+	// Episodes in TMDB's numbering, as the season page lists them.
+	Episodes []EpisodeMark `json:"episodes,omitempty" required:"false" nullable:"true" maxItems:"1000"`
 }
 
 // RequestOut is the request's outcome and the title's state after it.
+// already: Radarr or Sonarr wanted (or had) everything asked for, and
+// nothing was changed or kept.
 type RequestOut struct {
 	Ok      bool       `json:"ok" default:"true" required:"false"`
 	Already bool       `json:"already"`
 	State   TitleState `json:"state"`
+	// Each asked episode's status after the request (only when episodes
+	// were asked for), as the season page's episodes carry it.
+	Episodes []EpisodeRequest `json:"episodes,omitempty" required:"false"`
+}
+
+// EpisodeRequest is one episode's request status.
+type EpisodeRequest struct {
+	Season  int `json:"season"`
+	Episode int `json:"episode"`
+	// As Episode.request: pending, processing, available, dry_run or
+	// approval; null when nothing of it is asked for.
+	Request *string `json:"request" required:"false" nullable:"true" enum:"pending,processing,available,dry_run,approval"`
 }
 
 // WatchlistOut is the watchlist mark after a change.
@@ -272,6 +289,13 @@ type Episode struct {
 	JellyfinID    *string  `json:"jellyfin_id" required:"false" nullable:"true"`
 	Favorite      bool     `json:"favorite" required:"false" default:"false"` // this person liked this episode (the heart)
 	Rating        *int     `json:"rating" required:"false" nullable:"true"`
+	// The episode's own request status in Sonarr: pending (wanted, no
+	// release yet), processing (downloading), available (Sonarr has the
+	// file; the library shows it within minutes), approval (a kid asked
+	// and a grown-up hasn't answered); null when nothing of it is asked
+	// for, or Sonarr isn't set up. An episode not in the library with
+	// null can be requested on its own.
+	Request *string `json:"request" required:"false" nullable:"true" enum:"pending,processing,available,approval"`
 }
 
 // SeasonOut is a season page.
@@ -283,6 +307,10 @@ type SeasonOut struct {
 	AirDate  *string   `json:"air_date" required:"false" nullable:"true"`
 	Poster   *string   `json:"poster" required:"false" nullable:"true"`
 	Episodes []Episode `json:"episodes"`
+	// Shows can be requested here (Sonarr is set up, or DRY_RUN is on) and
+	// this profile may ask (a kid's only with "Ask a grown-up"): the
+	// season page offers Request on its episodes and the season.
+	CanRequest bool `json:"can_request" required:"false" default:"false"`
 }
 
 // NextEpisode is the episode to play next, with its own heart and rating.

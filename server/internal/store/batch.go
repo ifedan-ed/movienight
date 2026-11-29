@@ -284,11 +284,12 @@ func (b *SyncClaimWatchBatchResults) Close() error {
 }
 
 const syncLibraryUpsert = `-- name: SyncLibraryUpsert :batchexec
-INSERT INTO library_items (jellyfin_id, media_type, tmdb_id, title, year, date_added, synced_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO library_items (jellyfin_id, media_type, tmdb_id, title, year, date_added, synced_at, episodes_sig)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 ON CONFLICT (jellyfin_id) DO UPDATE SET
     media_type = EXCLUDED.media_type, tmdb_id = EXCLUDED.tmdb_id, title = EXCLUDED.title,
-    year = EXCLUDED.year, date_added = EXCLUDED.date_added, synced_at = EXCLUDED.synced_at
+    year = EXCLUDED.year, date_added = EXCLUDED.date_added, synced_at = EXCLUDED.synced_at,
+    episodes_sig = EXCLUDED.episodes_sig
 `
 
 type SyncLibraryUpsertBatchResults struct {
@@ -298,13 +299,14 @@ type SyncLibraryUpsertBatchResults struct {
 }
 
 type SyncLibraryUpsertParams struct {
-	JellyfinID string
-	MediaType  string
-	TmdbID     *int32
-	Title      string
-	Year       *int32
-	DateAdded  *time.Time
-	SyncedAt   time.Time
+	JellyfinID  string
+	MediaType   string
+	TmdbID      *int32
+	Title       string
+	Year        *int32
+	DateAdded   *time.Time
+	SyncedAt    time.Time
+	EpisodesSig *string
 }
 
 // SyncLibraryUpsert writes one title of a complete library read (a batch:
@@ -320,6 +322,7 @@ func (q *Queries) SyncLibraryUpsert(ctx context.Context, arg []SyncLibraryUpsert
 			a.Year,
 			a.DateAdded,
 			a.SyncedAt,
+			a.EpisodesSig,
 		}
 		batch.Queue(syncLibraryUpsert, vals...)
 	}

@@ -1,0 +1,378 @@
+# The native TV app's walk after sign-in, shared by native.yaml (a test
+# build, signed in by link) and native-release.yaml (the release build,
+# signed in by code as a TV is). See native.yaml for what it checks.
+appId: com.example.movienight
+---
+- extendedWaitUntil:
+    visible: "Featured"
+    timeout: 60000
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 8000
+    optional: true
+- takeScreenshot: native-02-home
+- assertNotVisible: ".*(Jellyfin|VLC|Infuse).*"
+- pressKey: Remote Dpad Right
+- pressKey: Remote Dpad Right
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 2500
+    optional: true
+- takeScreenshot: native-03-home-right
+- pressKey: Remote Dpad Down
+- pressKey: Remote Dpad Down
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 3000
+    optional: true
+- takeScreenshot: native-04-home-rows
+# Back on a page: the focus goes to the drawer, which opens with its names.
+- pressKey: Back
+- extendedWaitUntil:
+    visible: "My lists"
+    timeout: 5000
+    optional: true
+- takeScreenshot: native-05-drawer
+# Down the drawer to Search, and OK.
+- pressKey: Remote Dpad Down
+- pressKey: Remote Dpad Center
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 3000
+    optional: true
+- takeScreenshot: native-06-search
+# Typed on the on-screen keyboard; the results come without a Search key.
+- runFlow: search-martian.yaml
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 3000
+    optional: true
+- takeScreenshot: native-07-search-results
+- openLink: "movienight://movies"
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 6000
+    optional: true
+- takeScreenshot: native-08-movies
+- openLink: "movienight://shows"
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 6000
+    optional: true
+- takeScreenshot: native-09-shows
+- openLink: "movienight://lists"
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 6000
+    optional: true
+- takeScreenshot: native-10-lists
+- openLink: "movienight://profile"
+- extendedWaitUntil:
+    visible: "Sign out of this TV"
+    timeout: 10000
+- takeScreenshot: native-11-profile
+- assertNotVisible: ".*(Jellyfin|VLC|Infuse).*"
+# A show: seasons and episodes under the buttons.
+- openLink: "movienight://title/tv/1396"
+- extendedWaitUntil:
+    visible: "Season 1"
+    timeout: 15000
+- takeScreenshot: native-12-show
+- pressKey: Remote Dpad Down
+- pressKey: Remote Dpad Down
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 3000
+    optional: true
+- takeScreenshot: native-13-episodes
+- assertNotVisible: ".*(Jellyfin|VLC|Infuse).*"
+# A film in the library: the focus starts on Play.
+- openLink: "movienight://title/movie/286217"
+- extendedWaitUntil:
+    visible:
+      id: "title-play"
+    timeout: 15000
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 3000
+    optional: true
+- takeScreenshot: native-14-title
+- assertNotVisible: ".*(Jellyfin|VLC|Infuse).*"
+# From the start, so the subtitle check below lands where the film talks:
+# Start over (right of Resume) when there is something to resume, else Play.
+# Either goes straight into the player.
+- runFlow:
+    when:
+      visible:
+        id: "title-start-over"
+    commands:
+      - pressKey: Remote Dpad Right
+- pressKey: Remote Dpad Center
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 20000
+    optional: true
+- takeScreenshot: native-15-playing
+# Down brings the controls back (and does nothing while they are up); the
+# position is read, and read again seconds later (the controls brought back
+# again first: they hide after five seconds): it must have moved.
+- pressKey: Remote Dpad Down
+- extendedWaitUntil:
+    visible:
+      id: "player-time"
+    timeout: 5000
+- copyTextFrom:
+    id: "player-time"
+- evalScript: ${output.t1 = maestro.copiedText}
+- takeScreenshot: native-16-controls
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 4000
+    optional: true
+- pressKey: Remote Dpad Down
+- extendedWaitUntil:
+    visible:
+      id: "player-time"
+    timeout: 5000
+- copyTextFrom:
+    id: "player-time"
+- assertTrue: ${output.t1 != maestro.copiedText}
+# OK on play/pause pauses; the position then holds.
+- pressKey: Remote Dpad Center
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 2000
+    optional: true
+- copyTextFrom:
+    id: "player-time"
+- evalScript: ${output.t2 = maestro.copiedText}
+- takeScreenshot: native-17-paused
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 4000
+    optional: true
+- copyTextFrom:
+    id: "player-time"
+- assertTrue: ${output.t2 == maestro.copiedText}
+# The play/pause key plays again.
+- pressKey: Remote Media Play Pause
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 3000
+    optional: true
+# The info screen: once the controls have gone by themselves (5 s without a
+# key), Up opens it (plot, cast, the file); Back closes it.
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 6000
+    optional: true
+- extendedWaitUntil:
+    notVisible:
+      id: "player-toggle"
+    timeout: 10000
+- pressKey: Remote Dpad Up
+- extendedWaitUntil:
+    visible:
+      id: "player-info"
+    timeout: 5000
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 2500
+    optional: true
+- takeScreenshot: native-18-info
+- pressKey: Back
+- extendedWaitUntil:
+    notVisible:
+      id: "player-info"
+    timeout: 5000
+# Subtitles: down brings the controls (play/pause focused); right past
+# forward 10 is Subtitles; OK opens the menu.
+- pressKey: Remote Dpad Down
+- pressKey: Remote Dpad Right
+- pressKey: Remote Dpad Right
+- pressKey: Remote Dpad Center
+- extendedWaitUntil:
+    visible:
+      id: "menu-subtitles"
+    timeout: 5000
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 1500
+    optional: true
+- takeScreenshot: native-19-subtitles-menu
+# Download subtitles, at the end of the list: down to it, OK. The search
+# runs at once in the profile's language; the best result gets the focus.
+- repeat:
+    while:
+      notVisible:
+        id: "menu-download"
+        focused: true
+    times: 16
+    commands:
+      - pressKey: Remote Dpad Down
+- pressKey: Remote Dpad Center
+- extendedWaitUntil:
+    visible:
+      id: "result-0"
+    timeout: 60000
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 2000
+    optional: true
+- takeScreenshot: native-20-search-results
+# OK on it: downloaded, shown at once, the film plays on.
+- pressKey: Remote Dpad Center
+- extendedWaitUntil:
+    notVisible:
+      id: "search-results"
+    timeout: 30000
+# The controls go by themselves (5 s without a key); right then jumps 10
+# seconds at a time, ten times, to a stretch of dialogue (about 2:20 in:
+# lines every few seconds).
+- extendedWaitUntil:
+    notVisible:
+      id: "player-toggle"
+    timeout: 15000
+- repeat:
+    times: 10
+    commands:
+      - pressKey: Remote Dpad Right
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 6000
+    optional: true
+- takeScreenshot: native-21-downloaded-subtitle
+# Test builds: the line on screen follows the position through a pause.
+# Paused, the line is read; 30 seconds later it is the same line; played
+# on (the panel hides after 5 s), left jumps back 10 s. (The emulator's log has every line with the
+# position it was drawn at: tv-walk logcat, tag mn-sync.)
+- runFlow:
+    when:
+      visible:
+        id: "player-cue"
+    commands:
+      - pressKey: Remote Media Play Pause
+      - extendedWaitUntil:
+          visible: "never-on-screen"
+          timeout: 1500
+          optional: true
+      - copyTextFrom:
+          id: "player-cue"
+      - evalScript: ${output.cue1 = maestro.copiedText}
+      - extendedWaitUntil:
+          visible: "never-on-screen"
+          timeout: 30000
+          optional: true
+      - copyTextFrom:
+          id: "player-cue"
+      - assertTrue: ${output.cue1 == maestro.copiedText}
+      - takeScreenshot: native-22-paused-30s
+      - pressKey: Remote Media Play Pause
+      - extendedWaitUntil:
+          visible: "never-on-screen"
+          timeout: 8000
+          optional: true
+      - pressKey: Remote Dpad Left
+      - extendedWaitUntil:
+          visible: "never-on-screen"
+          timeout: 4000
+          optional: true
+# The delay: the menu again (the downloaded track has the focus), down to
+# the delay's minus, right to plus, three presses: +0.3 s, saved on the
+# server for every device.
+- pressKey: Remote Dpad Down
+- pressKey: Remote Dpad Right
+- pressKey: Remote Dpad Right
+- pressKey: Remote Dpad Center
+- extendedWaitUntil:
+    visible:
+      id: "menu-subtitles"
+    timeout: 5000
+- repeat:
+    while:
+      notVisible:
+        id: "delay-less"
+        focused: true
+    times: 16
+    commands:
+      - pressKey: Remote Dpad Down
+- repeat:
+    while:
+      notVisible:
+        id: "delay-less"
+        focused: true
+    times: 3
+    commands:
+      - pressKey: Remote Dpad Left
+- copyTextFrom:
+    id: "delay-value"
+- evalScript: ${output.d0 = maestro.copiedText}
+- pressKey: Remote Dpad Right
+- pressKey: Remote Dpad Center
+- pressKey: Remote Dpad Center
+- pressKey: Remote Dpad Center
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 1000
+    optional: true
+- copyTextFrom:
+    id: "delay-value"
+# Three tenths later than it was (+0.3 s from a subtitle just downloaded; a
+# subtitle kept from an earlier walk has its saved delay).
+- assertTrue: ${parseFloat(maestro.copiedText.replace("−", "-")) - parseFloat(output.d0.replace("−", "-")) > 0.25}
+- takeScreenshot: native-23-delay
+# Remove, from the same menu: up from the delay to the downloaded track's
+# bin (right of its row), OK. It goes from the list for everyone (the walk
+# leaves nothing behind) and subtitles go off.
+# Only its adder (or an admin) has the bin: a subtitle someone else added
+# earlier (another walk's account) stays, and the menu is closed instead.
+- runFlow:
+    when:
+      visible:
+        id: "menu-remove-0"
+    commands:
+      - repeat:
+          while:
+            notVisible:
+              id: "menu-remove-0"
+              focused: true
+          times: 3
+          commands:
+            - pressKey: Remote Dpad Up
+      - runFlow:
+          when:
+            visible:
+              id: "menu-online-0"
+              focused: true
+          commands:
+            - pressKey: Remote Dpad Right
+      - pressKey: Remote Dpad Center
+      - extendedWaitUntil:
+          visible: "Removed"
+          timeout: 15000
+      - takeScreenshot: native-24-removed
+- runFlow:
+    when:
+      notVisible: "Removed"
+    commands:
+      - pressKey: Back
+# Back closes the menu; once the controls have gone, Back leaves the player
+# for the title page, whose button then resumes.
+- pressKey: Back
+- extendedWaitUntil:
+    notVisible:
+      id: "player-toggle"
+    timeout: 15000
+- pressKey: Back
+- extendedWaitUntil:
+    visible:
+      id: "title-play"
+    timeout: 10000
+- extendedWaitUntil:
+    visible: "Resume.*"
+    timeout: 10000
+    optional: true
+- takeScreenshot: native-25-back-to-title
+# Coming back where the app was left: Home mid-film, the process ended,
+# opened again (native-return.yaml).
+- runFlow: native-return.yaml

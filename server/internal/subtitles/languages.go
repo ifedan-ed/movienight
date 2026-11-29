@@ -8,7 +8,7 @@ type Language struct {
 	Code string // Movie Night's code: ISO 639-1, or pt-br / zh-tw
 	Name string // in English, as the player lists it
 	// Alpha3 are the ISO 639-2 codes (bibliographic first) Jellyfin and
-	// Profile → Players use, so a person's language becomes the default.
+	// Profile → Subtitles use, so a person's language becomes the default.
 	Alpha3 []string
 
 	OpenSubtitles string // "en", "pt-br", "zh-cn"
@@ -125,7 +125,7 @@ func LanguageByCode(code string) (Language, bool) {
 }
 
 // DefaultLanguage is the language "Search online" starts in: the person's
-// subtitle language from Profile → Players (an ISO 639-2 code, as
+// subtitle language from Profile → Subtitles (an ISO 639-2 code, as
 // Jellyfin names tracks), else English.
 func DefaultLanguage(alpha3 string) Language {
 	alpha3 = strings.ToLower(strings.TrimSpace(alpha3))

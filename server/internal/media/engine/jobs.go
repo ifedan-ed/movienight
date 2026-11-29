@@ -69,8 +69,16 @@ type run struct {
 	paused    bool        // stopped with SIGSTOP by the throttle
 	killing   atomic.Bool // killed on purpose: its exit is no failure
 	transcode bool        // holds one of Engine's transcode slots
+	// guess: the init segment started this run before the player had
+	// asked for any segment, so it begins at the start of the file, a
+	// guess at where the player begins. The first segment request settles
+	// it (Segment).
+	guess bool
 }
 
+// jobKey is a job's identity, and (hashed) its folder's name. The plan's
+// key holds its Quality, so a play's 720p and 480p are two jobs with two
+// folders: a segment made at one size is never served for the other.
 func jobKey(play string, p plan.Plan) string { return play + "|" + p.Key() }
 
 // Request names one HLS play: the file, the plan and the Movie Night play
@@ -122,6 +130,8 @@ func (e *Engine) Init(ctx context.Context, r Request) (string, error) {
 			j.mu.Unlock()
 			return "", err
 		}
+		// No segment asked for yet: where the player begins is unknown.
+		j.run.guess = j.last < 0
 	}
 	j.mu.Unlock()
 	// ffmpeg creates init.mp4 at once but fills it in only as the first
@@ -161,6 +171,33 @@ func (e *Engine) Segment(ctx context.Context, r Request, n int) (string, error) 
 	j := e.jobFor(r, p)
 	j.last = n
 	path := filepath.Join(j.dir, strconv.Itoa(n)+".m4s")
+	// The init segment's run began at a guess (the start of the file) and
+	// the player begins elsewhere (a resume): the run is restarted there.
+	// A remux cuts only at the file's own keyframes, so the guessed run's
+	// segment n can start well past n's time in the playlist (seen: segment
+	// 3, 18 s in the playlist, starting at 32.7 s, in a film whose opening
+	// has a keyframe every 10 s) and the player would begin there, past
+	// where it was asked to. A run started at n (-ss) holds n's time, from
+	// the keyframe before it. The guessed run is killed first, then what it
+	// wrote from n on is removed, so none of it can be served. A transcode
+	// cuts at every segment's own time, so its guess is kept.
+	if rn := j.run; rn != nil && rn.guess {
+		rn.guess = false
+		if n != rn.start && j.plan.Mode == plan.Remux {
+			kill(rn)
+			for k := n; exists(filepath.Join(j.dir, strconv.Itoa(k)+".m4s")); k++ {
+				_ = os.Remove(filepath.Join(j.dir, strconv.Itoa(k)+".m4s"))
+			}
+			if err := e.start(j, n); err != nil {
+				e.forgetIdle(j)
+				j.mu.Unlock()
+				return "", err
+			}
+			rn = j.run
+			j.mu.Unlock()
+			return e.wait(ctx, j, rn, path)
+		}
+	}
 	if exists(path) {
 		j.mu.Unlock()
 		return path, nil
@@ -278,7 +315,7 @@ func (e *Engine) start(j *job, n int) error {
 	}
 	rn := &run{cmd: cmd, start: n, done: make(chan struct{}), transcode: transcode}
 	j.run, j.made = rn, n-1
-	e.log.Info("media: ffmpeg started", "play", j.play, "mode", j.plan.Mode, "segment", n)
+	e.log.Info("media: ffmpeg started", "play", j.play, "mode", j.plan.Mode, "quality", j.plan.Quality, "segment", n)
 	go func() {
 		err := cmd.Wait()
 		release()

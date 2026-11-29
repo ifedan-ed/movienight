@@ -324,6 +324,164 @@ func (q *Queries) UnwatchedLibraryPage(ctx context.Context, arg UnwatchedLibrary
 	return items, nil
 }
 
+const upNextOwn = `-- name: UpNextOwn :many
+WITH shows AS (
+    SELECT h.tmdb_id::integer AS tmdb_id, max(h.watched_at)::timestamptz AS last_at,
+           (array_agg(h.title ORDER BY h.watched_at DESC))[1]::text AS title,
+           max(ARRAY[h.season, h.episode]) FILTER (WHERE h.season >= 1 AND h.episode IS NOT NULL) AS top
+    FROM history h
+    WHERE h.user_id = $1 AND h.media_type = 'episode' AND h.tmdb_id IS NOT NULL
+      AND $2::text <> 'movie'
+    GROUP BY h.tmdb_id
+    HAVING max(h.watched_at) >= $3::timestamptz OR h.tmdb_id = ANY($4::integer[])
+)
+SELECT 'p'::text AS kind, p.media_type::text AS media_type, p.tmdb_id, p.season, p.episode, p.title,
+       p.episode_title, p.position_s, p.duration_s, p.updated_at AS at,
+       NULL::text AS still_path, NULL::text AS air_date, false AS is_new, true AS playable, NULL::text AS jellyfin_id
+FROM watch_progress p
+WHERE p.user_id = $1
+  AND ($2::text = '' OR p.media_type = CASE WHEN $2::text = 'tv' THEN 'episode' ELSE 'movie' END)
+  AND p.position_s >= CASE WHEN p.duration_s > 0 THEN least($5::integer, $6::float8 * p.duration_s)
+                            ELSE $5::integer END
+  AND (p.duration_s IS NULL OR p.duration_s <= 0 OR p.position_s < $7::float8 * p.duration_s)
+  AND NOT EXISTS (
+      SELECT 1 FROM history h
+      WHERE h.user_id = p.user_id AND h.media_type = p.media_type AND h.tmdb_id = p.tmdb_id
+        AND h.season IS NOT DISTINCT FROM p.season AND h.episode IS NOT DISTINCT FROM p.episode
+        AND h.watched_at >= p.updated_at)
+UNION ALL
+SELECT 'n', 'episode', s.tmdb_id, nx.season, nx.episode, s.title, NULL, 0, NULL, s.last_at,
+       NULL, NULL, false, true, NULL
+FROM shows s
+LEFT JOIN LATERAL (
+    SELECT f.season,
+           CASE WHEN f.season = s.top[1] AND f.episode <= s.top[2] THEN s.top[2] + 1 ELSE f.episode END AS episode
+    FROM media_files f
+    WHERE f.media_type = 'tv' AND f.tmdb_id = s.tmdb_id AND f.probe IS NOT NULL
+      AND f.season >= 1 AND f.episode IS NOT NULL
+      AND s.top IS NOT NULL AND s.last_at >= $3::timestamptz
+      AND (f.season, coalesce(f.episode_end, f.episode)) > (s.top[1], s.top[2])
+    ORDER BY f.season, f.episode
+    LIMIT 1
+) nx ON true
+WHERE nx.season IS NOT NULL OR s.tmdb_id = ANY($4::integer[])
+UNION ALL
+SELECT 'u', 'episode', s.tmdb_id, u.season, u.episode, s.title, nullif(u.name, ''), 0, NULL, s.last_at,
+       u.still_path, u.air_date::text, u.is_new,
+       u.jellyfin_id IS NOT NULL OR EXISTS (
+           SELECT 1 FROM media_files f
+           WHERE f.media_type = 'tv' AND f.tmdb_id = u.tmdb_id AND f.probe IS NOT NULL AND f.season = u.season
+             AND u.episode BETWEEN f.episode AND coalesce(f.episode_end, f.episode)),
+       u.jellyfin_id
+FROM up_next_episodes u
+JOIN shows s ON s.tmdb_id = u.tmdb_id
+WHERE u.user_id = $1 AND u.air_date <= CAST($8::text AS date)
+  AND s.last_at >= $3::timestamptz
+  AND (u.season, u.episode) > (s.top[1], s.top[2])
+`
+
+type UpNextOwnParams struct {
+	UserID    int32
+	Media     string
+	Since     time.Time
+	Shows     []int32
+	MinS      int32
+	MinShare  float64
+	DoneShare float64
+	Today     string
+}
+
+type UpNextOwnRow struct {
+	Kind         string
+	MediaType    string
+	TmdbID       int32
+	Season       *int32
+	Episode      *int32
+	Title        string
+	EpisodeTitle *string
+	PositionS    int32
+	DurationS    *int32
+	At           time.Time
+	StillPath    *string
+	AirDate      *string
+	IsNew        bool
+	Playable     bool
+	JellyfinID   *string
+}
+
+// UpNextOwn is Movie Night's own half of the Up next row, in one query
+// (package rw/home merges it with Jellyfin's). Three kinds of row:
+//
+//	'p' a film or episode started and not finished (watch_progress: Play
+//	    here, the Jellyfin plugin, Kodi), at least min_s seconds in (or
+//	    min_share of its length, when that is less: a short clip) and
+//	    short of the share of its length that counts as finished
+//	    (done_share), and not watched since (a watch recorded after the
+//	    position was saved, such as "Finished it?" or a tick by hand, wins
+//	    over the position: it is not cleared in every path);
+//	'n' a show the person watches: when its newest watch is no older than
+//	    since, the first episode in Movie Night's own libraries after the
+//	    furthest one they watched (season and episode, specials left out),
+//	    or none; a show named in shows (Jellyfin's Next up) comes back
+//	    even without one, for the time of its newest watch;
+//	'u' the show's next episode as the worker worked it out from TMDB
+//	    (up_next_episodes, internal/upnext), in a library or not: out by
+//	    today (the person's date, so a card appears on the day it airs)
+//	    and still after the furthest episode watched (a watch since the
+//	    last run already makes it stale; it is left out until the worker
+//	    catches up). playable: Movie Night's own files hold it, or the
+//	    worker found it in Jellyfin.
+//
+// "at" is the activity the row is ordered by: the position's time, or the
+// show's newest watch. A library file of several episodes (S01E01-E02)
+// counts as each of them, so after E01 the next one is E02, not E03.
+// The parameters are written sqlc.arg(...): sqlc 1.27 rewrites the @ form
+// of this query into invalid SQL.
+func (q *Queries) UpNextOwn(ctx context.Context, arg UpNextOwnParams) ([]UpNextOwnRow, error) {
+	rows, err := q.db.Query(ctx, upNextOwn,
+		arg.UserID,
+		arg.Media,
+		arg.Since,
+		arg.Shows,
+		arg.MinS,
+		arg.MinShare,
+		arg.DoneShare,
+		arg.Today,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []UpNextOwnRow
+	for rows.Next() {
+		var i UpNextOwnRow
+		if err := rows.Scan(
+			&i.Kind,
+			&i.MediaType,
+			&i.TmdbID,
+			&i.Season,
+			&i.Episode,
+			&i.Title,
+			&i.EpisodeTitle,
+			&i.PositionS,
+			&i.DurationS,
+			&i.At,
+			&i.StillPath,
+			&i.AirDate,
+			&i.IsNew,
+			&i.Playable,
+			&i.JellyfinID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const watchesSince = `-- name: WatchesSince :one
 SELECT count(*)::integer FROM (
     SELECT 1 FROM history WHERE user_id = $1 AND watched_at > $2 AND watched_at <= now() LIMIT $3

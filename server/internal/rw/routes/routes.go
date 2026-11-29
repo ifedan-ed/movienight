@@ -8,6 +8,7 @@ import (
 	"movienight/server/internal/rw"
 	"movienight/server/internal/rw/devices"
 	"movienight/server/internal/rw/digests"
+	"movienight/server/internal/rw/family"
 	"movienight/server/internal/rw/home"
 	media "movienight/server/internal/rw/libraries"
 	"movienight/server/internal/rw/lists"
@@ -28,5 +29,6 @@ func RegisterAll(d *rw.Deps) error {
 	digests.Register(d)
 	media.Register(d)
 	subtitles.Register(d)
+	family.Register(d)
 	return d.ApplyLimits()
 }

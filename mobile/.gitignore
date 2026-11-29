@@ -39,3 +39,9 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# MPVKit's frameworks, fetched by the mpv-player pod at pod install
+modules/mpv-player/ios/vendor/
+# Not a key despite *.pem above: the public root certificates the iPhone
+# player checks HTTPS against
+!modules/mpv-player/ios/cacert.pem

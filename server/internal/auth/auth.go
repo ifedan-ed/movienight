@@ -16,6 +16,13 @@
 // Resolution is lazy: Middleware only notes the request; a handler that
 // needs the person calls User (or Scrobbler), which costs one query, and the
 // answer is kept for the rest of the request.
+//
+// Profiles (internal/profiles): a sign-in is an account's, and the browser
+// session or device token also names the profile picked on it. The same one
+// query reads that profile's row, and Identity.User is it, so every handler
+// reads and writes the profile's own data without knowing profiles exist.
+// What belongs to the account (its devices, its password, signing out) uses
+// Identity.AccountID.
 package auth
 
 import (
@@ -47,11 +54,42 @@ const (
 
 // Identity is a signed-in request.
 type Identity struct {
+	// User is the active profile's row: the account's own row, or one of
+	// its profiles. Every per-person read and write keys on it.
 	User store.User
 	Via  Via
 	// SessionHash is the browser session's id hash (ViaSession only), for
 	// signing this browser out or keeping it in after a password change.
 	SessionHash string
+	// AccountID is the account signed in to: User.ID unless a profile is
+	// active. Devices, the password and signing out are the account's.
+	AccountID int32
+	// DeviceID is the device token's id (ViaApp), so a phone can switch
+	// profiles.
+	DeviceID int32
+}
+
+// OnProfile reports whether a profile other than the account's own is
+// active.
+func (id *Identity) OnProfile() bool { return id.User.ID != id.AccountID }
+
+// ProfileID is the active profile as the sign-in stores it: nil for the
+// account's own row.
+func (id *Identity) ProfileID() *int32 {
+	if !id.OnProfile() {
+		return nil
+	}
+	p := id.User.ID
+	return &p
+}
+
+// Account is the account's own row: User itself unless a profile is
+// active, else one query (only the account pages need it).
+func (a *Authenticator) Account(ctx context.Context, id *Identity) (store.User, error) {
+	if !id.OnProfile() {
+		return id.User, nil
+	}
+	return a.q.GetUserByID(ctx, id.AccountID)
 }
 
 // Authenticator resolves identities.
@@ -125,36 +163,42 @@ func (a *Authenticator) resolve(ctx context.Context, r *http.Request) (*Identity
 	if token, ok := bearer(r); ok {
 		// The phone app: its device token, which must be a phone's (a TV's
 		// token may only report plays, through Scrobbler).
-		u, err := a.devices.UserForToken(ctx, token, devices.ScopeApp)
+		b, err := a.devices.UserForToken(ctx, token, devices.ScopeApp)
 		if err != nil {
 			return nil, err // a 401 saying the sign-in ran out, or a database error
 		}
-		if u == nil {
+		if b == nil {
 			return nil, apierr.Unauthorized("This device was signed out; sign in again")
 		}
-		seen, err := a.users.Seen(ctx, *u, "", "")
+		seen, err := a.users.Visit(ctx, b.User, b.AccountUsername)
 		if err != nil {
 			return nil, err
 		}
-		return &Identity{User: seen, Via: ViaApp}, nil
+		return &Identity{User: seen, Via: ViaApp, AccountID: b.Token.UserID, DeviceID: b.Token.ID}, nil
 	}
 	sess, err := a.sessions.Resolve(ctx, r)
 	if err != nil {
 		return nil, err
 	}
 	if sess != nil {
-		seen, err := a.users.Seen(ctx, sess.User, "", "")
+		seen, err := a.users.Visit(ctx, sess.User, sess.AccountUsername)
 		if err != nil {
 			return nil, err
 		}
-		return &Identity{User: seen, Via: ViaSession, SessionHash: sess.IDHash}, nil
+		return &Identity{User: seen, Via: ViaSession, SessionHash: sess.IDHash, AccountID: sess.AccountID}, nil
 	}
 	if username := a.devUsername(r); username != "" {
 		u, err := a.devUser(ctx, username)
 		if err != nil {
 			return nil, err
 		}
-		return &Identity{User: u, Via: ViaDev}, nil
+		// The dev sign-in can name a profile's username directly (tests);
+		// it then acts as that profile of its account. It cannot switch.
+		acct := u.ID
+		if u.AccountID != nil {
+			acct = *u.AccountID
+		}
+		return &Identity{User: u, Via: ViaDev, AccountID: acct}, nil
 	}
 	return nil, errNotSignedIn()
 }
@@ -236,15 +280,16 @@ func (a *Authenticator) Scrobbler(ctx context.Context) (*store.User, error) {
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return nil, err
 	}
-	dev, err := a.devices.UserForToken(ctx, token, devices.ScopeScrobble, devices.ScopeApp)
+	// A TV or phone reports the watches of the profile it is on.
+	b, err := a.devices.UserForToken(ctx, token, devices.ScopeScrobble, devices.ScopeApp)
 	if err != nil {
 		return nil, err
 	}
-	if dev == nil {
+	if b == nil {
 		return nil, apierr.Unauthorized("This device was signed out of Movie Night; sign in again")
 	}
-	logging.SetUser(ctx, int64(dev.ID))
-	return dev, nil
+	logging.SetUser(ctx, int64(b.User.ID))
+	return &b.User, nil
 }
 
 // JellyfinSecret checks the shared secret of the Jellyfin webhook and the
@@ -268,7 +313,8 @@ func (a *Authenticator) JellyfinSecret(ctx context.Context) error {
 	return nil
 }
 
-// RequireAdmin is the 403 for install-wide actions.
+// RequireAdmin is the 403 for install-wide actions. A kid profile is never
+// an admin (users.Service.SeenProfile), so this refuses it too.
 func RequireAdmin(id *Identity) error {
 	if !id.User.IsAdmin {
 		return apierr.New(http.StatusForbidden, "Only the install's admins can do that")

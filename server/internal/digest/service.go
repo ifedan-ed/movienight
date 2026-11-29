@@ -99,7 +99,7 @@ type Service struct {
 func New(cfg *config.Config, pool *pgxpool.Pool, cl *clients.Set, m mail.Mailer, log *slog.Logger) *Service {
 	q := store.New(pool)
 	return &Service{cfg: cfg, pool: pool, q: q, cl: cl, mailer: m, log: log,
-		titles: titles.New(q, func() titles.Fetcher { return cl.TMDB }, log), settings: settings.New(q), now: time.Now}
+		titles: titles.New(q, func() titles.Fetcher { return cl.TMDB }, cfg.WatchRegion, log), settings: settings.New(q), now: time.Now}
 }
 
 // EmailEnabled reports whether the install can send digests at all.

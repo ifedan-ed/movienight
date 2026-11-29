@@ -1,8 +1,9 @@
-# App Store screenshots, on an iPhone 6.9" and an iPad 13" simulator, as the
-# screenshot user (store-screenshots) sees Movie Night.
+# App Store screenshots, on an iPhone 6.9" and an iPad 13" simulator, against
+# the made-up catalog in mobile/store-demo: no real films, posters or brands
+# (App Review rejected the first set, which showed real ones, under 4.1(a)).
 appId: com.example.movienight
 ---
-- runFlow: ../shared/signin.yaml
+- runFlow: ../shared/signin-demo.yaml
 - extendedWaitUntil:
     visible: "Movie Night"
     timeout: 30000
@@ -20,7 +21,7 @@ appId: com.example.movienight
 - runFlow:
     file: ../shared/open.yaml
     env:
-      LINK: "movienight://title/movie/603"
+      LINK: "movienight://title/movie/900002"
 - waitForAnimationToEnd:
     timeout: 8000
 - takeScreenshot: 03-title

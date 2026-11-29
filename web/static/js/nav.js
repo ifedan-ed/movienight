@@ -20,17 +20,18 @@ const ROUTES = [
   [/^\/title\/(movie|tv)\/(\d+)$/, "title"],
   [/^\/title\/tv\/(\d+)\/season\/(\d+)$/, "season"],
   [/^\/person\/(\d+)$/, "person"],
-  [/^\/play\/([A-Za-z0-9_-]{16,40})$/, "playdone"],
   [/^\/watch\/(movie|tv)\/(\d+)$/, "watch"],
   [/^\/profile$/, "profile"],
   [/^\/history$/, "history"],
   [/^\/requests$/, "requests"],
   [/^\/settings\/home$/, "homerows"],
   [/^\/settings\/jellyfin$/, "jellyfin"],
-  [/^\/settings\/players$/, "players"],
+  [/^\/settings\/subtitles$/, "subtitles"],
   [/^\/settings\/emails$/, "emails"],
   [/^\/settings\/kodi$/, "kodi"],
   [/^\/settings\/libraries$/, "libraries"],
+  [/^\/settings\/profiles$/, "profiles"],
+  [/^\/link$/, "link"],
 ];
 
 // [tab id, root URL, label, icon, views that belong to the tab, root view]
@@ -39,7 +40,7 @@ const TABS = [
   ["discover", "/discover", "Discover", "compass", ["discover"], "discover"],
   ["search", "/search", "Search", "search", ["search"], "search"],
   ["lists", "/lists", "Lists", "lists", ["lists", "list", "collection", "mdblist"], "lists"],
-  ["profile", "/profile", "Profile", "user", ["profile", "history", "requests", "jellyfin", "players", "emails", "kodi", "libraries"], "profile"],
+  ["profile", "/profile", "Profile", "user", ["profile", "history", "requests", "jellyfin", "subtitles", "emails", "kodi", "libraries", "profiles", "link"], "profile"],
 ];
 
 const MAX_PAGES = 16; // rendered pages kept for an instant Back; the oldest unprotected ones go first

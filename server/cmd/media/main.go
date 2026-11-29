@@ -3,8 +3,11 @@
 // scans library folders for the API, and plays files: the file itself,
 // HLS made by ffmpeg, subtitles and fonts.
 //
-// Only the API talks to it, with the shared MEDIA_SECRET; the browser
-// reaches it through the API's stream proxy. It needs no database.
+// The API calls it with the shared MEDIA_SECRET. The browser reaches a
+// library file's bytes through the API's stream proxy, or, with
+// MEDIA_ALLOWED_ORIGIN set here and MEDIA_PUBLIC_URL on the API, straight
+// from here under /stream/, on a ticket the API signed. It needs no
+// database.
 //
 //	media                serve on :8100
 //	media -healthcheck   ask the media service in this container for /healthz
@@ -93,15 +96,17 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	defer eng.Close()
-	s := &mediasrv.Server{Secret: cfg.Secret, Allowed: cfg.Libraries, Engine: eng, Log: log,
+	s := &mediasrv.Server{Secret: cfg.Secret, Allowed: cfg.Libraries, Origin: cfg.AllowedOrigin, Engine: eng, Log: log,
 		Scanner: &scan.Scanner{Prober: prober, Workers: cfg.ProbeWorkers, Allowed: cfg.Libraries}}
 
 	srv := &http.Server{
 		Addr:              listenAddr,
 		Handler:           s.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
-		// No write timeout: a film and a scan are long answers. The API's
-		// proxy drops a stalled browser, which closes this side too.
+		// No write timeout: a film and a scan are long answers. A stalled
+		// browser is dropped by the API's proxy, which closes this side
+		// too, or on the public route by the moving per-write deadline
+		// (mediasrv's publicWriter).
 		IdleTimeout:    120 * time.Second,
 		MaxHeaderBytes: 64 << 10,
 		ErrorLog:       slog.NewLogLogger(log.Handler(), slog.LevelWarn),
@@ -109,7 +114,7 @@ func run(log *slog.Logger) error {
 	errc := make(chan error, 1)
 	go func() {
 		log.Info("serving", "addr", listenAddr, "folders", cfg.Libraries, "hwaccel", hw.Kind,
-			"max_transcodes", cfg.MaxTranscodes)
+			"max_transcodes", cfg.MaxTranscodes, "public_stream_for", cfg.AllowedOrigin)
 		errc <- srv.ListenAndServe()
 	}()
 	select {

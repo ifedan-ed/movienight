@@ -156,7 +156,7 @@ func jellyfinPages(t *testing.T, pages func(start int) (items []string, total in
 		}
 		fmt.Fprintf(w, `{"Items":[%s],"TotalRecordCount":%d}`, strings.Join(parts, ","), total)
 	})
-	return clients.NewJellyfin(http.DefaultClient, http.DefaultClient, s.URL, s.URL, "key", false)
+	return clients.NewJellyfin(http.DefaultClient, http.DefaultClient, s.URL, "key", false)
 }
 
 func TestJellyfinWholeListReadsAreWholeOrRefused(t *testing.T) {
@@ -195,37 +195,69 @@ func TestJellyfinWholeListReadsAreWholeOrRefused(t *testing.T) {
 	}
 }
 
-func TestJellyfinLinks(t *testing.T) {
-	j := clients.NewJellyfin(http.DefaultClient, http.DefaultClient, "http://jf:8096", "https://jf.example", "key", false)
-	if got := j.StreamURL("i1", "m1", "mkv,webm", "tok"); got != "https://jf.example/Videos/i1/stream.mkv?api_key=tok&mediaSourceId=m1&static=true" {
-		t.Fatal(got)
-	}
+func TestJellyfinAuthHeader(t *testing.T) {
 	if got := clients.AuthHeader("t", "dev", "Movie Night"); got != `MediaBrowser Client="Movie Night", Device="Movie Night", DeviceId="dev", Version="2.0", Token="t"` {
 		t.Fatal(got)
 	}
 }
 
-func TestSeerrDryRunSendsNothing(t *testing.T) {
+// Radarr and Sonarr: the API key on every call, their own words when they
+// refuse (a validation list or {"message"}), a 404 that is an answer, and
+// a service not set up that sends nothing.
+func TestArrClientsSayWhatRadarrAndSonarrSaid(t *testing.T) {
 	var calls atomic.Int32
-	s := upstream(t, func(w http.ResponseWriter, r *http.Request) { calls.Add(1); w.WriteHeader(409) })
+	s := upstream(t, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.Header.Get("X-Api-Key") != "k" {
+			w.WriteHeader(401)
+			return
+		}
+		switch r.URL.Path {
+		case "/api/v3/movie/lookup/tmdb":
+			fmt.Fprint(w, `{"title":"Heat","tmdbId":949,"year":1995}`)
+		case "/api/v3/movie":
+			if r.Method == http.MethodGet {
+				fmt.Fprint(w, `[]`)
+				return
+			}
+			w.WriteHeader(400)
+			fmt.Fprint(w, `[{"propertyName":"RootFolderPath","errorMessage":"Folder '/nope' does not exist"}]`)
+		case "/api/v3/series/7":
+			w.WriteHeader(404)
+		default:
+			w.WriteHeader(500)
+			fmt.Fprint(w, `{"message":"database is locked"}`)
+		}
+	})
 	ctx := context.Background()
-	dry := clients.NewSeerr(http.DefaultClient, s.URL, "k", true)
-	if out, err := dry.CreateRequest(ctx, 603, "movie", 0, nil); err != nil || out["dry_run"] != true || calls.Load() != 0 {
-		t.Fatal(out, err, calls.Load())
+	r := clients.NewRadarr(http.DefaultClient, s.URL, "k", "/nope", 1)
+	var ae *clients.ArrError
+	if m, err := r.MovieByTMDB(ctx, 949); err != nil || m != nil {
+		t.Fatal(m, err)
 	}
-	live := clients.NewSeerr(http.DefaultClient, s.URL, "k", false)
-	if out, err := live.CreateRequest(ctx, 603, "movie", 7, nil); err != nil || out["already"] != true {
-		t.Fatal(out, err)
+	if _, err := r.AddMovie(ctx, 949); !errors.As(err, &ae) || ae.Status != 400 || err.Error() != "Radarr: Folder '/nope' does not exist" {
+		t.Fatal(err)
 	}
-	off := clients.NewSeerr(http.DefaultClient, "", "", false)
-	var se *clients.SeerrError
-	if _, err := off.MediaInfo(ctx, "movie", 1); !errors.As(err, &se) || se.Status != 503 {
+	if _, err := r.Queue(ctx); !errors.As(err, &ae) || ae.Msg != "database is locked" {
+		t.Fatal(err)
+	}
+	sn := clients.NewSonarr(http.DefaultClient, s.URL, "k", "/tv", 1)
+	if got, err := sn.Series(ctx, 7); err != nil || got != nil {
+		t.Fatal(got, err)
+	}
+	if _, err := clients.NewRadarr(http.DefaultClient, s.URL, "wrong", "/m", 1).Movies(ctx); !errors.As(err, &ae) || ae.Status != 401 {
+		t.Fatal(err)
+	}
+	before := calls.Load()
+	off := clients.NewSonarr(http.DefaultClient, "", "", "", 0)
+	if _, err := off.AllSeries(ctx); !errors.As(err, &ae) || ae.Status != 503 || off.Enabled() || calls.Load() != before {
 		t.Fatal(err)
 	}
 }
 
-// DRY_RUN: nothing that changes Jellyfin or Seerr is sent (played marks,
-// signing a session out, creating a Seerr user); reads still are.
+// DRY_RUN: nothing that changes Jellyfin is sent (played marks, signing a
+// session out); reads still are. (Requests under DRY_RUN never reach the
+// Radarr and Sonarr clients: rw.Deps.Request stops first.)
 func TestDryRunChangesNothingOutside(t *testing.T) {
 	var writes, reads atomic.Int32
 	s := upstream(t, func(w http.ResponseWriter, r *http.Request) {
@@ -240,16 +272,15 @@ func TestDryRunChangesNothingOutside(t *testing.T) {
 	ctx := context.Background()
 	for _, dry := range []bool{true, false} {
 		writes.Store(0)
-		j := clients.NewJellyfin(http.DefaultClient, http.DefaultClient, s.URL, s.URL, "key", dry)
+		j := clients.NewJellyfin(http.DefaultClient, http.DefaultClient, s.URL, "key", dry)
 		_ = j.MarkPlayed(ctx, "u", "i", time.Now())
 		_ = j.MarkUnplayed(ctx, "u", "i")
 		_ = j.SignOut(ctx, "tok", "dev")
-		_, _ = clients.NewSeerr(http.DefaultClient, s.URL, "k", dry).ImportJellyfinUser(ctx, "u")
-		if want := map[bool]int32{true: 0, false: 4}[dry]; writes.Load() != want {
+		if want := map[bool]int32{true: 0, false: 3}[dry]; writes.Load() != want {
 			t.Fatalf("dry=%v: %d writes, want %d", dry, writes.Load(), want)
 		}
 	}
-	j := clients.NewJellyfin(http.DefaultClient, http.DefaultClient, s.URL, s.URL, "key", true)
+	j := clients.NewJellyfin(http.DefaultClient, http.DefaultClient, s.URL, "key", true)
 	if _, err := j.Played(ctx, "u", ""); err != nil || reads.Load() == 0 {
 		t.Fatal("reads must still go out under DRY_RUN", err)
 	}
@@ -311,5 +342,31 @@ func TestLiteLLMParsesRetriesAndSaysWhenOutOfRoom(t *testing.T) {
 	}
 	if v, err := clients.ParseJSON(`Sure! {"a": 1} hope that helps`); err != nil || fmt.Sprint(v) != "map[a:1]" {
 		t.Fatal(v, err)
+	}
+}
+
+// The history since a moment: the moment sent in UTC, their own leave-out
+// flags, and their dates read as they write them (.NET's seven fractional
+// digits).
+func TestArrHistorySince(t *testing.T) {
+	var got []string
+	s := upstream(t, func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.URL.Path+"?"+r.URL.RawQuery)
+		fmt.Fprint(w, `[{"id":41,"eventType":"downloadFolderImported","date":"2026-11-23T23:45:12.1234567Z","data":{}}]`)
+	})
+	ctx := context.Background()
+	since := time.Date(2026, 11, 24, 0, 40, 0, 0, time.FixedZone("WAT", 3600))
+	ev, err := clients.NewRadarr(http.DefaultClient, s.URL, "k", "/m", 1).HistorySince(ctx, since)
+	if err != nil || len(ev) != 1 || ev[0].ID != 41 || ev[0].EventType != "downloadFolderImported" ||
+		!ev[0].Date.Equal(time.Date(2026, 11, 23, 23, 45, 12, 123456700, time.UTC)) {
+		t.Fatal(ev, err)
+	}
+	if _, err := clients.NewSonarr(http.DefaultClient, s.URL, "k", "/tv", 1).HistorySince(ctx, since); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"/api/v3/history/since?date=2026-11-23T23%3A40%3A00Z&includeMovie=false",
+		"/api/v3/history/since?date=2026-11-23T23%3A40%3A00Z&includeEpisode=false&includeSeries=false"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatal(got)
 	}
 }

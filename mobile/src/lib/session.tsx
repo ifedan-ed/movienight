@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 
 import { addSignOutNote, api, configure, serverUrl } from "./api";
 import { clear as clearOutbox } from "./outbox";
+import { clearPlayerPrefs } from "./player/prefs";
 import { load, remove, save } from "./storage";
 import { clearTitleStates } from "./titleState";
 
@@ -42,7 +43,7 @@ export function SessionProvider({ children, onSignedOut }: { children: ReactNode
     configure(serverUrl(), "", () => {});
     onSignedOut();
     clearTitleStates();
-    const [, , lost] = await Promise.all([remove("token"), remove("device"), clearOutbox()]);
+    const [, , lost] = await Promise.all([remove("token"), remove("device"), clearOutbox(), clearPlayerPrefs()]);
     if (lost) addSignOutNote(lostNote(lost));
     setToken(null);
     setDeviceId(null);

@@ -2,8 +2,13 @@
 // (E2E_SUITE=libraries e2e/run.sh): an admin adds a library on the clips
 // run.sh made, the scan finds them, the titles show on Home, and they play
 // as the file itself, remuxed and transcoded, with another audio track,
-// subtitles, a seek, resume and the watch recorded at the end. Chromium on
-// a desktop and as an Android phone.
+// subtitles, a seek, resume and the watch recorded at the end, and a lower
+// quality picked mid-film. Chromium on a desktop and as an Android phone.
+//
+// E2E_MEDIA_DIRECT=1 (run.sh's second run): the server's MEDIA_PUBLIC_URL is
+// the media service's own port, another origin, so the file, HLS and the
+// subtitles come from there across origins and nothing of a library file
+// passes through the API's stream route.
 import { createRequire } from "module";
 
 const require = createRequire(import.meta.url);
@@ -11,6 +16,13 @@ const { chromium, devices } = require("playwright");
 const BASE = process.argv[2] || "http://127.0.0.1:8139";
 const FOLDER = process.argv[3] || "/media/lib";
 const SHOTS = process.env.E2E_SHOTS || "";
+const DIRECT = process.env.E2E_MEDIA_DIRECT === "1";
+const SITE = new URL(BASE).origin;
+const SIGN_IN = { "x-dev-user": "owner" };
+// Where a library play's bytes come from: the media service's origin in
+// direct mode (learnt from the first watch answer), else this site.
+let streamOrigin = DIRECT ? null : SITE;
+const streamPrefix = () => (DIRECT ? `${streamOrigin}/stream/` : `${SITE}/api/v1/stream/`);
 
 let failures = 0;
 let current = null;
@@ -40,6 +52,19 @@ async function until(page, what, test, ms = 20000) {
   throw new Error(`timed out: ${what}`);
 }
 
+// mdhdTimescale is the first track's timescale in an fMP4 init segment;
+// tfdt is the first fragment's decode time in a media segment (in that
+// timescale). Enough of ISO BMFF to read a segment's own clock.
+function mdhdTimescale(buf) {
+  const i = buf.indexOf("mdhd");
+  return buf[i + 4] === 1 ? buf.readUInt32BE(i + 24) : buf.readUInt32BE(i + 16);
+}
+
+function tfdt(buf) {
+  const i = buf.indexOf("tfdt");
+  return buf[i + 4] === 1 ? Number(buf.readBigUInt64BE(i + 8)) : buf.readUInt32BE(i + 8);
+}
+
 const video = (page, js, arg) => page.locator("video.pl-video").evaluate(js, arg);
 const at = (page) => video(page, (v) => v.currentTime);
 
@@ -57,11 +82,25 @@ async function play(page, id) {
   const answer = page.waitForResponse((r) => r.url().endsWith(`/title/movie/${id}/watch`) && r.request().method() === "POST");
   await page.locator(".d-primary .btn-play").click();
   const w = await (await answer).json();
+  const origin = new URL(w.url, BASE).origin;
+  if (DIRECT) {
+    expect(origin !== SITE, `the stream is on the site: ${w.url}`);
+    streamOrigin = streamOrigin || origin;
+  }
+  expect(new URL(w.url, BASE).href.startsWith(streamPrefix()),
+    `the stream is not where it should be: ${w.url}`);
   await page.waitForSelector("video.pl-video", { timeout: 10000 });
+  // A film left part way before (the phone's run comes after the
+  // desktop's, on the same account) asks first; the player puts the
+  // prompt up with the video element, so one look is enough.
   const resume = page.locator(".pl-resume button", { hasText: "Start over" });
   if (await resume.isVisible().catch(() => false)) await resume.click();
-  if (await video(page, (v) => v.paused)) await page.locator(".pl-big").click().catch(() => {});
-  await until(page, "playing", async () => (await at(page)) > 1, 30000);
+  // Started by play() rather than a click on the big button: a click
+  // toggles, so one landing as playback starts by itself paused it again.
+  await until(page, "playing", async () => {
+    if (await video(page, (v) => v.paused)) await video(page, (v) => v.play()).catch(() => {});
+    return (await at(page)) > 1;
+  }, 30000);
   return w;
 }
 
@@ -88,12 +127,12 @@ async function admin(page, ctx, name) {
 
   await step("the scan finds the files, and the one that isn't a video", async () => {
     await until(page, "scanned", async () => {
-      const r = await (await ctx.request.get(`${BASE}/api/v1/libraries`)).json();
+      const r = await (await ctx.request.get(`${BASE}/api/v1/libraries`, { headers: SIGN_IN })).json();
       return r.libraries.length === 2 && r.libraries.every((l) => !l.scan && l.scanned_at) && r.libraries;
     }, 60000);
     await page.reload({ waitUntil: "networkidle" });
     const films = page.locator("section.lib", { hasText: "Films" });
-    await films.locator(".soft", { hasText: "3 films" }).waitFor({ timeout: 5000 });
+    await films.locator(".soft", { hasText: "4 films" }).waitFor({ timeout: 5000 });
     await films.locator(".lib-toggle").click();
     await films.locator(".lib-file", { hasText: "Broken.mkv" }).waitFor({ timeout: 5000 });
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}-libraries.png`, fullPage: true });
@@ -103,7 +142,7 @@ async function admin(page, ctx, name) {
     const films = page.locator("section.lib", { hasText: "Films" });
     await films.locator("button", { hasText: "Scan now" }).click();
     await until(page, "scan done", async () => {
-      const r = await (await ctx.request.get(`${BASE}/api/v1/libraries`)).json();
+      const r = await (await ctx.request.get(`${BASE}/api/v1/libraries`, { headers: SIGN_IN })).json();
       return r.libraries.every((l) => !l.scan);
     }, 30000);
   });
@@ -124,13 +163,13 @@ async function member(page, name) {
   await step("an MP4 plays as the file itself", async () => {
     const w = await play(page, 603);
     expect(w.mode === "direct" && w.source === "library", `mode ${w.mode} source ${w.source}`);
-    expect(reqs.some((u) => /\/api\/v1\/stream\/[^/]+\/stream\.mp4$/.test(u)), "the file was not asked for");
+    expect(reqs.some((u) => u.startsWith(streamPrefix()) && /\/stream\.mp4$/.test(u)), "the file was not asked for");
   });
 
   await step("Matroska with H.264 is remuxed to HLS", async () => {
     const w = await play(page, 604);
     expect(w.mode === "hls", `mode ${w.mode}`);
-    expect(reqs.some((u) => /\/hls\/\d+\.m4s$/.test(u)), "no HLS segment");
+    expect(reqs.some((u) => u.startsWith(streamPrefix()) && /\/hls\/\d+\.m4s$/.test(u)), "no HLS segment");
   });
 
   let w605;
@@ -145,6 +184,20 @@ async function member(page, name) {
     await page.waitForSelector(".pl-cue:has-text('Hello there')", { timeout: 8000 });
     await pick(page, "Subtitles", "German");
     await page.waitForSelector(".pl-cue:has-text('Guten Tag')", { timeout: 8000 });
+    await page.keyboard.press("Escape");
+    expect(reqs.some((u) => u.startsWith(streamPrefix()) && /\/subtitles\/\d+\.vtt\?name=/.test(u)), "the file beside it wasn't fetched from the stream's origin");
+  });
+
+  // The styled track is drawn by JASSUB in a worker, which fetches the
+  // ASS itself (its own CSP must allow the media origin).
+  await step("the styled subtitle loads", async () => {
+    const ass = page.waitForResponse((r) => r.url().startsWith(streamPrefix()) && /\/subtitles\/\d+\.ass$/.test(r.url()), { timeout: 10000 });
+    ass.catch(() => {}); // failing the step, not the run, when it never comes
+    await pick(page, "Subtitles", "English · Styled");
+    const r = await ass;
+    expect(r.status() === 200, `ASS answered ${r.status()}`);
+    await page.waitForSelector(".pl canvas", { timeout: 8000 });
+    await pick(page, "Subtitles", "Off");
     await page.keyboard.press("Escape");
   });
 
@@ -209,25 +262,168 @@ async function member(page, name) {
     await video(page, (v) => { v.currentTime = 56; });
     await page.waitForSelector(".toast:has-text('Marked Movie 605 as watched')", { timeout: 30000 });
   });
+
+  // Up next for someone with no Jellyfin at all: a library film left half
+  // way is on Home with its progress bar (Movie Night's own records).
+  await step("a film left part way is in Up next on Home, with its progress", async () => {
+    await play(page, 604);
+    await video(page, (v) => { v.currentTime = 30; });
+    await until(page, "at 30 s", async () => (await at(page)) >= 30 && !(await video(page, (v) => v.paused)), 30000);
+    await video(page, (v) => v.pause());
+    const stopped = page.waitForResponse((r) => r.url().endsWith("/api/v1/watch/report") && r.request().postData().includes('"stop"'));
+    stopped.catch(() => {});
+    await wake();
+    await page.locator(".pl-top .pl-btn[aria-label='Back']").click();
+    await stopped;
+    if (name === "phone") await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${BASE}/`, { waitUntil: "networkidle" });
+    const card = page.locator('section.row a.lcard[data-key="movie:604"]');
+    await card.waitFor({ timeout: 10000 });
+    const row = await card.evaluate((el) => el.closest("section.row").querySelector(".row-title").textContent);
+    expect(row === "Up next", `the card is in "${row}"`);
+    const bar = await card.locator(".bar i").evaluate((el) => parseFloat(el.style.width));
+    expect(bar >= 40 && bar <= 60, `progress bar at ${bar} %`);
+    if (SHOTS) {
+      await card.evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await page.screenshot({ path: `${SHOTS}/${name}-up-next.png` });
+    }
+    if (name === "phone") await page.setViewportSize(devices["Pixel 7"].viewport);
+  });
+
+  // A resume of a remuxed film: the media service's playlist lists every
+  // segment as 6 s, but a remux cuts at the file's keyframes (every 4 s
+  // here), so the first segment read starts away from where the playlist
+  // says and hls.js plays every frame that far from its own time. The
+  // subtitles must follow the picture: the line drawn is the one at the
+  // frame's own time. That time is read here from the first segment
+  // itself (its first decode time), not from the player.
+  await step("after a resume the subtitles keep to the picture", async () => {
+    const first = page.waitForResponse((r) => /\/hls\/\d+\.m4s$/.test(r.url()) && r.status() === 200, { timeout: 30000 });
+    const init = page.waitForResponse((r) => /\/hls\/init\.mp4$/.test(r.url()) && r.status() === 200, { timeout: 30000 });
+    first.catch(() => {}); init.catch(() => {});
+    await page.goto(`${BASE}/title/movie/604`, { waitUntil: "networkidle" });
+    await page.locator(".d-primary .btn-play").click();
+    await page.locator(".pl-resume button", { hasText: /Resume from 0:3/ }).click();
+    const seg = await first;
+    const n = Number(seg.url().match(/\/hls\/(\d+)\.m4s$/)[1]);
+    const ts = mdhdTimescale(await (await init).body());
+    const shift = tfdt(await seg.body()) / ts - n * 6;
+    expect(Math.abs(shift) > 0.5, `segment ${n} starts where the playlist says (shift ${shift.toFixed(3)} s): nothing to check`);
+    await until(page, "playing", async () => !(await video(page, (v) => v.paused)) && (await at(page)) > 0, 30000);
+    await pick(page, "Subtitles", "English");
+    await page.keyboard.press("Escape");
+    // Paused where the picture shows 31.5 s of the file, then 45.5 s after a
+    // pause and a seek: "Line 31", then "Line 45" (the page's clock would say
+    // another second by the shift).
+    for (const fileAt of [31.5, 45.5]) {
+      await video(page, (v, t) => { v.pause(); v.currentTime = t; }, fileAt - shift);
+      await page.waitForTimeout(1500);
+      const text = await page.locator(".pl-cue").first().innerText({ timeout: 8000 });
+      expect(text.trim() === `Line ${Math.floor(fileAt)}`, `at ${fileAt} s of the file (page ${(fileAt - shift).toFixed(2)} s, shift ${shift.toFixed(3)} s) the line is "${text}"`);
+    }
+    await wake();
+    await page.locator(".pl-top .pl-btn[aria-label='Back']").click();
+    await page.waitForSelector(".d-primary .btn-play", { timeout: 10000 });
+  });
+
+  // The Quality menu: 480p mid-film restarts the stream from the same
+  // second as a transcode whose pictures are 854x480, and the pick is kept
+  // for this browser's next play; Original takes it back.
+  await step("a lower quality mid-film carries on from the same second, smaller", async () => {
+    const w = await play(page, 606);
+    expect(w.mode === "hls" && w.quality === "" && w.qualities.map((q) => q.id).join() === "480p",
+      `mode ${w.mode} quality ${w.quality} offered ${JSON.stringify(w.qualities)}`);
+    await until(page, "the original size", async () => (await video(page, (v) => v.videoHeight)) === 720, 20000);
+    await video(page, (v) => { v.currentTime = 20; });
+    await until(page, "at 20 s", async () => (await at(page)) >= 20.5 && !(await video(page, (v) => v.paused)), 30000);
+    if (SHOTS) {
+      // The menu at the two widths asked for: a desktop popover at 1280
+      // and a phone's sheet at 390.
+      if (name === "phone") await page.setViewportSize({ width: 390, height: 844 });
+      await wake();
+      await page.locator(`.pl-btn[aria-label="Settings"]`).click();
+      await page.waitForSelector(".pl-mh:has-text('Quality')");
+      await page.screenshot({ path: `${SHOTS}/${name}-quality-menu.png` });
+      await page.keyboard.press("Escape");
+    }
+    const from = await at(page);
+    const mark = reqs.length;
+    const answer = page.waitForResponse((r) => r.url().endsWith("/title/movie/606/watch"));
+    await pick(page, "Settings", "480p");
+    const w2 = await (await answer).json();
+    expect(w2.quality === "480p" && w2.play_id === w.play_id && w2.ticket !== w.ticket, `switch ${JSON.stringify(w2).slice(0, 200)}`);
+    await until(page, "playing at 480p", async () => !(await video(page, (v) => v.paused)) &&
+      (await video(page, (v) => v.videoHeight)) === 480 && (await video(page, (v) => v.videoWidth)) === 854, 40000);
+    const now = await at(page);
+    expect(now >= from - 0.5 && now < from + 15, `went on at ${now}, was at ${from}`);
+    // The pictures come from the new stream's own segments (its ticket).
+    expect(reqs.slice(mark).some((u) => /\/hls\/\d+\.m4s$/.test(u) && u.includes(`/${w2.ticket}/`)), "no segment of the new stream");
+    if (SHOTS) {
+      // The menu stays open after a pick; it is opened only if not.
+      await wake();
+      if (!(await page.locator(".pl-menu").isVisible())) await page.locator(`.pl-btn[aria-label="Settings"]`).click();
+      await page.screenshot({ path: `${SHOTS}/${name}-quality-480p.png` });
+      await page.keyboard.press("Escape");
+      if (name === "phone") await page.setViewportSize(devices["Pixel 7"].viewport);
+    }
+    expect(await page.evaluate(() => localStorage.getItem("mn:quality")) === '"480p"', "the pick is not kept");
+    // The next play of the film starts at the kept quality.
+    await video(page, (v) => v.pause());
+    await wake();
+    await page.locator(".pl-top .pl-btn[aria-label='Back']").click();
+    const again = await play(page, 606);
+    expect(again.quality === "480p", `the next play is at ${again.quality || "Original"}`);
+    const back = page.waitForResponse((r) => r.url().endsWith("/title/movie/606/watch"));
+    await pick(page, "Settings", "Original");
+    expect((await (await back).json()).quality === "", "Original was not taken");
+    await until(page, "the original size again", async () => (await video(page, (v) => v.videoHeight)) === 720, 40000);
+    expect(await page.evaluate(() => localStorage.getItem("mn:quality")) === null, "Original is still a kept pick");
+    await page.keyboard.press("Escape");
+  });
+
+  if (DIRECT) {
+    await step("no library bytes went through the API", async () => {
+      const through = reqs.filter((u) => u.startsWith(`${SITE}/api/v1/stream/`));
+      expect(through.length === 0, `${through.length} through the API, e.g. ${through[0]}`);
+      expect(reqs.some((u) => u.startsWith(streamPrefix())), "nothing from the media service");
+    });
+  }
 }
 
 async function browserRun(name, device) {
   console.log(`${name}:`);
   const browser = await chromium.launch();
-  const ctx = await browser.newContext({ ...device, extraHTTPHeaders: { "X-Dev-User": "owner" } });
+  // Signed in by the dev header on the site's own requests only: as
+  // extraHTTPHeaders it would go to the media service's origin too and
+  // make every stream request a preflight no real browser sends. The
+  // service worker is kept out, so every request passes the route.
+  const ctx = await browser.newContext({ ...device, serviceWorkers: "block" });
+  await ctx.route((u) => u.origin === SITE, (route) => route.continue({ headers: { ...route.request().headers(), ...SIGN_IN } }));
   const page = await ctx.newPage();
   current = page;
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
+  // A request the site's CSP or the media service's CORS refuses shows
+  // only as a console error: those fail the run.
+  const refused = [];
   // A failing stream request is printed: it is what explains a play that
   // doesn't start.
   page.on("response", (r) => {
-    if (r.status() >= 400 && r.url().includes("/api/v1/")) console.log(`       ${r.status()} ${r.request().method()} ${r.url().replace(/stream\/[^/]+/, "stream/…")}`);
+    if (r.status() >= 400 && (r.url().includes("/api/v1/") || r.url().includes("/stream/"))) {
+      console.log(`       ${r.status()} ${r.request().method()} ${r.url().replace(/stream\/[^/]+/, "stream/…")}`);
+    }
   });
-  page.on("console", (m) => { if (m.type() === "error") console.log(`       console: ${m.text().slice(0, 200)}`); });
+  page.on("console", (m) => {
+    if (m.type() !== "error") return;
+    // Tickets are long: shortened, so the reason after them shows.
+    const text = m.text().replace(/stream\/[^/]+/g, "stream/…").slice(0, 400);
+    console.log(`       console: ${text}`);
+    if (/Content Security Policy|CORS|Access-Control/i.test(text)) refused.push(text);
+  });
   await admin(page, ctx, name);
   await member(page, name);
   await step("no script errors", async () => { expect(errors.length === 0, errors.join(" | ")); });
+  await step("nothing refused by CSP or CORS", async () => { expect(refused.length === 0, refused.join(" | ")); });
   await browser.close();
 }
 

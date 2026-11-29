@@ -1,0 +1,263 @@
+# Movie Night for Android TV
+
+A native Android TV app for Movie Night: Jetpack Compose for TV (androidx.tv
+Material) for the screens and Media3 ExoPlayer for playback. It talks to the
+same Movie Night API as the phone app. Why it is its own app, and what it
+leaves to the phone, is in [docs/tv-design.md](../docs/tv-design.md).
+
+## What it does
+
+- Sign in by code (enter it on a phone under Profile → Sign in a TV, or on
+  the website's `/link` page, which the QR code opens), or with a username
+  and password. The server address is typed once, and only an https://
+  one is taken. Sign out of this TV signs the token out on the server too
+  (`POST /api/v1/app/sign-out`), so it leaves the account's Signed-in
+  devices. The sign-in is never in a backup or a transfer to a new device.
+- "Who's watching?" with PINs.
+- Home: a spotlight on the focused title over rows of posters, the same rows
+  as the website's Home rows setting. Continue watching plays at once.
+- Search the way TV apps do it: an on-screen keyboard on the left (a to z,
+  0 to 9, space, delete, clear), the words above it and the results on the
+  right ("In your library", "Not in your library"), updating as you type.
+  The remote moves freely: Right (or Down at the bottom) from the keys goes
+  into the results, Left at a row's first card or Up on the first row comes
+  back to the key last used; there is no Search key to press. Back in the
+  results goes to the keys, Back on the keys to the drawer. A mic key uses
+  the TV's speech recognizer when it has one (hidden otherwise); a keyboard
+  key opens the TV's own keyboard on the words (Back hides it, Right then
+  reaches the results); a hardware keyboard types from anywhere on the page.
+- Movies and Shows (sort and genre, a grid that loads as you go),
+  My lists (Watchlist, Favorites, Your ratings and the person's lists as
+  rows; a row's name or See all opens the whole collection as a grid),
+  Profile (switch profile, sign out, recently watched, your requests).
+- A title page with Resume or Play focused, Start over, Watchlist,
+  Favorite, Add to list (the person's own lists with a check on those that
+  have it, and New list), Request for a title no library has, a show's
+  seasons and episodes, More like this.
+- Back to a page lands where you left it: Home, Search, Movies, Shows, My
+  lists, Profile and the title page keep the row, the card or button with
+  the focus and the scroll (and Search its words, its key or result and
+  the key last used, Movies and Shows their sort and genre, a show its
+  season).
+- The player: Movie Night's own stream (`POST /api/v1/title/{media}/{id}/watch`),
+  resuming where the last play stopped, with progress reports. Over the
+  picture, a translucent panel at the bottom: the title (and the episode's
+  number and name), its poster or still, badges for the picture (4K, 1080p,
+  HDR10, Dolby Vision, HLG), the sound (Dolby Digital 5.1, DTS, AAC 2.0...),
+  the subtitle's language and a changed speed, the clock and "Ends at", and
+  the seek bar with chapter marks and a preview of where a seek lands (its
+  time and chapter). Below it: back and forward 10 seconds, play/pause,
+  Subtitles, Audio, Chapters, Speed, Info and the next episode. Paused, the
+  picture dims under the panel, which adds the plot. Up (or the remote's
+  Info key) opens the info screen: plot, cast, and the file as it plays.
+  Everything fades in and out.
+- The remote: with the panel hidden, left and right jump 10 seconds, up
+  opens the info screen, OK or down bring the panel; on the seek bar, left
+  and right move the preview (faster while held) and OK or a moment's pause
+  seeks there. Back closes a menu or the info screen, hides the panel, then
+  leaves. The TV's media session handles media keys and the Assistant.
+- Subtitles: the file's tracks, subtitles found online, and Download
+  subtitles, as on the website: the profile's language (or another), the
+  results best first (Match, HI and MT marked), machine-translated ones only
+  on request; a pick shows at once while the film plays on, and is kept for
+  the household; a bin removes one. The delay moves the lines by a tenth of a
+  second, saved on the server for a subtitle found online (every device gets
+  it) and on the TV per title for the file's own. The title's next play
+  starts with the last pick (`PUT .../subtitle-choice`).
+
+- Up next: at an episode's credits (the server's credits mark), or 30 s
+  before its end, a card with the next episode's still, name and SxxEyy
+  counts down 10 s and plays it (across seasons too) in the same audio
+  language; Play now and Cancel (or Back). Leaving at the credits records
+  the episode as watched. Nothing at the end of a film or a show's last
+  episode in the library.
+- Coming back where it was left: the Home button pauses the film; back in
+  the app, it is at the same second, paused, with the controls up. The
+  screens open (Home, a title, the player), what had the focus on each
+  (Home's row and card, a title's button, season or episode) and the
+  player's second, audio, subtitle and speed are saved (`ui/Saved.kt`), so
+  this also holds after Android has ended the app in the background. Saved
+  screens older than 24 hours, from another sign-in or another profile
+  start on Home instead; coming back into a title or the player skips
+  "Who's watching?".
+
+- Crash reports, as the phone app sends them: to the Movie Night server
+  (`POST /api/v1/errors/app`), which forwards them to the collector with
+  its own key, when the server says it takes them (`GET
+  /api/v1/auth/methods`). A crash is written down as it happens and sent on
+  the next start (`crash/`): the exception, its stack and the versions,
+  never the person, a token or an address's query.
+
+The device token goes only to the server's own API (`<server>/api/...`):
+the player's stream, segments and subtitle files are fetched without it,
+since their links carry a ticket of their own and may be on another host.
+
+The app tells the server which codecs this TV decodes or passes through to a
+receiver (`player/Caps.kt`), so the server sends the file as it is when the
+TV can play it and converts only what it can't.
+
+Two timing rules keep subtitles on the picture (`player/HlsTimeline.kt`,
+`player/Subtitles.kt`):
+
+- The media service's HLS is read on the file's own clock. Its playlist
+  lists every segment as 6 seconds, but a remux cuts at the file's own
+  keyframes, so a segment can begin a few seconds from where the playlist
+  says. Media3 would place the first segment it reads (at a start, a resume,
+  or a seek outside what it holds, which includes every jump back) at the
+  playlist's time and shift picture and sound by the difference while the
+  subtitles kept the file's time. The segments carry the file's own
+  timestamps, so the player keeps them.
+- Text subtitles are drawn by the player itself: the file is fetched and
+  parsed once (Media3's WebVTT, ASS and SubRip parsers), and the lines on
+  screen are chosen from the player's position every 40 ms, with the delay.
+
+## Layout
+
+```
+app/src/main/java/com/example/movienight/tv/
+  MainActivity.kt, MovieNightApp.kt   the activity, links, image loading
+  api/                                the API client, session, models
+  player/                             PlaySession (watch API + Media3), the player screen, codec caps
+  ui/                                 the screens, the drawer, cards, theme, icons, saved screens
+                                      (Search.kt the search page, SearchKeys.kt its keyboard's keys and rules)
+  crash/                              crash reports (written at the crash, sent on the next start)
+```
+
+## Building
+
+The app has its own Gradle build (Gradle 8.14, Android Gradle Plugin 8.13,
+Kotlin 2.2, JDK 17, compile and target SDK 36, minimum SDK 26). Builds run
+on EAS as custom builds, from `mobile/`:
+
+```bash
+npx eas-cli@latest build -p android --profile tv-native-release     # signed APK (sideloading, /tv)
+npx eas-cli@latest build -p android --profile tv-native-production  # signed bundle for Google Play's Android TV track
+npx eas-cli@latest build -p android --profile tv-native-e2e         # test APK for the walkthrough
+npx eas-cli@latest build -p android --profile tv-native             # debug-signed APK, no test link
+```
+
+The release profiles (`mobile/.eas/build/tv-native-release.yml`) sign with
+the project's Android keystore on EAS, the upload key of the Play listing
+`com.example.movienight` that the phone app is signed with too, so a release
+APK installs over an earlier TV install of Movie Night and Play takes the
+bundle. The test profiles (`tv-native.yml`) sign with the debug key, which
+doesn't install over a signed install: uninstall that first.
+`tv-native-e2e` also accepts `movienight://e2e-signin?token=&server=`, which
+the walkthrough signs in with, and `movienight://e2e-crash`, a crash on
+purpose for the crash report check; other builds ignore both links.
+
+### Google Play
+
+One listing, two apps: the Expo phone app on the phone tracks, this app on
+the Android TV tracks (`tv:production`, `tv:beta`, `tv:internal`). Play
+serves a TV-track bundle only to TVs because its manifest requires
+`android.software.leanback` and doesn't need a touchscreen (and has the
+TV banner and the leanback launcher entry). Version codes are one count for
+the whole package across every track, so the TV app has its own range,
+well above the phone's:
+
+| | Version codes |
+|---|---|
+| Phone (Expo, EAS's remote count) | 1, 2, 3, ... (5 on production, 7 was the Expo TV bundle) |
+| This app | 1001 and up: `TV_VERSION_CODE` in `mobile/eas.json`, raised by hand for every release |
+
+Upload a finished bundle as a draft on the TV track with ops-ansible's
+`roles/app_mobile/files/play.py upload-eas com.example.movienight <build id> tv:production`;
+it is rolled out in Play Console.
+
+Gradle properties:
+
+| Property | Default | What it does |
+|---|---|---|
+| `tvApplicationId` | `com.example.movienight` | The package name |
+| `tvVersionCode` | `1` | The version code |
+| `e2e` | `false` | A test build (see above) |
+
+A release reads its keystore from `MN_TV_KEYSTORE`, `MN_TV_KEYSTORE_PASSWORD`,
+`MN_TV_KEY_ALIAS` and `MN_TV_KEY_PASSWORD` (the release build config sets
+them from EAS's credentials); without them it is signed with the debug key.
+
+## Testing
+
+`mobile/.maestro/tv/native.yaml` walks every screen by remote on an Android
+TV emulator (1920 x 1080) and plays a film: the position moves, OK pauses,
+play/pause plays again, the info screen opens and closes, the subtitle menu
+opens, Download subtitles finds subtitles and the best one shows at once,
+the delay moves +0.3 s, the subtitle is removed again, Back returns to the
+title. Then it presses Home mid-film, comes back (the same second, paused),
+presses Home again, ends the app's process (`killApp`, as Android does)
+and opens it, three times: the player is back at that second (within 2 s),
+paused, its picture on screen, and Back goes to the title page; and a card
+opened from Home has the focus again after Back (`native-return.yaml`).
+In a test build the line on screen is also read through a 30-second
+pause (it must stay the same), and the emulator's log (tag `mn-sync`) has
+every line with the position it was drawn at and, for HLS, each new
+reader's first frame time beside the playlist's.
+
+A cold return opens the stream playing nearly silent and pauses on the
+first frame Media3 draws (a seek after pausing would leave the picture
+black until Play). That frame is decoded from the keyframe before the saved
+second, so it can take a few seconds (about three on the emulator); the
+screen says Loading until it is drawn, then Paused, and the walk waits for
+Paused. The clock then shows the saved second; the picture is
+that second's frame because the media service starts a resume's run where
+it begins (`server/internal/media/engine`, `Segment`). Against a media
+service from before that change the picture is the file's next keyframe
+after the segment's playlist time (32.7 s for a return to 20.9 s in The
+Martian): the emulator's log line `mn-sync ... reader from init.mp4: first
+frame at` shows which, and must not be past the saved second.
+`native-cold-return.yaml` (flow=native-cold-return, a tv-native-e2e build)
+is that return alone: signed in, The Martian played from its start for
+about fifteen seconds, then `native-return.yaml`.
+
+The unit tests (`app/src/test`, run by every EAS build before it packs:
+`:app:testReleaseUnitTest`) cover the player's words and numbers, which
+subtitle lines show at a moment, the timestamp rule above, and which saved
+screens come back (`SavedNavTest`), and Search's keyboard: its layout, what
+each key types and where the D-pad goes from each key (`SearchKeysTest`).
+
+`mobile/.maestro/tv/native-search.yaml` walks Search by remote (part of the
+native walk, or on its own as flow=search): "martian" typed with the D-pad
+(`search-martian.yaml`), into the results and back to the key without a
+Search key, a result opened and Back to it, Back to the keys, a hardware
+keyboard's letter and delete, the TV's own keyboard opened and put away,
+the app ended in the background and opened again (the words and the card
+back), Back to the keys, the drawer, out. flow=search signs in as a
+temporary account of its own, whose device token is the EAS secret
+`MAESTRO_TV_SEARCH_ACCESS`:
+
+```bash
+cd mobile && npx eas-cli@latest workflow:run .eas/workflows/tv-walk-rerun.yml \
+  -F build_id=<tv-native-e2e build> -F flow=search
+```
+It runs on EAS against an existing build, as the screenshot user:
+
+```bash
+T=$(mktemp); mobile/scripts/test-session.sh > "$T"
+cd mobile && scripts/e2e.sh "$T" .eas/workflows/tv-walk-rerun.yml -F build_id=<id> -F flow=native
+scripts/test-session.sh --end; rm "$T"
+```
+
+`mobile/.maestro/tv/native-release.yaml` walks a release build the way a TV
+is set up: the address typed, the code entered by the flow as a phone would,
+"Who's watching?" and the PIN pad, then the same walk.
+`native-release-extras.yaml` (flow=native-release-extras; a walk on EAS stops
+at about 10 minutes, so the release walk is two) signs in the same way and
+goes through Favorite, Add to list, My lists, Up next at the end of an
+episode and a kid's requests (`native-lists.yaml`); it expects The Office
+S1E1 resumable near its end on the Grown-up profile. It needs a temporary
+test account with a second profile called Grown-up (PIN 1234), a third
+one called Kid (a kid's profile whose requests wait for a grown-up, no PIN) and the EAS
+secrets `MAESTRO_TV_USER` and `MAESTRO_TV_PASSWORD`; remove all three
+afterwards:
+
+```bash
+cd mobile && npx eas-cli@latest workflow:run .eas/workflows/tv-walk-rerun.yml \
+  -F build_id=<tv-native-release build> -F flow=native-release [-F device=tv_720p]
+```
+
+`mobile/.maestro/tv/crash.yaml` (flow=crash, a tv-native-e2e build) crashes
+the app on purpose and opens it again, which sends the report; the event
+("Test crash from the TV walk") then shows in the collector.
+
+The screenshots and the emulator's logcat are the job's artifacts.

@@ -61,6 +61,9 @@ export class TextSubs {
     this.layer = layer;
     this.cues = [];
     this.delay = 0;
+    // offset: the file's time minus the video element's (an HLS stream
+    // hls.js started away from the file's own clock; player.js setShift).
+    this.offset = 0;
     this.shown = "";
     this.native = null;
     this.loading = null;
@@ -94,10 +97,18 @@ export class TextSubs {
     this.render(true);
   }
 
-  // active is every cue on screen at time t: a cue shows from start+delay
-  // to end+delay (a positive delay shows subtitles later).
+  setOffset(o) {
+    if (o === this.offset) return;
+    this.offset = o;
+    this.syncNative();
+    this.render(true);
+  }
+
+  // active is every cue on screen at the video's time t: a cue shows from
+  // start+delay to end+delay on the file's clock (a positive delay shows
+  // subtitles later).
   active(t) {
-    const at = t - this.delay;
+    const at = t + this.offset - this.delay;
     return this.cues.filter((c) => c.start <= at && at < c.end);
   }
 
@@ -118,7 +129,7 @@ export class TextSubs {
     const t = this.native;
     while (t.cues && t.cues.length) t.removeCue(t.cues[0]);
     for (const c of this.cues) {
-      t.addCue(new VTTCue(c.start + this.delay, c.end + this.delay, c.text.replace(/<[^>]+>/g, "")));
+      t.addCue(new VTTCue(c.start - this.offset + this.delay, c.end - this.offset + this.delay, c.text.replace(/<[^>]+>/g, "")));
     }
   }
 

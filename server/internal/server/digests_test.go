@@ -84,7 +84,7 @@ func TestAYearInReviewIsMadeOnRequestAndShownUnderItsOwnPolicy(t *testing.T) {
 	page := alice.Do(t, "GET", "/api/v1/me/digests/"+itoa(d.ID)+"/html", nil)
 	if page.StatusCode != 200 || !strings.Contains(page.Body, "Your year in review") ||
 		!strings.HasPrefix(page.Header.Get("Content-Type"), "text/html") ||
-		!strings.Contains(page.Header.Get("Content-Security-Policy"), "img-src https://image.tmdb.org") {
+		!strings.Contains(page.Header.Get("Content-Security-Policy"), "img-src http://mn.test https://image.tmdb.org;") {
 		t.Fatalf("%d %v", page.StatusCode, page.Header)
 	}
 	if kind := digestField(t, s, d.ID, "kind"); kind != "year" {

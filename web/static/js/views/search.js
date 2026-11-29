@@ -1,6 +1,7 @@
 // Search: your library and every rated title on TMDB (by meaning and
 // keywords, typo-tolerant), whichever holds the best match first, with a
-// Request button right on the row; then people.
+// Request button right on the row; then people, or people first when the
+// search names a person ("Seth Rogen": people_first).
 import { get } from "../api.js";
 import { primaryButton } from "../actions.js";
 import { setQuery } from "../nav.js";
@@ -87,19 +88,20 @@ export default async function render(root, { query }) {
       run(q, page + 1);
     } }, "Show more") : null;
     const out = [];
-    if (res.corrected) out.push(h("p.soft", { style: { margin: "4px 0 0" } }, "Showing results for ", h("b", res.corrected)));
+    if (res.corrected) out.push(h("p.soft.corrected", "Showing results for ", h("b", res.corrected)));
     const lib = res.library.length ? [h("div.section-label", "In your library"),
       h("div.grid", res.library.map((c) => posterCard(c, { onclick: () => saveRecent(q) }))), moreBtn("library")] : [];
     const others = res.tmdb.length ? [h("div.section-label", res.library.length ? "Not in your library" : "Results"),
       h("div.rows", res.tmdb.map(resultRow)), moreBtn("tmdb")] : [];
-    // The section holding the best match goes first.
+    const people = res.people.length ? [h("div.section-label", "People"),
+      h("div.people", res.people.map((p) => h("a.person", { href: `/person/${p.id}`, onclick: () => saveRecent(q) },
+        h("div.ph", p.photo ? h("img", { src: img(p.photo, "w185"), alt: "", loading: "lazy" }) : initials(p.name)),
+        h("b", p.name), p.known_for ? h("span", p.known_for) : null))), moreBtn("people")] : [];
+    // The section holding the best match goes first; people lead when the
+    // search names one of them.
+    if (res.people_first) out.push(...people);
     out.push(...(res.first === "tmdb" ? [...others, ...lib] : [...lib, ...others]));
-    if (res.people.length) {
-      out.push(h("div.section-label", "People"),
-        h("div.people", res.people.map((p) => h("a.person", { href: `/person/${p.id}`, onclick: () => saveRecent(q) },
-          h("div.ph", p.photo ? h("img", { src: img(p.photo, "w185"), alt: "", loading: "lazy" }) : initials(p.name)),
-          h("b", p.name), p.known_for ? h("span", p.known_for) : null))), moreBtn("people"));
-    }
+    if (!res.people_first) out.push(...people);
     if (res.note) out.push(h("p.soft.row-note", res.note));
     if (!out.length && !res.ai) out.push(h("div.empty", h("b", "Nothing found"), "Try other words, or describe the story."));
     if (page > 1) {

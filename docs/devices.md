@@ -1,23 +1,65 @@
-# Phone app and Kodi
+# Apps, Android TV and Kodi
 
-## iPhone and Android
+| Device | App | Code |
+|---|---|---|
+| iPhone and iPad | Native, SwiftUI, played with AVPlayer | [`ios/`](https://github.com/ifedan-ed/movienight/tree/main/ios) |
+| Android phones | Expo (React Native), played with mpv | [`mobile/`](https://github.com/ifedan-ed/movienight/tree/main/mobile) |
+| Android TV | Native, Kotlin with Compose for TV, played with Media3 | [`tv-android/`](https://github.com/ifedan-ed/movienight/tree/main/tv-android) |
+| Kodi | An add-on that reports what you watch | [`kodi/`](https://github.com/ifedan-ed/movienight/tree/main/kodi) |
 
-The app is in [`mobile/`](https://github.com/ifedan-ed/movienight/tree/main/mobile) (Expo, React Native). It has Home, Search, Discover, Lists, title and season pages, Play with "Finished it?", and Profile, and it keeps working offline: changes wait on the phone until your server has them.
+All of them talk only to your Movie Night server. Profile → Signed-in devices lists every phone and TV of the account and signs any of them out; an app's own Sign out also signs its token out on the server. A phone or TV sign-in ends after 90 days unused, or a year after it was made. Every app shows "Who's watching?" with the PIN pad on an account with more than one profile ([Profiles](profiles.md)).
 
-Signing in: type your Movie Night address on the first screen. Where the server has password sign-in on, the app shows username and password fields; otherwise, or with the browser button under them, your sign-in page opens in a private sheet, and after you sign in you confirm "Sign in the app?" and you're back in the app. Profile → Signed-in devices lists every phone and TV and signs any of them out. A phone's sign-in ends after 90 days unused, or a year after it was made. More in [Sign-in](sign-in.md#in-the-phone-app).
+The apps report the device's time zone to your server when they start and when they come back to the front, so your days, "this year" and digest weeks follow where you are. To keep another zone whatever your devices are set to, pick it in Profile → Time zone; "Automatic (this device)" there follows the device again.
 
-The app reports the phone's time zone to your server when it starts and when it comes back to the front, so your days, "this year" and digest weeks follow where you are. To keep another zone whatever your devices are set to, pick it in Profile → Time zone (on the phone or the website); "Automatic (this device)" there follows the device again.
+## iPhone and iPad
 
-Building it yourself (an [Expo](https://expo.dev) account; for iPhone, an Apple Developer account):
+- Sign in with a username and password, through your sign-in page in a private sheet, or with a code approved on another device.
+- Home, Search (titles, people, a described plot), Discover, title and season pages, people, lists, Watchlist, Favorites and Ratings.
+- Requests for a film, a season or single episodes, followed to Available; Asked by a kid, answered with Request it or Say no.
+- The player: exact seeks, audio and subtitle tracks, subtitle delay, Download subtitles, chapters, Skip intro and credits, picture in picture, AirPlay, and Up next at the end of an episode.
+- Notifications, sent by your server straight to Apple: a request ready to watch, a new episode of a show you watch, a kid asking for a title, and a TV asking to sign in. Each kind can be switched off per profile in Profile → Notifications.
+- Offline: answers are kept for a week, and changes wait on the phone until your server has them.
+
+Building it yourself needs an Apple Developer account. On a Mac, run `ios/scripts/xcodegen.sh`, open `ios/MovieNight.xcodeproj`, and set your own team, bundle ID (`PRODUCT_BUNDLE_IDENTIFIER` in `ios/project.yml`) and host (`webcredentials:movies.example.com` in `ios/MovieNight/MovieNight.entitlements`). For notifications, make an APNs key for your team and put it in the server's `APNS_*` settings, with your bundle ID as `APNS_TOPIC` ([configuration](configuration.md#notifications)). For password autofill, put your team ID and bundle ID in `APPLE_APP_ID` (`ABCDE12345.com.example.movienight`). Details: [ios/README.md](https://github.com/ifedan-ed/movienight/blob/main/ios/README.md).
+
+## Android phones
+
+- Home, Search, Discover, lists, title and season pages, requests, and Profile.
+- Play in the app's own player (mpv, on Android 8 and later; older phones play on the website), with Download subtitles.
+- Offline: changes wait on the phone until your server has them.
+
+Signing in: type your Movie Night address on the first screen. Where the server has password sign-in on, the app shows username and password fields; otherwise, or with the browser button under them, your sign-in page opens, and after you sign in you confirm "Sign in the app?" and you're back in the app. More in [Sign-in](sign-in.md#in-the-phone-app).
+
+Building it yourself (an [Expo](https://expo.dev) account):
 
 ```sh
 cd mobile
 npm install
 npx eas-cli@latest build -p android --profile preview   # an APK you can install directly
-npx eas-cli@latest build -p ios                           # then TestFlight / App Store
 ```
 
-Set your own bundle ID (`ios.bundleIdentifier`, `android.package`) in `mobile/app.json` first, and your own host in `ios.associatedDomains` (`webcredentials:movies.example.com`). For iPhone password autofill, put your team id and bundle id in the server's `APPLE_APP_ID` (`ABCDE12345.com.example.movienight`). Details: [mobile/README.md](https://github.com/ifedan-ed/movienight/blob/main/mobile/README.md).
+Set your own package (`android.package`) in `mobile/app.json` first. Details: [mobile/README.md](https://github.com/ifedan-ed/movienight/blob/main/mobile/README.md).
+
+## Android TV
+
+- Sign in with a code, as with Jellyfin's Quick Connect, or with a username and password.
+- Home with a spotlight on the focused title over rows of posters, Movies and Shows, My lists, and Profile.
+- Search with its own on-screen keyboard. The D-pad moves between the keys and the results as you type, and Back works without pressing search.
+- Back returns where you were: each row keeps its place, and the player resumes at the same second, even after Android has closed the app.
+- Favourites, Watchlist and your own lists.
+- Requests for a film, a whole season or single episodes.
+- The player: audio and subtitle tracks, Download subtitles, subtitle delay, chapters, speed, an info screen, and Up next at the end of an episode.
+
+Signing in: the first time, the TV asks for your Movie Night address (https only). It then shows a code, like `ABCD-2345`, and a QR code. Scan the QR code with a phone signed in to the website and press Sign in, or type the code on the website at `/link` (Profile → Sign in a TV) or in a phone app (Profile → Sign in a TV). The TV signs in to that account a few seconds later. A code lasts 5 minutes and works once; the TV shows a new one by itself.
+
+Building it yourself (JDK 17 and the Android SDK):
+
+```sh
+cd tv-android
+./gradlew assembleRelease -PtvApplicationId=com.example.movienight.tv
+```
+
+Without the `MN_TV_KEYSTORE`, `MN_TV_KEYSTORE_PASSWORD`, `MN_TV_KEY_ALIAS` and `MN_TV_KEY_PASSWORD` environment variables the APK is signed with the debug key. Install it on the TV with `adb install`. Details: [tv-android/README.md](https://github.com/ifedan-ed/movienight/blob/main/tv-android/README.md).
 
 ## Kodi
 

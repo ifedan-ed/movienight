@@ -1,4 +1,5 @@
-// Subtitles found online, in the player's subtitle menu ("Search online").
+// Subtitles found online, in the player's subtitle menu ("Download
+// subtitles", as Kodi names it).
 // The server asks the subtitle sites the install has set up, ranks what
 // they offer for the file playing, and keeps the one picked as a track of
 // that file for everyone in the household (internal/subtitles).
@@ -20,43 +21,43 @@ export class OnlineSubs {
   constructor(player) {
     this.p = player;
     this.tracks = [];
-    this.enabled = false;
     this.lang = null;
     this.languages = [];
     this.found = null;     // the last search's answer
     this.machine = false;  // machine-translated results shown
     this.busy = false;
+    this.sync(player.info);
   }
+
+  // enabled: a subtitle source is set up, so the menu offers Download
+  // subtitles (the watch answer says).
+  get enabled() { return !!this.p.info.subtitle_search; }
 
   base() { return `/api/v1/title/${this.p.media}/${this.p.tmdbId}/subtitles`; }
 
-  // load reads the languages (once) and the file's stored tracks. A failure
-  // costs only this menu: the film plays on with its own tracks.
-  async load() {
-    try {
-      const [langs, list] = await Promise.all([
-        this.languages.length ? null : get("/api/v1/subtitles/languages", { ttl: 3_600_000 }),
-        get(`${this.base()}?ticket=${encodeURIComponent(this.p.info.ticket)}`, { fresh: true }),
-      ]);
-      if (langs) {
-        this.enabled = langs.enabled;
-        this.languages = langs.languages;
-        this.lang ||= langs.default;
-      }
-      this.tracks = list.tracks.map((t) => this.asTrack(t));
-    } catch {
-      this.tracks = [];
-    }
-    this.merge(this.p.info);
+  // sync takes the stored tracks from a watch answer (every answer lists
+  // them, so the player never waits for a second call before it starts)
+  // and puts them after the file's own.
+  sync(info) {
+    this.tracks = (info.online_subtitles || []).map((t) => this.asTrack(t));
+    this.merge(info);
+  }
+
+  // languages reads the search's languages once, when Download subtitles
+  // is first opened. A failure shows as a note in the panel.
+  async loadLanguages() {
+    if (this.languages.length) return;
+    const langs = await get("/api/v1/subtitles/languages", { ttl: 3_600_000 });
+    this.languages = langs.languages;
+    this.lang ||= langs.default;
   }
 
   asTrack(t) {
-    return { index: `o${t.id}`, label: t.label, language: t.language, kind: t.kind, url: t.url,
+    return { index: `o${t.id}`, label: t.label, language: t.language, kind: t.kind, url: t.url, hearing_impaired: t.hearing_impaired,
       online: { id: t.id, delay: t.delay_s, canRemove: t.can_remove, release: t.release, hi: t.hearing_impaired } };
   }
 
-  // merge puts the stored tracks after the file's own in a fresh watch
-  // answer (another audio track or a new ticket starts a new one).
+  // merge puts the stored tracks after the file's own in a watch answer.
   merge(info) {
     info.subtitles = [...info.subtitles.filter((s) => !isOnline(s)), ...this.tracks];
   }
@@ -74,6 +75,20 @@ export class OnlineSubs {
   }
 
   // ------------------------------------------------------------- the panel
+
+  // open shows the panel, searching at once the first time.
+  async open() {
+    this.p.menu("online", this.p.menuAnchor);
+    if (this.found || this.busy) return;
+    try {
+      await this.loadLanguages();
+    } catch (e) {
+      this.found = { results: [], hidden: 0, notes: [e.message] };
+      this.repaint();
+      return;
+    }
+    this.search();
+  }
 
   async search() {
     this.busy = true;
@@ -103,7 +118,7 @@ export class OnlineSubs {
       this.merge(this.p.info);
       this.busy = false;
       this.p.closeMenu();
-      await this.p.chooseSub(t.index);
+      await this.p.chooseSub(t.index, { remember: true });
       this.p.osd(t.label);
     } catch (e) {
       this.busy = false;
@@ -144,13 +159,14 @@ export class OnlineSubs {
         h("span", h("b", r.release.split("\n")[0] || r.source_label), h("small", meta)),
         r.hash_match ? h("em.pl-tag.match", "Match") : null,
         r.hearing_impaired ? h("em.pl-tag", { title: "Hearing impaired" }, "HI") : null,
-        r.machine_translated ? h("em.pl-tag", { title: "Machine translated" }, "MT") : null);
+        r.machine_translated ? h("em.pl-tag", { title: "Machine translated" }, "MT") : null,
+        icon("download"));
     });
     return [
       h("div.pl-mhrow",
         h("button.pl-back", { type: "button", "aria-label": "Back to subtitles", onclick: () => this.p.menu("subs", this.p.menuAnchor) }, icon("left")),
-        h("div.pl-mh", "Search online")),
-      h("div.pl-lang", select),
+        h("div.pl-mh", "Download subtitles")),
+      this.languages.length ? h("div.pl-lang", select) : null,
       this.busy ? h("div.pl-searching", h("div.spin")) : null,
       f ? f.notes.map((n) => h("p.pl-note", n)) : null,
       f && !this.busy && !f.results.length ? h("p.pl-note", "Nothing found") : null,

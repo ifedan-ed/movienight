@@ -8,7 +8,8 @@ This guide takes you from an empty server to Movie Night running at your own add
 - A domain name pointing at the server, and a reverse proxy for TLS (Caddy, nginx, Traefik...).
 - Your films and shows in a folder on the server, or on another machine (step 5). Jellyfin is optional: Movie Night plays the files itself.
 - A free TMDB API key: <https://www.themoviedb.org/settings/api>.
-- Optional: Seerr (requests), MDBList (lists and outside scores), an OpenAI-compatible AI endpoint (AI rows and search guesses) and SMTP (digest emails).
+- About 30 GB of disk for TMDB's posters and backdrops, which Movie Night keeps and serves itself, filling them in over the first couple of days (at most `IMAGE_STORE_MAX_GB`, 50 GB by default).
+- Optional: Radarr and Sonarr (requests), MDBList (lists and outside scores), an OpenAI-compatible AI endpoint (AI rows and search guesses) and SMTP (digest emails).
 
 ## 1. Get the code and settings
 
@@ -91,7 +92,7 @@ Each command asks for the password twice. Open your address and sign in. People 
 
 ## 5. Media libraries
 
-`MEDIA_FOLDER` is mounted read-only into the `media` container as `/media`. Sign in as the owner, open Profile → Libraries and add a library: a name, films or shows, and its folders as the container sees them, such as `/media/Films`. A library can have several folders. The scan starts at once, runs again every 30 minutes, and Scan now runs it whenever you like. Only new and changed files are read again; a file that is gone leaves the library.
+`MEDIA_FOLDER` is mounted read-only into the `media` container as `/media`. Sign in as the owner, open Profile → Libraries and add a library: a name, films or shows, and its folders as the container sees them, such as `/media/Films`. A library can have several folders. The scan starts at once, runs again every 30 minutes and within a minute or so of Radarr or Sonarr importing a file, and Scan now runs it whenever you like. Only new and changed files are read again; a file that is gone leaves the library.
 
 Name files the way Radarr, Sonarr, Plex or Jellyfin do and they match on their own:
 
@@ -105,9 +106,11 @@ A TMDB, IMDb or TVDB id in a folder or file name (`[tmdbid-949]`, `{imdb-tt01132
 
 Every film or episode plays in the browser with Play here, in the cheapest way the browser allows: the file as it is, the picture copied into HLS when only the container doesn't suit (an MKV, cheap), or converted to H.264 when the browser can't decode the picture (HEVC in Chrome, for example). `MEDIA_MAX_TRANSCODES` caps how many films convert at once (2).
 
+The player's Quality choice (1080p at 8 Mbps, 720p at 4 Mbps, 480p at 1.5 Mbps) converts the film to that size and bitrate as it plays, to save data on a phone. Each such play is a conversion and counts towards `MEDIA_MAX_TRANSCODES`. When none is free, a change of quality is refused with a message and the film plays on as it was; a play started with a lower quality kept on that device plays at the file's own quality and says so.
+
 ### The media service on another machine
 
-The media service can run on the machine that holds the files, with the rest of Movie Night elsewhere. Only Movie Night's api and worker talk to it, so it needs no database and no other settings.
+The media service can run on the machine that holds the files, with the rest of Movie Night elsewhere. Only Movie Night's api and worker call it, so it needs no database and no other settings; browsers get the video through Movie Night, or straight from that machine (below).
 
 On the machine with the files, copy `docker-compose.media-host.yml` from the repository and the server image (`docker save movienight-server:latest | ssh files docker load`, or build it there with `docker build -f server/Dockerfile -t movienight-server:latest .`). Next to the compose file, write a `.env` with three lines:
 
@@ -127,6 +130,28 @@ On the Movie Night machine, in `.env`:
 
 Keep port 8100 on a private network or a VPN such as Tailscale: the secret guards every call, but the traffic is plain HTTP. Library folders are written as the media machine's container sees them, under `/media`.
 
+#### Video straight from the media machine
+
+As set up above, every film travels from the media machine to Movie Night and on to the browser. With a public address for the media machine, the browser fetches the video from it directly, and Movie Night's own connection carries only the website. Movie Night still decides who may play what: each play's link is signed and lasts six hours, and the media service checks it before it sends a byte. Plays from Jellyfin are unchanged.
+
+On the media machine:
+
+- add `MEDIA_ALLOWED_ORIGIN=https://movies.example.com` (Movie Night's `PUBLIC_URL`) to the `.env` next to `docker-compose.media-host.yml`, and run `docker compose -f docker-compose.media-host.yml up -d` again;
+- put a reverse proxy with TLS in front of it, on a public name such as `media.example.com`, that passes on `/stream/` and nothing else. Everything outside `/stream/` is the api's side of the media service. With Caddy:
+
+```
+media.example.com {
+	handle /stream/* {
+		reverse_proxy 100.64.0.7:8100
+	}
+	handle {
+		respond 404
+	}
+}
+```
+
+On the Movie Night machine, set `MEDIA_PUBLIC_URL=https://media.example.com` in `.env` and run `docker compose up -d`. `MEDIA_URL` stays the private address: scans and the api's other calls keep going over it. To go back, empty `MEDIA_PUBLIC_URL`; plays already running finish where they started.
+
 ### Hardware encoding
 
 Without a GPU, conversions run on the CPU with x264's `veryfast` preset, and 4K is converted to 1080p. With a GPU, pass its device into the `media` container and say which encoder to use:
@@ -141,18 +166,19 @@ The container's user must be allowed to use the device: add `group_add` with the
 
 ## 6. Jellyfin (optional)
 
-Set `JELLYFIN_BASE_URL`, `JELLYFIN_PUBLIC_URL`, `JELLYFIN_API_KEY` and `JELLYFIN_USER_ID` (a user who sees every library) to add Jellyfin as a second source. Its library syncs as soon as the worker starts and then every 30 minutes. Each person links their own Jellyfin account in Profile → Jellyfin, and from then on their plays come into their history. A title in both plays from the media library. See [Jellyfin and players](jellyfin.md) for instant plays and the plugin.
+Set `JELLYFIN_BASE_URL`, `JELLYFIN_PUBLIC_URL`, `JELLYFIN_API_KEY` and `JELLYFIN_USER_ID` (a user who sees every library) to add Jellyfin as a second source. Its library syncs as soon as the worker starts, then every 30 minutes, and after Radarr or Sonarr imports a file. Each person links their own Jellyfin account in Profile → Jellyfin, and from then on their plays come into their history. A title in both plays from the media library. See [Jellyfin and players](jellyfin.md) for instant plays and the plugin.
 
 ## 7. Everything else (optional)
 
 | Feature | Settings |
 |---|---|
-| Requests | `SEERR_BASE_URL`, `SEERR_API_KEY` |
+| Requests | `RADARR_URL`, `RADARR_API_KEY`, `RADARR_ROOT_FOLDER`, `RADARR_QUALITY_PROFILE` and the same four for Sonarr (see [Requests](requests.md)) |
 | Lists and outside scores | `MDBLIST_API_KEY` |
 | Subtitles online, beyond Podnapisi and Addic7ed | `OPENSUBTITLES_API_KEY` (with `OPENSUBTITLES_USERNAME` and `OPENSUBTITLES_PASSWORD` for downloads), `SUBDL_API_KEY`, `SUBSOURCE_API_KEY`, `JIMAKU_API_KEY` |
 | AI rows, digest wording, plot search guesses | `LITELLM_BASE_URL`, `LITELLM_API_KEY`, `LITELLM_MODEL`, `SEARCH_AI_MODEL` (any OpenAI-compatible endpoint) |
 | Weekly digest and month-in-review emails | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` |
-| Password autofill in your own iPhone app build | `APPLE_APP_ID` (see [Phone app and Kodi](devices.md)) |
+| Password autofill in your own iPhone app build | `APPLE_APP_ID` (see [Apps and Kodi](devices.md#iphone-and-ipad)) |
+| Notifications in your own iPhone app build | `APNS_KEY_BASE64`, `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_TOPIC` (see [configuration](configuration.md#notifications)) |
 | Crash and error reports to GlitchTip or Sentry | `ERROR_REPORTS_SERVER_DSN`, `ERROR_REPORTS_WEB_DSN`, `ERROR_REPORTS_APP_DSN` (see below) |
 
 After changing `.env`, run `docker compose up -d` to apply it.
@@ -160,7 +186,7 @@ After changing `.env`, run `docker compose up -d` to apply it.
 ### Error reports
 
 Make three projects in GlitchTip or Sentry, one each for the server, the
-website and the phone app, and put their DSNs in the three settings. Leave
+website and the apps, and put their DSNs in the three settings. Leave
 out any you don't want. The website and the app send their reports to
 your Movie Night, which checks them, limits how many come in and forwards
 them. They never see a DSN, so nobody can read one from the code and fill
@@ -174,6 +200,6 @@ reports are filed under (`production` by default).
 
 ## Next steps
 
-- [Phone app and Kodi](devices.md)
+- [Apps and Kodi](devices.md)
 - [Backups and upgrades](operations.md)
 - [Limits and schedules](limits.md): what Movie Night does by itself, and when

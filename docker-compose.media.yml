@@ -2,7 +2,9 @@
 # libraries' scans and playback (ffmpeg) on the films and shows in
 # MEDIA_FOLDER, which it sees read-only at /media. Library folders are
 # written as /media/... in the website. Only api and worker reach it, with
-# MEDIA_SECRET.
+# MEDIA_SECRET, and browsers get its bytes through the api's stream proxy.
+# (Fetching them straight from the media service, MEDIA_PUBLIC_URL, is for
+# one on another machine: docker-compose.media-host.yml.)
 #
 # Used when .env lists it, as .env.example does:
 #   COMPOSE_FILE=docker-compose.yml:docker-compose.media.yml

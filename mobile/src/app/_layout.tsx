@@ -1,26 +1,23 @@
 import { useEffect, useRef, useState } from "react";
-import { AppState, Image, Text, View } from "react-native";
+import { AppState } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { createAsyncStoragePersister } from "@tanstack/query-async-storage-persister";
-import { QueryClient, useQueryClient } from "@tanstack/react-query";
+import { QueryClient } from "@tanstack/react-query";
 import { PersistQueryClientProvider } from "@tanstack/react-query-persist-client";
 import { DarkTheme, SplashScreen, Stack, ThemeProvider, usePathname } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
-import { Sheet } from "@/components/Sheet";
 import { SyncBar } from "@/components/SyncBar";
-import { Button, ToastHost, useToast } from "@/components/ui";
-import { api } from "@/lib/api";
+import { ToastHost } from "@/components/ui";
 import { signInMethods } from "@/lib/auth";
 import { resumeErrorReports, setErrorReports } from "@/lib/errorReports";
-import { holdBusy, isBusy } from "@/lib/busy";
+import { isBusy } from "@/lib/busy";
 import { isOnline, onOnlineChange } from "@/lib/net";
-import { flush, onSynced, send } from "@/lib/outbox";
+import { flush, onSynced } from "@/lib/outbox";
+import { resetProfileGate } from "@/lib/profiles";
 import { SessionProvider, useSession } from "@/lib/session";
-import { colors, img } from "@/lib/theme";
-import { getTitleState, setTitleState } from "@/lib/titleState";
-import type { PlaySessionOut } from "@/lib/types";
+import { colors } from "@/lib/theme";
 import { startOnLatestUpdate, updateOnReturn } from "@/lib/updates";
 
 const WEEK = 7 * 24 * 3600_000;
@@ -37,10 +34,12 @@ const queryClient = new QueryClient({
 
 const persister = createAsyncStoragePersister({ storage: AsyncStorage, key: "mn:cache", throttleTime: 1000 });
 
-// Signed out: the next person to sign in on this phone sees none of it.
+// Signed out: the next person to sign in on this phone sees none of it,
+// and "Who's watching?" asks again after their sign-in.
 function clearCache() {
   queryClient.clear();
   persister.removeClient();
+  resetProfileGate();
 }
 
 // Staying in step with the server: send what's waiting on the phone first,
@@ -78,8 +77,8 @@ function RootNavigator() {
   useEffect(() => { here.current = pathname; }, [pathname]);
   useEffect(() => updateOnReturn(() => TAB_PAGES.has(here.current) && !isBusy()), []);
   useEffect(() => { if (ready && current) SplashScreen.hide(); }, [ready, current]);
-  // Not until then: a link the app was opened with (a title, a play
-  // session) must meet the real sign-in state, not a passing "signed out".
+  // Not until then: a link the app was opened with (a title, a TV's code)
+  // must meet the real sign-in state, not a passing "signed out".
   if (!ready || !current) return null;
   const signedIn = !!token;
   return (
@@ -112,70 +111,6 @@ function ErrorReports() {
   return null;
 }
 
-/** Back from VLC / Infuse: "Finished it?" for the latest Play. */
-function FinishedPrompt() {
-  const { token } = useSession();
-  const toast = useToast();
-  const qc = useQueryClient();
-  const [s, setS] = useState<PlaySessionOut | null>(null);
-  const asked = useRef(new Set<string>());
-  // The server asks once, so from its answer until the person's answer is
-  // queued no update may restart the app (lib/busy).
-  const held = useRef<(() => void) | null>(null);
-  const letGo = () => { held.current?.(); held.current = null; };
-
-  useEffect(() => {
-    if (!token) return;
-    const check = async () => {
-      const release = holdBusy();
-      let kept = false;
-      try {
-        const res = await api.get<{ session: PlaySessionOut | null }>("/api/v1/play/open");
-        const open = res.session;
-        if (open && !asked.current.has(open.id)) {
-          asked.current.add(open.id);
-          held.current?.();
-          held.current = release;
-          kept = true;
-          setS(open);
-        }
-      } catch { /* ignore */ } finally {
-        if (!kept) release();
-      }
-    };
-    const sub = AppState.addEventListener("change", (state) => { if (state === "active") check(); });
-    check();
-    return () => sub.remove();
-  }, [token]);
-
-  if (!s) return null;
-  const answer = async (outcome: "watched" | "not_finished") => {
-    const current = s;
-    // This answer's own hold, let go once the answer is queued: by then a
-    // newer "Finished it?" may hold one of its own.
-    const mine = held.current;
-    held.current = null;
-    setS(null);
-    send("POST", `/api/v1/play/${current.id}/finish`, { outcome }).then(() => qc.invalidateQueries()).finally(() => mine?.());
-    if (outcome === "watched" && current.key) {
-      setTitleState(current.key, { watched: (getTitleState(current.key).watched || 0) + 1 });
-      toast(`Marked ${current.title} as watched`);
-    }
-  };
-  return (
-    <Sheet visible onClose={() => { setS(null); letGo(); }}>
-      <View style={{ alignItems: "center" }}>
-        {s.poster ? <Image source={{ uri: img(s.poster, "w185") }} style={{ width: 110, height: 165, borderRadius: 12, marginBottom: 14 }} /> : null}
-        <Text style={{ color: colors.text, fontSize: 22, fontWeight: "800" }}>Finished it?</Text>
-        <Text style={{ color: colors.text3, fontSize: 15, marginTop: 4, marginBottom: 16, textAlign: "center" }}>{s.title}</Text>
-      </View>
-      <Button kind="request" icon="check" label="Yes, mark as watched" onPress={() => answer("watched")} />
-      <View style={{ height: 8 }} />
-      <Button label="Not yet" onPress={() => answer("not_finished")} />
-    </Sheet>
-  );
-}
-
 export default function RootLayout() {
   return (
     <SafeAreaProvider>
@@ -187,7 +122,6 @@ export default function RootLayout() {
               <StatusBar style="light" />
               <ErrorReports />
               <RootNavigator />
-              <FinishedPrompt />
               <SyncBar />
             </ToastHost>
           </ThemeProvider>

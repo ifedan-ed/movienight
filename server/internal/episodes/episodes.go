@@ -107,7 +107,6 @@ func (s *Service) libraryUser(u store.User) string {
 // in the library. Jellyfin trouble leaves the season without library marks
 // (logged): the page still shows.
 func (s *Service) jellyfinEpisodes(ctx context.Context, u store.User, showID, season int) map[[2]int]clients.JSON {
-	out := map[[2]int]clients.JSON{}
 	show := int32(showID)
 	series, err := s.q.LibraryItemFor(ctx, store.LibraryItemForParams{MediaType: "tv", TmdbID: &show})
 	uid := s.libraryUser(u)
@@ -115,17 +114,37 @@ func (s *Service) jellyfinEpisodes(ctx context.Context, u store.User, showID, se
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			s.log.WarnContext(ctx, "library lookup failed", "err", err)
 		}
-		return out
+		return map[[2]int]clients.JSON{}
 	}
-	jf := s.clients.Jellyfin
-	items, err := cache.Cached(ctx, s.cache, fmt.Sprintf(cache.JellyfinPrefix+"eps:%s:%s:%d", uid, series, season),
+	out, err := JellyfinSeason(ctx, s.cache, s.clients.Jellyfin, series, uid, season)
+	if err != nil {
+		s.log.WarnContext(ctx, "Jellyfin episodes failed", "err", err)
+		return map[[2]int]clients.JSON{}
+	}
+	return out
+}
+
+// JellyfinSeason is (season, episode) -> Jellyfin episode item of one
+// season of a Jellyfin series, as the Jellyfin user uid sees it, kept
+// JellyfinEpisodesTTL in the shared cache (the season page, the Jellyfin
+// marks and the worker's Up next job read it alike). Episodes Jellyfin only
+// knows of (LocationType "Virtual": no file) are left out.
+func JellyfinSeason(ctx context.Context, c *cache.Cache, jf *clients.Jellyfin, series, uid string, season int) (map[[2]int]clients.JSON, error) {
+	items, err := cache.Cached(ctx, c, fmt.Sprintf(cache.JellyfinPrefix+"eps:%s:%s:%d", uid, series, season),
 		cache.Options{TTL: JellyfinEpisodesTTL}, func(ctx context.Context) ([]clients.JSON, error) {
 			return jf.Episodes(ctx, series, uid, season)
 		})
 	if err != nil {
-		s.log.WarnContext(ctx, "Jellyfin episodes failed", "err", err)
-		return out
+		return nil, err
 	}
+	return playableItems(items), nil
+}
+
+// playableItems is (season, episode) -> item of Jellyfin's episode items
+// that have a file: those it only knows of (LocationType "Virtual") are
+// left out.
+func playableItems(items []clients.JSON) map[[2]int]clients.JSON {
+	out := map[[2]int]clients.JSON{}
 	for _, it := range items {
 		sn, ok1 := it["ParentIndexNumber"].(float64)
 		en, ok2 := it["IndexNumber"].(float64)
@@ -280,14 +299,9 @@ func (s *Service) Marks(ctx context.Context, userID int32, eps [][3]int) (map[[3
 	return out, nil
 }
 
-// NextEpisode is the episode to play next: after the last one ticked, or
-// S1E1; nil when the person is caught up with what has aired. It carries
-// that episode's own heart and rating.
-func (s *Service) NextEpisode(ctx context.Context, u store.User, showID int) (*schema.NextEpisode, error) {
-	d, err := tmdbcache.Details(ctx, s.cache, s.clients.TMDB, "tv", showID)
-	if err != nil || d == nil {
-		return nil, err
-	}
+// SeasonCounts is each regular season's episode count from a show's TMDB
+// details (specials, season 0, left out).
+func SeasonCounts(d clients.JSON) map[int]int {
 	counts := map[int]int{}
 	seasons, _ := d["seasons"].([]any)
 	for _, x := range seasons {
@@ -297,6 +311,40 @@ func (s *Service) NextEpisode(ctx context.Context, u store.User, showID int) (*s
 			counts[n] = c
 		}
 	}
+	return counts
+}
+
+// After is the episode after (season, episode) by a show's season counts
+// (SeasonCounts): the next one in the season, else the first of the next
+// season that has episodes. ok false: there is none TMDB knows of (the
+// person is caught up, or the next season has no episodes listed yet).
+func After(counts map[int]int, season, episode int) (sn, en int, ok bool) {
+	sn, en = season, episode+1
+	if en > counts[sn] {
+		sn, en = sn+1, 1
+	}
+	for {
+		c, ok := counts[sn]
+		if !ok || c != 0 {
+			break
+		}
+		sn++
+	}
+	if _, ok := counts[sn]; !ok {
+		return 0, 0, false
+	}
+	return sn, en, true
+}
+
+// NextEpisode is the episode to play next: after the last one ticked, or
+// S1E1; nil when the person is caught up with what has aired. It carries
+// that episode's own heart and rating.
+func (s *Service) NextEpisode(ctx context.Context, u store.User, showID int) (*schema.NextEpisode, error) {
+	d, err := tmdbcache.Details(ctx, s.cache, s.clients.TMDB, "tv", showID)
+	if err != nil || d == nil {
+		return nil, err
+	}
+	counts := SeasonCounts(d)
 	if len(counts) == 0 {
 		return nil, nil
 	}
@@ -319,16 +367,9 @@ func (s *Service) NextEpisode(ctx context.Context, u store.User, showID int) (*s
 			return regular[i][0] < regular[j][0] || (regular[i][0] == regular[j][0] && regular[i][1] < regular[j][1])
 		})
 		top := regular[len(regular)-1]
-		sn, en = top[0], top[1]+1
-		if en > counts[sn] {
-			sn, en = sn+1, 1
-		}
-		for {
-			c, ok := counts[sn]
-			if !ok || c != 0 {
-				break
-			}
-			sn++
+		var ok bool
+		if sn, en, ok = After(counts, top[0], top[1]); !ok {
+			return nil, nil
 		}
 	} else {
 		sn, en = math.MaxInt, 1
@@ -336,7 +377,7 @@ func (s *Service) NextEpisode(ctx context.Context, u store.User, showID int) (*s
 			sn = min(sn, n)
 		}
 	}
-	if _, ok := counts[sn]; !ok || sn > ls || (sn == ls && en > le) {
+	if sn > ls || (sn == ls && en > le) {
 		return nil, nil
 	}
 	verb := "Play"

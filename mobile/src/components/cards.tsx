@@ -10,9 +10,12 @@ import { router } from "expo-router";
 import { authHeaders, serverUrl } from "../lib/api";
 import { usePullRefresh } from "../lib/pullRefresh";
 import { colors, gutter, img, radius } from "../lib/theme";
+import { focusRing, isTV } from "../lib/tv";
 import { remember, useTitleState } from "../lib/titleState";
 import type { Card, PageOut, PosterRow, UpNextItem } from "../lib/types";
+import { isWaiting } from "../lib/upNext";
 import { Icon } from "./Icon";
+import { UpNextRequest } from "./TitleActions";
 import { Loading, SectionTitle, tap } from "./ui";
 
 export function openTitle(c: { media_type?: string | null; tmdb_id?: number | null }) {
@@ -59,7 +62,8 @@ export const PosterCard = memo(function PosterCard({ c, width, meta, episode, te
   return (
     <Pressable onPress={() => { tap(); open(); }} style={{ width }} accessibilityRole="button" testID={testID}
       accessibilityLabel={episode ? `${c.title}, season ${episode.season} episode ${episode.episode}` : c.title}>
-      <View style={[st.poster, { width, height: width * 1.5 }]}>
+      {({ focused }) => (<>
+      <View style={[st.poster, { width, height: width * 1.5 }, focused && st.focused]}>
         {c.poster ? (
           <Image source={img(c.poster)} style={StyleSheet.absoluteFill} contentFit="cover" transition={150} recyclingKey={c.key} />
         ) : (
@@ -70,32 +74,63 @@ export const PosterCard = memo(function PosterCard({ c, width, meta, episode, te
       </View>
       <Text style={st.cardTitle} numberOfLines={2}>{c.title}</Text>
       {meta ? <Text style={st.cardMeta} numberOfLines={1}>{meta}</Text> : null}
+      </>)}
     </Pressable>
   );
 });
 
 export function usePosterWidth() {
   const { width } = useWindowDimensions();
+  // A TV shows about seven posters across, a phone about three.
+  if (isTV) return Math.max(120, (width - gutter * 2) / 7 - 12);
   return Math.max(112, Math.min(172, width * 0.305));
 }
 
 export function LandscapeCard({ e, width }: { e: UpNextItem; width: number }) {
+  // A next episode the worker found on TMDB has no backdrop of its own in a
+  // library: its still stands in, as on the website.
   const source = e.backdrop ? img(e.backdrop, "w780")
-    : e.image_item ? { uri: `${serverUrl()}/api/v1/img/jf/${e.series_item || e.image_item}?kind=Backdrop&w=780`, headers: authHeaders() } : undefined;
+    : e.image_item ? { uri: `${serverUrl()}/api/v1/img/jf/${e.series_item || e.image_item}?kind=Backdrop&w=780`, headers: authHeaders() }
+    : e.still ? img(e.still, "w780") : undefined;
+  // Not downloaded: no play button, but Request for its season (or how far
+  // that is) beside the episode's name; the card itself still opens it.
+  const waiting = isWaiting(e);
+  const open = () => { tap(); if (e.media_type === "tv" && e.tmdb_id && e.season != null && e.episode != null) openEpisode(e.tmdb_id, e.season, e.episode); else openTitle(e); };
+  const sub = e.subtitle || (e.runtime_min ? `${e.runtime_min} min` : null);
   return (
-    // An episode (Continue watching, Next up) opens that episode; a film its page.
-    <Pressable onPress={() => { tap(); if (e.media_type === "tv" && e.tmdb_id && e.season != null && e.episode != null) openEpisode(e.tmdb_id, e.season, e.episode); else openTitle(e); }} style={{ width }}>
-      <View style={[st.lposter, { width, height: width * 9 / 16 }]}>
-        {source ? <Image source={source} style={StyleSheet.absoluteFill} contentFit="cover" /> : null}
-        <View style={st.lshade} />
-        <View style={st.lt}>
-          <Text style={st.ltTitle} numberOfLines={1}>{e.title}</Text>
-          {e.subtitle ? <Text style={st.ltSub} numberOfLines={1}>{e.subtitle}</Text> : null}
+    <View style={{ width }} testID={waiting ? "upnext-waiting" : "upnext-card"}>
+      {/* An episode (Continue watching, Next up) opens that episode; a film its page. */}
+      <Pressable onPress={open} accessibilityRole="button" accessibilityLabel={sub ? `${e.title}, ${sub}` : e.title}>
+        {({ focused }) => (
+        <View style={[st.lposter, { width, height: width * 9 / 16 }, focused && st.focused]}>
+          {source ? <Image source={source} style={StyleSheet.absoluteFill} contentFit="cover" /> : null}
+          <View style={st.lshade} />
+          {e.new ? <View style={st.lnew}><Text style={st.lnewText}>New</Text></View> : null}
+          {waiting ? null : (
+            <>
+              <View style={st.lt}>
+                <Text style={st.ltTitle} numberOfLines={1}>{e.title}</Text>
+                {sub ? <Text style={st.ltSub} numberOfLines={1}>{sub}</Text> : null}
+              </View>
+              <View style={st.lplay}><Icon name="play" size={20} color="#0d0f14" /></View>
+            </>
+          )}
+          {e.progress ? <View style={st.lbar}><View style={[st.lbarFill, { width: `${Math.max(3, e.progress)}%` }]} /></View> : null}
         </View>
-        <View style={st.lplay}><Icon name="play" size={20} color="#0d0f14" /></View>
-        {e.progress ? <View style={st.lbar}><View style={[st.lbarFill, { width: `${Math.max(3, e.progress)}%` }]} /></View> : null}
-      </View>
-    </Pressable>
+        )}
+      </Pressable>
+      {/* Outside the card's own button, so a tap on Request asks and does
+          not open the episode too; the text lets taps through to the card. */}
+      {waiting ? (
+        <View style={[st.lfoot, { pointerEvents: "box-none" }]}>
+          <View style={[st.lfootText, { pointerEvents: "none" }]}>
+            <Text style={st.ltTitle} numberOfLines={1}>{e.title}</Text>
+            {sub ? <Text style={st.ltSub} numberOfLines={1}>{sub}</Text> : null}
+          </View>
+          <View style={st.lact}><UpNextRequest e={e} /></View>
+        </View>
+      ) : null}
+    </View>
   );
 }
 
@@ -110,7 +145,7 @@ export function RowView({ row, onMore }: { row: PosterRow | { id: string; title:
         sub={row.subtitle}
         kicker={row.kicker}
         right={onMore ? (
-          <Pressable onPress={() => { tap(); onMore(); }} style={st.more} accessibilityLabel={`See all: ${row.title}`}>
+          <Pressable onPress={() => { tap(); onMore(); }} style={({ focused }) => [st.more, focused && focusRing]} accessibilityLabel={`See all: ${row.title}`}>
             <Icon name="right" size={22} />
           </Pressable>
         ) : null}
@@ -122,7 +157,7 @@ export function RowView({ row, onMore }: { row: PosterRow | { id: string; title:
         keyExtractor={(it: any, i) => (it.key || it.jellyfin_id || String(i))}
         contentContainerStyle={{ paddingHorizontal: gutter, gap: 12 }}
         renderItem={({ item }) => landscape
-          ? <LandscapeCard e={item as UpNextItem} width={Math.min(360, screen * 0.8)} />
+          ? <LandscapeCard e={item as UpNextItem} width={isTV ? Math.min(420, screen * 0.3) : Math.min(360, screen * 0.8)} />
           : <PosterCard c={item as Card} width={w} />}
       />
     </View>
@@ -179,6 +214,8 @@ export function InfiniteGrid<P extends Pick<PageOut, "items" | "more"> & { note?
 }
 
 const st = StyleSheet.create({
+  // On a TV the focused card lifts out of its row.
+  focused: { ...focusRing, borderWidth: 3, transform: [{ scale: 1.06 }] },
   poster: { borderRadius: radius, overflow: "hidden", backgroundColor: colors.surface2, borderWidth: 1, borderColor: colors.line, justifyContent: "center" },
   noimg: { color: colors.text3, textAlign: "center", padding: 10, fontWeight: "600" },
   pill: { position: "absolute", bottom: 7, alignSelf: "center", backgroundColor: "rgba(10,12,17,0.8)", borderRadius: 999, paddingHorizontal: 9, paddingVertical: 3 },
@@ -194,6 +231,11 @@ const st = StyleSheet.create({
   lt: { position: "absolute", left: 14, right: 60, bottom: 14 },
   ltTitle: { color: colors.text, fontSize: 18, fontWeight: "800" },
   ltSub: { color: colors.text2, fontSize: 14 },
+  lnew: { position: "absolute", top: 10, left: 10, paddingHorizontal: 9, paddingVertical: 3, borderRadius: 999, backgroundColor: colors.accent },
+  lnewText: { color: colors.accentInk, fontSize: 12, fontWeight: "800", letterSpacing: 0.3 },
+  lfoot: { position: "absolute", left: 14, right: 12, bottom: 14, flexDirection: "row", alignItems: "flex-end", gap: 10 },
+  lfootText: { flex: 1, minWidth: 0 },
+  lact: { flexShrink: 1, maxWidth: "55%" },
   lplay: { position: "absolute", right: 12, bottom: 14, width: 44, height: 44, borderRadius: 22, backgroundColor: "#fff", alignItems: "center", justifyContent: "center" },
   lbar: { position: "absolute", left: 0, right: 0, bottom: 0, height: 4, backgroundColor: "rgba(255,255,255,0.18)" },
   lbarFill: { height: 4, backgroundColor: colors.accent },

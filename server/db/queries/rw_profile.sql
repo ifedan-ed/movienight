@@ -6,11 +6,9 @@
 -- name: OtherUserWithJellyfin :one
 SELECT id FROM users WHERE jellyfin_user_id = @jellyfin_user_id AND id <> @user_id LIMIT 1;
 
--- LinkJellyfin saves a Jellyfin sign-in. A different Jellyfin account
--- means a different Seerr user, so the remembered one is dropped then.
+-- LinkJellyfin saves a Jellyfin sign-in.
 -- name: LinkJellyfin :one
 UPDATE users SET
-    seerr_user_id = CASE WHEN jellyfin_user_id IS DISTINCT FROM @jellyfin_user_id::text THEN NULL ELSE seerr_user_id END,
     jellyfin_user_id = @jellyfin_user_id::text, jellyfin_user_name = @jellyfin_user_name,
     jellyfin_token_enc = @jellyfin_token_enc, jellyfin_linked_at = now()
 WHERE id = @id
@@ -18,7 +16,7 @@ RETURNING *;
 
 -- name: UnlinkJellyfin :exec
 UPDATE users SET jellyfin_user_id = NULL, jellyfin_user_name = NULL, jellyfin_token_enc = NULL,
-                 jellyfin_linked_at = NULL, seerr_user_id = NULL
+                 jellyfin_linked_at = NULL
 WHERE id = $1;
 
 -- name: SetScrobbleTokenHash :exec

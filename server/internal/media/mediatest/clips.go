@@ -93,6 +93,18 @@ func H264MKV(t testing.TB, path string) {
 		"-b:v", "150k", "-c:a", "aac", "-b:a", "48k", "-metadata:s:a:0", "language=eng", path)
 }
 
+// H264MKV1080 writes a 1920x1080 H.264/AAC Matroska file (a remux at
+// Original) to path, for the Quality presets, which shrink only what is
+// larger than they are. ultrafast at a low bitrate keeps it quick to make.
+func H264MKV1080(t testing.TB, path string) {
+	t.Helper()
+	FFmpeg(t)
+	_ = os.MkdirAll(filepath.Dir(path), 0o755)
+	run(t, "-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=25:duration=20", "-f", "lavfi", "-i", "sine=frequency=440:duration=20",
+		"-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-g", "50",
+		"-b:v", "400k", "-c:a", "aac", "-b:a", "48k", "-metadata:s:a:0", "language=eng", path)
+}
+
 // HEVCWithTracks writes an HEVC Matroska file with two audio tracks
 // (AAC English, AC-3 5.1 German), an embedded SRT and ASS, two chapters
 // ("Intro" 0-5 s, "Story", and "Credits" from 16 s) and an attached font
@@ -109,6 +121,9 @@ func HEVCWithTracks(t testing.TB, path string) {
 		"[CHAPTER]\nTIMEBASE=1/1000\nSTART=16000\nEND=20000\ntitle=Credits\n")
 	// Not a real font: the tests check it is served byte for byte.
 	write(t, filepath.Join(dir, "font.ttf"), "not really a font, but bytes all the same")
+	// A page dressed as an attachment: whoever makes a file sets its tags,
+	// and this one must never be served (protocol.FontType).
+	write(t, filepath.Join(dir, "page.html"), "<script>alert(1)</script>")
 	_ = os.MkdirAll(filepath.Dir(path), 0o755)
 	run(t, "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25:duration=20",
 		"-f", "lavfi", "-i", "sine=frequency=440:duration=20", "-f", "lavfi", "-i", "sine=frequency=880:duration=20",
@@ -120,7 +135,9 @@ func HEVCWithTracks(t testing.TB, path string) {
 		"-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=ger", "-metadata:s:a:1", "title=Surround",
 		"-metadata:s:s:0", "language=eng", "-metadata:s:s:1", "language=fre",
 		"-disposition:a:0", "default", "-disposition:a:1", "0",
-		"-attach", filepath.Join(dir, "font.ttf"), "-metadata:s:t", "mimetype=font/ttf", "-metadata:s:t", "filename=Font.ttf",
+		"-attach", filepath.Join(dir, "font.ttf"), "-attach", filepath.Join(dir, "page.html"),
+		"-metadata:s:t:0", "mimetype=font/ttf", "-metadata:s:t:0", "filename=Font.ttf",
+		"-metadata:s:t:1", "mimetype=text/html", "-metadata:s:t:1", "filename=page.html",
 		path)
 }
 

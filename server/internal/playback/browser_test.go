@@ -57,13 +57,10 @@ func TestTracks(t *testing.T) {
 		subs[2].Kind != "image" || subs[2].URL != nil {
 		t.Fatalf("subs %+v", subs)
 	}
-	// The person's language: the external file first; a picture subtitle
-	// is never shown by itself (it would need a burn-in).
-	if got := pickShown(subs, "eng"); got == nil || *got != 3 {
-		t.Fatalf("picked %v", got)
-	}
-	if got := pickShown(subs[2:], "eng"); got != nil {
-		t.Fatalf("picked a picture subtitle: %v", *got)
+	// The person's language with the audio in another (German): text
+	// before the picture subtitle, the file's first English track.
+	if got := PickSubtitle(jellyfinCandidates(src), SubPrefs{Language: "eng", Mode: "foreign"}, "ger", nil, "ms"); got != "3" {
+		t.Fatalf("picked %q", got)
 	}
 }
 

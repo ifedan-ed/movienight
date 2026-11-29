@@ -24,6 +24,8 @@ type CreateWebSessionParams struct {
 }
 
 // Browser sessions (migration 0017). id_hash is the sha256 of the cookie.
+// A new session always starts on the account's own profile: whoever signed
+// in knows the account's password (or its OIDC sign-in).
 func (q *Queries) CreateWebSession(ctx context.Context, arg CreateWebSessionParams) error {
 	_, err := q.db.Exec(ctx, createWebSession,
 		arg.IDHash,
@@ -87,20 +89,30 @@ func (q *Queries) DeleteWebSession(ctx context.Context, idHash string) error {
 }
 
 const sessionUser = `-- name: SessionUser :one
-SELECT web_sessions.id_hash, web_sessions.user_id, web_sessions.epoch, web_sessions.created_at, web_sessions.last_seen_at, web_sessions.expires_at, users.id, users.username, users.email, users.display_name, users.is_admin, users.created_at, users.last_seen_at, users.jellyfin_user_id, users.jellyfin_user_name, users.jellyfin_token_enc, users.jellyfin_linked_at, users.seerr_user_id, users.scrobble_token_hash, users.oidc_sub, users.password_hash, users.session_epoch, users.time_zone, users.time_zone_manual
+SELECT web_sessions.id_hash, web_sessions.user_id, web_sessions.epoch, web_sessions.created_at, web_sessions.last_seen_at, web_sessions.expires_at, web_sessions.profile_id, users.id, users.username, users.email, users.display_name, users.is_admin, users.created_at, users.last_seen_at, users.jellyfin_user_id, users.jellyfin_user_name, users.jellyfin_token_enc, users.jellyfin_linked_at, users.scrobble_token_hash, users.oidc_sub, users.password_hash, users.session_epoch, users.time_zone, users.time_zone_manual, users.account_id, users.avatar, users.colour, users.is_kid, users.max_age, users.kid_requests, users.pin_hash,
+       acct.session_epoch AS account_epoch, acct.username AS account_username
 FROM web_sessions
-JOIN users ON users.id = web_sessions.user_id
+JOIN users acct ON acct.id = web_sessions.user_id
+JOIN users ON users.id = COALESCE(web_sessions.profile_id, web_sessions.user_id)
+          AND (web_sessions.profile_id IS NULL OR users.account_id = web_sessions.user_id)
 WHERE web_sessions.id_hash = $1 AND web_sessions.expires_at > now()
 `
 
 type SessionUserRow struct {
-	WebSession WebSession
-	User       User
+	WebSession      WebSession
+	User            User
+	AccountEpoch    int32
+	AccountUsername string
 }
 
 // SessionUser is the one query a signed-in browser request costs: the session
-// (unexpired) and its person. The epoch is compared in Go so an outdated
-// session can be deleted and reported as signed out.
+// (unexpired), the profile it is on (users: the account's own row while
+// profile_id is NULL) and the two things of the account that profile rows do
+// not carry: its session_epoch (compared in Go, so an outdated session can be
+// deleted and reported as signed out) and its username (admin rights follow
+// the account's username: users.Service.SeenProfile). The join re-checks that
+// the profile belongs to the session's account, so a stray profile_id can
+// never open someone else's profile.
 func (q *Queries) SessionUser(ctx context.Context, idHash string) (SessionUserRow, error) {
 	row := q.db.QueryRow(ctx, sessionUser, idHash)
 	var i SessionUserRow
@@ -111,6 +123,7 @@ func (q *Queries) SessionUser(ctx context.Context, idHash string) (SessionUserRo
 		&i.WebSession.CreatedAt,
 		&i.WebSession.LastSeenAt,
 		&i.WebSession.ExpiresAt,
+		&i.WebSession.ProfileID,
 		&i.User.ID,
 		&i.User.Username,
 		&i.User.Email,
@@ -122,13 +135,21 @@ func (q *Queries) SessionUser(ctx context.Context, idHash string) (SessionUserRo
 		&i.User.JellyfinUserName,
 		&i.User.JellyfinTokenEnc,
 		&i.User.JellyfinLinkedAt,
-		&i.User.SeerrUserID,
 		&i.User.ScrobbleTokenHash,
 		&i.User.OidcSub,
 		&i.User.PasswordHash,
 		&i.User.SessionEpoch,
 		&i.User.TimeZone,
 		&i.User.TimeZoneManual,
+		&i.User.AccountID,
+		&i.User.Avatar,
+		&i.User.Colour,
+		&i.User.IsKid,
+		&i.User.MaxAge,
+		&i.User.KidRequests,
+		&i.User.PinHash,
+		&i.AccountEpoch,
+		&i.AccountUsername,
 	)
 	return i, err
 }
@@ -144,6 +165,22 @@ type SetWebSessionEpochParams struct {
 
 func (q *Queries) SetWebSessionEpoch(ctx context.Context, arg SetWebSessionEpochParams) error {
 	_, err := q.db.Exec(ctx, setWebSessionEpoch, arg.IDHash, arg.Epoch)
+	return err
+}
+
+const setWebSessionProfile = `-- name: SetWebSessionProfile :exec
+UPDATE web_sessions SET profile_id = $1 WHERE id_hash = $2
+`
+
+type SetWebSessionProfileParams struct {
+	ProfileID *int32
+	IDHash    string
+}
+
+// SetWebSessionProfile puts a browser on a profile (NULL: the account's own
+// row). internal/profiles checks the profile and its PIN first.
+func (q *Queries) SetWebSessionProfile(ctx context.Context, arg SetWebSessionProfileParams) error {
+	_, err := q.db.Exec(ctx, setWebSessionProfile, arg.ProfileID, arg.IDHash)
 	return err
 }
 

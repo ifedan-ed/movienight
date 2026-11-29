@@ -40,6 +40,7 @@ func (t *Title) registerEpisodes() {
 			if page == nil {
 				return nil, rw.NotFound("Season not found")
 			}
+			t.markSeason(ctx, u, page)
 			return rw.Out(*page), nil
 		})
 

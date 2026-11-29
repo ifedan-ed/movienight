@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" width="960" height="400" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-labelledby="t d">
+  <title id="t">Where TMDB's pictures come from</title>
+  <desc id="d">A browser, the phone app or a mail client asks Movie Night's api for /img/w342/abc.jpg. A picture already in the store is served from disk at once. One that isn't is fetched from TMDB once, however many ask at the same moment, kept in the store and served. The worker's fill-in fetches pictures ahead of time, a few a second, up to the disk budget.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#3b4252"/>
+    </marker>
+    <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#b7791f"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="960" height="400" rx="16" fill="#f7f7f5"/>
+
+  <!-- who asks -->
+  <rect x="20" y="40" width="180" height="150" rx="12" fill="#ffffff" stroke="#3b4252" stroke-width="2"/>
+  <text x="110" y="76" text-anchor="middle" font-size="19" font-weight="700" fill="#1f2430">Who asks</text>
+  <text x="110" y="104" text-anchor="middle" font-size="13" fill="#5a6070">the website</text>
+  <text x="110" y="124" text-anchor="middle" font-size="13" fill="#5a6070">the phone app</text>
+  <text x="110" y="144" text-anchor="middle" font-size="13" fill="#5a6070">a digest email</text>
+
+  <!-- the api -->
+  <rect x="330" y="40" width="250" height="150" rx="12" fill="#ffffff" stroke="#3b4252" stroke-width="2"/>
+  <text x="455" y="76" text-anchor="middle" font-size="19" font-weight="700" fill="#1f2430">api</text>
+  <text x="455" y="104" text-anchor="middle" font-size="13" fill="#5a6070">only TMDB file names,</text>
+  <text x="455" y="124" text-anchor="middle" font-size="13" fill="#5a6070">only the sizes it shows;</text>
+  <text x="455" y="144" text-anchor="middle" font-size="13" fill="#5a6070">anything else: 404</text>
+
+  <!-- TMDB -->
+  <rect x="740" y="40" width="200" height="150" rx="12" fill="#ffffff" stroke="#3b4252" stroke-width="2"/>
+  <text x="840" y="76" text-anchor="middle" font-size="19" font-weight="700" fill="#1f2430">TMDB</text>
+  <text x="840" y="104" text-anchor="middle" font-size="13" fill="#5a6070">image.tmdb.org</text>
+
+  <!-- the store -->
+  <rect x="330" y="270" width="250" height="90" rx="12" fill="#ffffff" stroke="#3b4252" stroke-width="2" stroke-dasharray="6 5"/>
+  <text x="455" y="302" text-anchor="middle" font-size="17" font-weight="700" fill="#1f2430">The picture store</text>
+  <text x="455" y="324" text-anchor="middle" font-size="13" fill="#5a6070">movienight-images, up to</text>
+  <text x="455" y="342" text-anchor="middle" font-size="13" fill="#5a6070">IMAGE_STORE_MAX_GB (50)</text>
+
+  <!-- the worker -->
+  <rect x="740" y="270" width="200" height="90" rx="12" fill="#ffffff" stroke="#b7791f" stroke-width="2"/>
+  <text x="840" y="302" text-anchor="middle" font-size="17" font-weight="700" fill="#1f2430">worker: fill-in</text>
+  <text x="840" y="324" text-anchor="middle" font-size="13" fill="#5a6070">library, then titles shown,</text>
+  <text x="840" y="342" text-anchor="middle" font-size="13" fill="#5a6070">then the catalog; 3 a second</text>
+
+  <!-- asking and answering -->
+  <line x1="202" y1="95" x2="326" y2="95" stroke="#3b4252" stroke-width="2" marker-end="url(#a)"/>
+  <text x="264" y="85" text-anchor="middle" font-size="11" font-weight="700" fill="#1f2430">/img/w342/abc.jpg</text>
+  <line x1="328" y1="140" x2="204" y2="140" stroke="#3b4252" stroke-width="2" marker-end="url(#a)"/>
+  <text x="264" y="160" text-anchor="middle" font-size="11" font-weight="700" fill="#1f2430">picture, a year's cache</text>
+
+  <!-- 1: kept -->
+  <line x1="420" y1="268" x2="420" y2="194" stroke="#3b4252" stroke-width="2" marker-end="url(#a)"/>
+  <text x="412" y="236" text-anchor="end" font-size="12" font-weight="700" fill="#1f2430">1 kept: from disk</text>
+
+  <!-- 2: not kept yet -->
+  <line x1="582" y1="95" x2="736" y2="95" stroke="#3b4252" stroke-width="2" marker-end="url(#a)"/>
+  <text x="659" y="85" text-anchor="middle" font-size="12" font-weight="700" fill="#1f2430">2 not kept: fetch once</text>
+  <line x1="738" y1="140" x2="584" y2="140" stroke="#3b4252" stroke-width="2" marker-end="url(#a)"/>
+  <line x1="500" y1="194" x2="500" y2="266" stroke="#3b4252" stroke-width="2" marker-end="url(#a)"/>
+  <text x="508" y="236" font-size="12" font-weight="700" fill="#1f2430">keep it</text>
+
+  <!-- 3: the fill-in -->
+  <g fill="none" stroke="#b7791f" stroke-width="2" stroke-dasharray="5 4">
+    <path d="M820 268 L820 194" marker-end="url(#b)"/>
+    <path d="M738 315 L584 315" marker-end="url(#b)"/>
+  </g>
+  <text x="828" y="236" font-size="12" font-weight="700" fill="#b7791f">3 ahead of time</text>
+</svg>

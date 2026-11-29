@@ -19,8 +19,13 @@ export default async function render(root) {
 
   async function load() {
     clearTimeout(timer);
-    try { data = await get("/api/v1/libraries", { fresh: true }); }
-    catch (e) { swap(body, h("div.err-box", e.message)); return; }
+    // The list is for admins: anyone else is told so, without asking for
+    // it first (a refused call, an error in the console).
+    try {
+      const me = await get("/api/v1/me");
+      if (!me.is_admin) { swap(body, h("div.note", "Only admins manage the libraries.")); return; }
+      data = await get("/api/v1/libraries", { fresh: true });
+    } catch (e) { swap(body, h("div.err-box", e.message)); return; }
     paint();
     if (root.isConnected && data.libraries.some((l) => l.scan)) timer = setTimeout(load, POLL_MS);
   }

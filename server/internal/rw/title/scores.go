@@ -11,6 +11,7 @@ import (
 	"movienight/server/internal/cache"
 	"movienight/server/internal/clients"
 	"movienight/server/internal/rw/schema"
+	"movienight/server/internal/scores"
 	"movienight/server/internal/store"
 	"movienight/server/internal/titles"
 )
@@ -20,15 +21,15 @@ import (
 //   - IMDb's own rating from the nightly IMDb file (imdb_ratings), by the
 //     title's IMDb id, so it shows even when MDBList is down or not set up;
 //   - Rotten Tomatoes, Metacritic, Letterboxd, Trakt (and IMDb for a title
-//     the file lacks) from MDBList, kept in title_extras and asked again
-//     after ScoresFresh. When MDBList can't answer or refuses, the kept
-//     scores show and the page says why in a plain note; a score MDBList
-//     stops sending is kept, not cleared;
+//     the file lacks) from MDBList, kept in title_extras (package scores).
+//     The worker's scores-fill job keeps them fresh ahead of time, library
+//     titles first, so the page normally reads the kept ones and asks no
+//     one; it asks MDBList itself only when they are older than
+//     scores.Fresh (or there are none). When MDBList can't answer or
+//     refuses, the kept scores show and the page says why in a plain note;
+//     a score MDBList stops sending is kept, not cleared;
 //   - Rotten Tomatoes critics for a library title MDBList has none for,
 //     from Jellyfin (its OMDb plugin's CriticRating).
-
-// ScoresFresh is how long MDBList's scores are kept before asking again.
-const ScoresFresh = 7 * 24 * time.Hour
 
 // CriticTTL is how long Jellyfin's critic score of an item is kept.
 const CriticTTL = 24 * time.Hour
@@ -95,32 +96,6 @@ func scoresNote(e *store.TitleExtra, why string, loc *time.Location) string {
 		"Movie Night asks again later; %s.", why, tail)
 }
 
-func fl(v any) *float64 {
-	if f, ok := v.(float64); ok {
-		return &f
-	}
-	return nil
-}
-
-func in32(v any) *int32 {
-	switch n := v.(type) {
-	case float64:
-		x := int32(n)
-		return &x
-	case int:
-		x := int32(n)
-		return &x
-	}
-	return nil
-}
-
-func str(v any) *string {
-	if s, ok := v.(string); ok && s != "" {
-		return &s
-	}
-	return nil
-}
-
 // fromMDBList is the kept scores while fresh, else a new MDBList lookup
 // (the kept ones with a plain note when it can't).
 func (t *Title) fromMDBList(ctx context.Context, loc *time.Location, media string, id int) (*schema.Scores, *string, error) {
@@ -136,7 +111,7 @@ func (t *Title) fromMDBList(ctx context.Context, loc *time.Location, media strin
 		return fromExtra(*e)
 	}
 	mdb := t.d.Clients.MDBList
-	if (e != nil && time.Since(e.FetchedAt) < ScoresFresh) || !mdb.Enabled() {
+	if (e != nil && time.Since(e.FetchedAt) < scores.Fresh) || !mdb.Enabled() {
 		return kept(), nil, nil
 	}
 	info, err := mdb.MediaInfo(ctx, media, id)
@@ -151,16 +126,16 @@ func (t *Title) fromMDBList(ctx context.Context, loc *time.Location, media strin
 		note := scoresNote(e, why, loc)
 		return kept(), &note, nil
 	}
-	v := clients.JSON{}
-	if info != nil {
-		v = clients.RatingsOf(info)
+	if info == nil {
+		// No entry at MDBList: recorded as such (asked again after
+		// scores.Fresh by a page, after scores.UnknownAgain by the fill);
+		// scores kept from before still show.
+		if err := scores.MarkUnknown(ctx, t.d.Q, key); err != nil {
+			return nil, nil, err
+		}
+		return kept(), nil, nil
 	}
-	// Only the scores MDBList sent: one it leaves out keeps its kept value.
-	saved, err := t.d.Q.TitleExtraSave(ctx, store.TitleExtraSaveParams{Key: key,
-		ImdbRating: fl(v["imdb_rating"]), ImdbVotes: in32(v["imdb_votes"]), RtCritics: in32(v["rt_critics"]),
-		RtAudience: in32(v["rt_audience"]), RtUrl: str(v["rt_url"]), Metacritic: in32(v["metacritic"]),
-		Letterboxd: fl(v["letterboxd"]), TraktRating: fl(v["trakt_rating"]), TraktVotes: in32(v["trakt_votes"]),
-		MdblistScore: in32(v["mdblist_score"])})
+	saved, err := scores.Save(ctx, t.d.Q, key, info)
 	if err != nil {
 		return nil, nil, err
 	}

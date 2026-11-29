@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"movienight/server/internal/passwords"
 	"movienight/server/internal/testbase"
 	"movienight/server/internal/testenv"
 )
@@ -97,25 +96,21 @@ func TestAppPasswordWrongPairAndUnknownUserSayTheSame(t *testing.T) {
 	}
 }
 
-func TestAppPasswordLockoutIsSharedWithTheSigninPage(t *testing.T) {
+func TestAppPasswordCountIsSharedWithTheSigninPage(t *testing.T) {
 	s := testenv.Start(t, passwordEnv(t))
 	makeUser(t, s, "carol", pw)
-	// Three wrong in the app and two on the website: one counter for the
-	// (username, address), so neither door is a way round the other.
-	for i := 0; i < passwords.FailLimit-2; i++ {
-		if r := appPassword(t, s, nil, "carol", "wrong password!"); r.StatusCode != 401 {
-			t.Fatal(r.StatusCode)
-		}
+	// One wrong in the app and one on the website: one count for the
+	// account, so neither door is a way round the other; the third, in the
+	// app, earns the minute's wait, said in plain words.
+	if r := appPassword(t, s, nil, "carol", wrongPw); r.StatusCode != 401 {
+		t.Fatal(r.StatusCode)
 	}
 	browser := s.Client("", false)
-	for i := 0; i < 2; i++ {
-		if r := signIn(t, browser, "carol", "wrong password!", "/"); r.StatusCode != 401 {
-			t.Fatal(r.StatusCode)
-		}
+	if r := signIn(t, browser, "carol", wrongPw, "/"); r.StatusCode != 401 {
+		t.Fatal(r.StatusCode)
 	}
-	// Even the right password is refused while locked, in plain words.
-	r := appPassword(t, s, nil, "carol", pw)
-	if r.StatusCode != http.StatusTooManyRequests || detail(t, r) != "Too many wrong passwords for this username. Wait 15 minutes and try again." {
+	r := appPassword(t, s, nil, "carol", wrongPw)
+	if r.StatusCode != http.StatusTooManyRequests || detail(t, r) != "Too many tries. Wait 1 minute." {
 		t.Fatalf("%d %s", r.StatusCode, r.Body)
 	}
 	if r := signIn(t, browser, "carol", pw, "/"); r.StatusCode != http.StatusTooManyRequests {
@@ -123,23 +118,46 @@ func TestAppPasswordLockoutIsSharedWithTheSigninPage(t *testing.T) {
 	}
 }
 
-func TestAppPasswordLockoutIsPerAddress(t *testing.T) {
-	env := passwordEnv(t)
-	env["TRUSTED_PROXY"] = "127.0.0.1"
-	s := testenv.Start(t, env)
-	makeUser(t, s, "carol", pw)
-	stranger := s.Client("", true)
-	stranger.Headers.Set("X-Forwarded-For", "203.0.113.9")
-	for i := 0; i < passwords.FailLimit; i++ {
-		appPassword(t, s, stranger, "carol", "wrong password!")
+// appSignIn is the app's password sign-in sending card (the known_device
+// a past one returned; "" for none); it returns the answer and the new card.
+func appSignIn(t *testing.T, s *testenv.Server, username, password, card string) (*testenv.Response, string) {
+	t.Helper()
+	body, _ := json.Marshal(map[string]string{"username": username, "password": password, "known_device": card})
+	r := s.Client("", true).Do(t, "POST", "/api/v1/auth/password", string(body))
+	var out struct {
+		KnownDevice string `json:"known_device"`
 	}
-	if r := appPassword(t, s, stranger, "carol", pw); r.StatusCode != http.StatusTooManyRequests {
+	if r.StatusCode == 200 {
+		r.JSON(t, &out)
+	}
+	return r, out.KnownDevice
+}
+
+func TestTheAppsCardKeepsTheOwnersPhoneIn(t *testing.T) {
+	s := testenv.Start(t, passwordEnv(t))
+	makeUser(t, s, "carol", pw)
+	r, card := appSignIn(t, s, "carol", pw, "")
+	if r.StatusCode != 200 || card == "" {
+		t.Fatalf("no card: %d %s", r.StatusCode, r.Body)
+	}
+	// A stranger closes the unknown bucket for the day.
+	for i := 0; i < 5; i++ {
+		appSignIn(t, s, "carol", wrongPw, "")
+	}
+	if r, _ := appSignIn(t, s, "carol", pw, ""); r.StatusCode != http.StatusTooManyRequests {
+		t.Fatal("stranger's bucket open", r.StatusCode)
+	}
+	// The phone with its card: its own typos are its own, and it gets in.
+	if r, _ := appSignIn(t, s, "carol", wrongPw, card); r.StatusCode != 401 {
 		t.Fatal(r.StatusCode)
 	}
-	carol := s.Client("", true)
-	carol.Headers.Set("X-Forwarded-For", "198.51.100.4")
-	if r := appPassword(t, s, carol, "carol", pw); r.StatusCode != 200 {
-		t.Fatalf("%d %s", r.StatusCode, r.Body)
+	r, again := appSignIn(t, s, "carol", pw, card)
+	if r.StatusCode != 200 || again == "" {
+		t.Fatalf("the owner's phone was shut out: %d %s", r.StatusCode, r.Body)
+	}
+	// A tampered card is no proof (and no error): unknown, so refused here.
+	if r, _ := appSignIn(t, s, "carol", pw, card[:len(card)-2]+"AA"); r.StatusCode != http.StatusTooManyRequests {
+		t.Fatal("a tampered card was taken", r.StatusCode)
 	}
 }
 

@@ -81,11 +81,12 @@ SELECT * FROM title_extras WHERE key = $1;
 
 -- TitleExtraSave keeps the scores MDBList sent; a score it left out keeps
 -- its stored value (COALESCE), so an answer with fewer scores loses none.
+-- Used by the title page and the background fill (internal/scores) alike.
 -- name: TitleExtraSave :one
 INSERT INTO title_extras (key, imdb_rating, imdb_votes, rt_critics, rt_audience, rt_url, metacritic, letterboxd,
-                          trakt_rating, trakt_votes, mdblist_score, fetched_at)
+                          trakt_rating, trakt_votes, mdblist_score, fetched_at, mdblist_unknown)
 VALUES (@key, @imdb_rating, @imdb_votes, @rt_critics, @rt_audience, @rt_url, @metacritic, @letterboxd,
-        @trakt_rating, @trakt_votes, @mdblist_score, now())
+        @trakt_rating, @trakt_votes, @mdblist_score, now(), false)
 ON CONFLICT (key) DO UPDATE SET
     imdb_rating = COALESCE(excluded.imdb_rating, title_extras.imdb_rating),
     imdb_votes = COALESCE(excluded.imdb_votes, title_extras.imdb_votes),
@@ -97,8 +98,15 @@ ON CONFLICT (key) DO UPDATE SET
     trakt_rating = COALESCE(excluded.trakt_rating, title_extras.trakt_rating),
     trakt_votes = COALESCE(excluded.trakt_votes, title_extras.trakt_votes),
     mdblist_score = COALESCE(excluded.mdblist_score, title_extras.mdblist_score),
-    fetched_at = now()
+    fetched_at = now(),
+    mdblist_unknown = false
 RETURNING *;
+
+-- TitleExtraUnknown records that MDBList has no entry for a title (asked
+-- now). Scores kept from an earlier answer stay.
+-- name: TitleExtraUnknown :exec
+INSERT INTO title_extras (key, fetched_at, mdblist_unknown) VALUES (@key, now(), true)
+ON CONFLICT (key) DO UPDATE SET fetched_at = now(), mdblist_unknown = true;
 
 -- IMDbRatingFor is IMDb's own rating of a title, by the IMDb id TMDB gave
 -- it (the nightly IMDb file, imdb_ratings).
@@ -118,9 +126,9 @@ ORDER BY updated_at DESC LIMIT 1;
 -- name: LibraryItemFor :one
 SELECT jellyfin_id FROM library_items WHERE media_type = $1 AND tmdb_id = $2 ORDER BY jellyfin_id LIMIT 1;
 
+-- RecordRequest keeps one request made here: user_id is the profile that
+-- asked, approved_by the grown-up who approved a kid's (NULL otherwise).
+-- episodes is a JSON array of [season, episode] pairs (migration 0034).
 -- name: RecordRequest :exec
-INSERT INTO requests (user_id, media_type, tmdb_id, seerr_request_id, status, dry_run, created_at)
-VALUES ($1, $2, $3, $4, $5, $6, now());
-
--- name: SetSeerrUser :exec
-UPDATE users SET seerr_user_id = $2 WHERE id = $1;
+INSERT INTO requests (user_id, approved_by, media_type, tmdb_id, seasons, episodes, status)
+VALUES (@user_id, @approved_by, @media_type, @tmdb_id, @seasons::integer[], @episodes::jsonb, @status);

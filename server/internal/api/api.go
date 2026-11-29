@@ -31,6 +31,7 @@ import (
 	"movienight/server/internal/errreports"
 	"movienight/server/internal/httpx"
 	"movienight/server/internal/passwords"
+	"movienight/server/internal/push"
 	"movienight/server/internal/ratelimit"
 	"movienight/server/internal/web"
 )
@@ -56,6 +57,9 @@ type Deps struct {
 	// Relays take the website's and the app's error reports
 	// (internal/errreports); nil only while building the description.
 	Relays *errreports.Relays
+	// Push tells a TV's sign-in to the account's phones at once
+	// (internal/push); nil while APNS_* are not set.
+	Push *push.Notifier
 }
 
 // API is the registered routes and their description.
@@ -63,7 +67,16 @@ type API struct {
 	Deps
 	huma       huma.API
 	pairStarts *ratelimit.Window
+	// guard runs in front of every operation once set (UseGuard): what a
+	// kid profile may not do (internal/profiles.Guard).
+	guard func(huma.Context, func(huma.Context))
 }
+
+// UseGuard sets the middleware every operation passes first. Huma takes an
+// API's middlewares when an operation is registered, so New installs a
+// stand-in before any route and this fills it in; it is called once, while
+// the server is built, before anything is served.
+func (a *API) UseGuard(g func(huma.Context, func(huma.Context))) { a.guard = g }
 
 func init() {
 	// A list is a list: never null unless a field says so (nullable:"true").
@@ -100,8 +113,17 @@ func New(mux *http.ServeMux, d Deps) *API {
 		// install-wide waiting codes and block every TV.
 		pairStarts: ratelimit.New(d.KV, "pair-start", d.Config.PairStartsPerAddress, devices.PairTTL),
 	}
+	a.huma.UseMiddleware(func(ctx huma.Context, next func(huma.Context)) {
+		if a.guard == nil {
+			next(ctx)
+			return
+		}
+		a.guard(ctx, next)
+	})
 	a.registerAuth()
 	a.registerDevices()
+	a.registerAppSignOut()
+	a.registerPush()
 	a.registerPairing()
 	a.registerErrorReports()
 
@@ -334,13 +356,6 @@ func plain(it apierr.ValidationError) string {
 		} else {
 			name = strings.ToUpper(name[:1]) + name[1:]
 		}
-	}
-	// Limits the owner keeps (docs/limits.md; schema.PlayerSettingsIn).
-	switch {
-	case it.Type == "too_long" && field == "custom":
-		return fmt.Sprintf("You can have up to %s players of your own.", thousands(it.Ctx["max_length"]))
-	case it.Type == "too_long" && field == "enabled":
-		return fmt.Sprintf("Up to %s players can be ticked.", thousands(it.Ctx["max_length"]))
 	}
 	switch it.Type {
 	case "string_too_long":

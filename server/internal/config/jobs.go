@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -23,6 +24,12 @@ type JobSettings struct {
 	CatalogEnabled       bool
 	CatalogMovieMinVotes int
 	CatalogTVMinVotes    int
+
+	// SCORES_FILL_SHARE: the percentage of MDBList's daily allowance the
+	// background scores fill may spend (internal/scores); the rest is left
+	// for title pages, the lists sync and anything else using the key. 0
+	// turns the fill off. Default 70.
+	ScoresFillShare int
 
 	// AI rows ("Picked for you"): rebuilt when older than
 	// AI_ROWS_CACHE_TTL_HOURS or after AI_REFRESH_AFTER_WATCHES new watches;
@@ -73,6 +80,7 @@ func (r *reader) jobSettings() JobSettings {
 	j.CatalogEnabled = r.boolean("CATALOG_ENABLED", true)
 	j.CatalogMovieMinVotes = r.positive("CATALOG_MOVIE_MIN_VOTES", 5)
 	j.CatalogTVMinVotes = r.positive("CATALOG_TV_MIN_VOTES", 5)
+	j.ScoresFillShare = r.percent("SCORES_FILL_SHARE", 70)
 
 	j.AIRowsCacheTTLHours = r.positive("AI_ROWS_CACHE_TTL_HOURS", 24)
 	j.AIRefreshAfterWatches = r.positive("AI_REFRESH_AFTER_WATCHES", 3)
@@ -104,6 +112,21 @@ func (r *reader) jobSettings() JobSettings {
 		}
 	}
 	return j
+}
+
+// percent reads a whole percentage from 0 to 100; anything else (a sign, a
+// fraction, "70%") is an error naming the setting, not a guess.
+func (r *reader) percent(name string, def int) int {
+	v := r.optional(name)
+	if v == "" {
+		return def
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 || n > 100 {
+		r.fail(fmt.Sprintf("%s must be a whole number from 0 to 100, not %q", name, v))
+		return def
+	}
+	return n
 }
 
 // keyFileProblem says why a key file can't be used ("" when it can): read

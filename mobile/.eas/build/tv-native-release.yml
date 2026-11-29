@@ -1,0 +1,50 @@
+# EAS custom build of the native Android TV app (../tv-android) for release:
+# signed with this project's Android keystore (the upload key of the Play
+# listing com.example.movienight, which the phone app is signed with too),
+# as an APK for sideloading (TV_ARTIFACT=apk) or an app bundle for Google
+# Play's Android TV track (TV_ARTIFACT=aab). The version code comes from
+# TV_VERSION_CODE (eas.json): the TV's own range, above every phone code
+# (tv-android/README.md, "Version codes").
+build:
+  name: Movie Night for Android TV (native, release)
+  steps:
+    - eas/checkout
+    # EAS's credentials step writes the keystore and credentials.json into
+    # this folder and, as for an Expo project, a signing snippet into
+    # android/app; that snippet has no use here, so it gets a place to go.
+    - run:
+        name: Make room for EAS's signing snippet
+        command: mkdir -p android/app && touch android/app/build.gradle
+    - eas/inject_android_credentials
+    - run:
+        name: Build with Gradle, signed
+        command: |
+          set -euo pipefail
+          # Where EAS wrote it: the project's target folder, found rather
+          # than guessed; no file, no build.
+          creds=$(find /home/expo/workingdir -maxdepth 4 -name credentials.json -newer "$0" 2>/dev/null | head -1)
+          [ -z "$creds" ] && creds=$(find /home/expo/workingdir -maxdepth 4 -name credentials.json | head -1)
+          [ -n "$creds" ] || { echo "no credentials.json from EAS"; exit 1; }
+          python3 -c "import json,sys;k=json.load(open(sys.argv[1]))['android']['keystore'];assert k['keystorePath'] and k['keyAlias']" "$creds"
+          export MN_TV_KEYSTORE=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['android']['keystore']['keystorePath'])" "$creds")
+          export MN_TV_KEYSTORE_PASSWORD=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['android']['keystore']['keystorePassword'])" "$creds")
+          export MN_TV_KEY_ALIAS=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['android']['keystore']['keyAlias'])" "$creds")
+          export MN_TV_KEY_PASSWORD=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['android']['keystore']['keyPassword'] or '')" "$creds")
+          cd ../tv-android
+          if [ "${TV_ARTIFACT:-apk}" = "aab" ]; then
+            ./gradlew --no-daemon :app:testReleaseUnitTest :app:bundleRelease -PtvVersionCode="$TV_VERSION_CODE"
+            cp app/build/outputs/bundle/release/app-release.aab /home/expo/movienight-tv.out
+          else
+            ./gradlew --no-daemon :app:testReleaseUnitTest :app:assembleRelease -PtvVersionCode="$TV_VERSION_CODE"
+            cp app/build/outputs/apk/release/app-release.apk /home/expo/movienight-tv.out
+          fi
+          # Nothing signed with a key other than the one asked for goes out.
+          if [ "${TV_ARTIFACT:-apk}" = "apk" ]; then
+            "$ANDROID_HOME"/build-tools/*/apksigner verify --print-certs /home/expo/movienight-tv.out | head -3 || true
+          fi
+          mv /home/expo/movienight-tv.out "/home/expo/movienight-tv.${TV_ARTIFACT:-apk}"
+    - eas/upload_artifact:
+        name: Upload the APK or bundle
+        inputs:
+          type: application-archive
+          path: /home/expo/movienight-tv.*

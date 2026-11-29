@@ -14,6 +14,7 @@ import { ActionTiles, EpisodeMarks, ListsSheet, PrimaryButton, RateSheet, type T
 import { Button, ErrorBox, Loading, SectionTitle, tap } from "@/components/ui";
 import { api } from "@/lib/api";
 import { colors, gutter, img } from "@/lib/theme";
+import { focusRing } from "@/lib/tv";
 import { remember } from "@/lib/titleState";
 import type { NextEpisodeOut, RelatedOut, Scores, TitleDetail } from "@/lib/types";
 
@@ -23,7 +24,8 @@ function fmtDate(iso?: string | null) {
   return isNaN(d.getTime()) ? "" : d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
 
-// Where the person stopped (from the Movie Night plugin for Jellyfin).
+// Where the person stopped, from Play here or the Movie Night plugin for
+// Jellyfin, whichever reported last.
 function clock(sec: number) {
   const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = Math.floor(sec % 60);
   return h ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${m}:${String(s).padStart(2, "0")}`;
@@ -116,7 +118,7 @@ export default function Title() {
           {d.genres.length ? <Text style={st.genres}>{d.genres.join("  ·  ")}</Text> : null}
           <ScoreChips d={d} scores={scores} />
           {scoresNote ? <Text style={st.scoresNote}>{scoresNote}</Text> : null}
-          <View style={{ marginTop: 16 }}><PrimaryButton t={t} next={next.data?.next} /></View>
+          <View style={{ marginTop: 16 }}><PrimaryButton t={t} next={next.data?.next} preferred /></View>
           {media === "tv" && next.data?.next ? (() => {
             // Up next: the episode Play starts, with its own heart and stars (that
             // episode's, not the show's); its name opens it on its season page.
@@ -233,7 +235,7 @@ export default function Title() {
         ) : null}
       </ScrollView>
 
-      <Pressable onPress={() => router.back()} style={[st.back, { top: insets.top + 10 }]} accessibilityLabel="Back"><Icon name="left" /></Pressable>
+      <Pressable onPress={() => router.back()} style={({ focused }) => [st.back, { top: insets.top + 10 }, focused && focusRing]} accessibilityLabel="Back"><Icon name="left" /></Pressable>
       {sheet === "rate" ? <RateSheet t={t} review={mine?.review} onClose={() => setSheet(null)} onSaved={onRated} /> : null}
       {sheet === "lists" ? <ListsSheet t={t} onClose={() => setSheet(null)} /> : null}
       {sheet === "watched" ? <WatchedSheet t={t} watches={d.watches || []} onClose={() => setSheet(null)} onChanged={onRated} /> : null}

@@ -1,0 +1,26 @@
+# One tap in the landscape player. On Android by its label (or ID). On an iPhone
+# simulator Maestro taps a landscape app's elements at their portrait
+# position (the tap misses), so there it taps POINT: the spot in the
+# portrait frame, worked out from where the control sits in landscape
+# (portrait x = 100% - landscape y, portrait y = landscape x).
+appId: com.example.movienight
+---
+- runFlow:
+    when:
+      platform: Android
+      true: ${!ID}
+    commands:
+      - tapOn: ${LABEL}
+- runFlow:
+    when:
+      platform: Android
+      true: ${!!ID}
+    commands:
+      - tapOn:
+          id: ${ID}
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn:
+          point: ${POINT}

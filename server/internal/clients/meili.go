@@ -154,33 +154,44 @@ func (m *Meili) DeleteDocuments(ctx context.Context, index string, ids []string)
 func (m *Meili) FieldValues(ctx context.Context, index, field string) (map[string]any, error) {
 	out := map[string]any{}
 	for offset := 0; ; offset += 10000 {
-		resp, err := m.call(ctx, http.MethodPost, "/indexes/"+index+"/documents/fetch",
-			JSON{"fields": []string{"id", field}, "limit": 10000, "offset": offset}, 60*time.Second)
+		docs, total, err := m.Documents(ctx, index, []string{"id", field}, offset, 10000)
 		if err != nil {
 			return nil, err
 		}
-		if resp.Status == http.StatusNotFound {
-			return out, nil
-		}
-		if resp.Status >= 400 {
-			return nil, meiliFail(resp)
-		}
-		var pageData struct {
-			Results []JSON `json:"results"`
-			Total   int    `json:"total"`
-		}
-		if err := decode(resp.Body, &pageData); err != nil {
-			return nil, err
-		}
-		for _, d := range pageData.Results {
+		for _, d := range docs {
 			if id := fmt.Sprint(d["id"]); id != "" {
 				out[id] = d[field]
 			}
 		}
-		if offset+10000 >= pageData.Total {
+		if offset+10000 >= total {
 			return out, nil
 		}
 	}
+}
+
+// Documents is one page of an index's documents (only fields), in
+// Meilisearch's own order, and how many the index holds; no documents and a
+// total of 0 when the index does not exist (yet).
+func (m *Meili) Documents(ctx context.Context, index string, fields []string, offset, limit int) ([]JSON, int, error) {
+	resp, err := m.call(ctx, http.MethodPost, "/indexes/"+index+"/documents/fetch",
+		JSON{"fields": fields, "limit": limit, "offset": offset}, 60*time.Second)
+	if err != nil {
+		return nil, 0, err
+	}
+	if resp.Status == http.StatusNotFound {
+		return nil, 0, nil
+	}
+	if resp.Status >= 400 {
+		return nil, 0, meiliFail(resp)
+	}
+	var page struct {
+		Results []JSON `json:"results"`
+		Total   int    `json:"total"`
+	}
+	if err := decode(resp.Body, &page); err != nil {
+		return nil, 0, err
+	}
+	return page.Results, page.Total, nil
 }
 
 // Task reads one Meilisearch task.
@@ -219,6 +230,9 @@ type SearchOptions struct {
 	Limit         int
 	MediaType     string // "movie", "tv" or "" for both
 	Scores        bool   // ask for _rankingScore on each hit
+	// KeywordsOnly leaves the meaning part out: for a query whose words the
+	// catalog doesn't know, the nearest neighbours by meaning are noise.
+	KeywordsOnly bool
 }
 
 // Search is a hybrid (meaning + words) search. When Meilisearch refuses the
@@ -235,24 +249,38 @@ func (m *Meili) Search(ctx context.Context, query string, o SearchOptions) ([]JS
 	if o.Scores {
 		body["showRankingScore"] = true
 	}
+	path := "/indexes/" + o.Index + "/search"
+	if o.KeywordsOnly {
+		return m.keywordSearch(ctx, path, body)
+	}
 	hybrid := JSON{}
 	for k, v := range body {
 		hybrid[k] = v
 	}
 	hybrid["hybrid"] = JSON{"semanticRatio": o.SemanticRatio, "embedder": "default"}
-	path := "/indexes/" + o.Index + "/search"
 	resp, err := m.call(ctx, http.MethodPost, path, hybrid, 0)
 	if err != nil {
 		return nil, err
 	}
 	if resp.Status >= 400 {
 		m.log.WarnContext(ctx, "hybrid search refused; searching by words only", "index", o.Index, "status", resp.Status)
-		if resp, err = m.call(ctx, http.MethodPost, path, body, 0); err != nil {
-			return nil, err
-		}
-		if resp.Status >= 400 {
-			return nil, meiliFail(resp)
-		}
+		return m.keywordSearch(ctx, path, body)
+	}
+	var out struct {
+		Hits []JSON `json:"hits"`
+	}
+	return out.Hits, decode(resp.Body, &out)
+}
+
+// keywordSearch is a search by words alone (Meilisearch's own, typo
+// tolerant).
+func (m *Meili) keywordSearch(ctx context.Context, path string, body JSON) ([]JSON, error) {
+	resp, err := m.call(ctx, http.MethodPost, path, body, 0)
+	if err != nil {
+		return nil, err
+	}
+	if resp.Status >= 400 {
+		return nil, meiliFail(resp)
 	}
 	var out struct {
 		Hits []JSON `json:"hits"`

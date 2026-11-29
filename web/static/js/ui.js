@@ -1,4 +1,5 @@
 // Shared UI: cards, rows, grids, sheets, toasts, stars, title-state sync.
+import { primaryButton } from "./actions.js";
 import { limits, postRead } from "./api.js";
 import { append, clear, episodeHref, h, icon, img, swap, titleHref } from "./util.js";
 
@@ -94,17 +95,33 @@ export function posterCard(c, { meta = null, onclick = null, episode = null } = 
     meta ? h("div.card-meta", meta) : null);
 }
 
+// An Up next card. A next episode nobody has yet (playable false: not in
+// Movie Night's libraries or Jellyfin) has no play button but the request
+// button, for its season, or how far Sonarr is with that season (Requested,
+// Downloading, Available). "New": out since the person last watched the show.
 export function landscapeCard(e) {
-  const src = e.backdrop ? img(e.backdrop, "w780") : (e.image_item ? `/api/v1/img/jf/${e.series_item || e.image_item}?kind=Backdrop&w=780` : "");
+  const src = e.backdrop ? img(e.backdrop, "w780")
+    : e.image_item ? `/api/v1/img/jf/${e.series_item || e.image_item}?kind=Backdrop&w=780`
+    : e.still ? img(e.still, "w780") : "";
+  const waiting = e.playable === false && e.key && e.season != null;
+  const text = h("div.lt", h("b", e.title || ""), e.subtitle ? h("span", e.subtitle) : (e.runtime_min ? h("span", `${e.runtime_min} min`) : null));
   const lp = h("div.lposter",
     src ? h("img", { src, alt: "", loading: "lazy", decoding: "async" }) : null,
-    h("div.lt", h("b", e.title || ""), e.subtitle ? h("span", e.subtitle) : (e.runtime_min ? h("span", `${e.runtime_min} min`) : null)),
-    h("span.play", icon("play")),
+    e.new ? h("span.lnew", "New") : null,
+    waiting ? null : text,
+    waiting ? null : h("span.play", icon("play")),
     e.progress ? h("div.bar", h("i", { style: { width: `${Math.max(3, e.progress)}%` } })) : null);
   // An episode (Continue watching, Next up) opens that episode; a film its page.
   const href = !e.key ? null : e.media_type === "tv" && e.season != null && e.episode != null
     ? episodeHref(e.tmdb_id, e.season, e.episode) : `/title/${e.media_type}/${e.tmdb_id}`;
-  return h("a.lcard", { href: href || "#", dataset: e.key ? { key: e.key } : {} }, lp);
+  if (!waiting) return h("a.lcard", { href: href || "#", dataset: e.key ? { key: e.key } : {} }, lp);
+  // The button sits beside the text, outside the link (a button inside a
+  // link would open the episode too); the text lets taps through to it.
+  const c = { key: e.key, media_type: e.media_type, tmdb_id: e.tmdb_id, title: e.title };
+  const act = primaryButton(c, { in_library: false, request: e.request, progress: e.download }, { compact: true, seasons: [e.season] });
+  return h("div.lcard.lwait", { dataset: { key: e.key } },
+    h("a.llink", { href }, lp),
+    h("div.lfoot", text, h("div.lact", act)));
 }
 
 // ---------------------------------------------------------------------------

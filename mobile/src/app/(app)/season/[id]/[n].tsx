@@ -1,8 +1,10 @@
 // One season: every episode with a tick (marks Jellyfin played too), a
 // heart (likes that episode) and stars (rates it, 1 to 10 like a title) —
 // that episode only, not the show — Play for episodes in the library, and
-// Request for a season that isn't there. The `episode` param (from Recently
-// watched, Continue watching and Up next) opens that episode and scrolls to it.
+// Request for each episode that isn't there and for the whole season
+// (src/lib/seasonRequests.ts has the rules). The `episode` param (from
+// Recently watched, Continue watching and Up next) opens that episode and
+// scrolls to it.
 import { useEffect, useRef, useState } from "react";
 import { FlatList, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Image } from "expo-image";
@@ -15,6 +17,8 @@ import { EpisodeMarks, PlaySheet } from "@/components/TitleActions";
 import { Chip, ErrorBox, Loading, tap, useToast } from "@/components/ui";
 import { api } from "@/lib/api";
 import { send } from "@/lib/outbox";
+import { episodeAction, seasonAction } from "@/lib/seasonRequests";
+import { canRequest } from "@/lib/upNext";
 import { colors, gutter, img } from "@/lib/theme";
 import type { Episode, MeOut, SeasonOut, TitleDetail } from "@/lib/types";
 
@@ -34,7 +38,27 @@ export default function SeasonScreen() {
   const [open, setOpen] = useState<number | null>(focus);
   const list = useRef<FlatList<Episode>>(null);
   const scrolled = useRef(false);
-  const [requested, setRequested] = useState(false);
+  // The request being sent ("season" or an episode's number): its button
+  // waits, and a second tap sends nothing.
+  const [asking, setAsking] = useState<"season" | number | null>(null);
+
+  // A request of the season or of one episode, then the season read again,
+  // so every episode shows what Sonarr now says of it.
+  const request = async (what: "season" | number) => {
+    if (asking != null) return;
+    setAsking(what);
+    try {
+      const body = what === "season" ? { seasons: [number] } : { episodes: [{ season: number, episode: what }] };
+      const r = await api.post<{ already: boolean }>(`${path}/request`, body);
+      toast(r.already ? "Already requested" : what === "season" ? `Requested season ${number}` : `Requested episode ${what}`);
+      await season.refetch();
+      if (what === "season") qc.invalidateQueries({ queryKey: ["title", "tv", id] });
+    } catch (e: any) {
+      toast(e.message, { error: true });
+    } finally {
+      setAsking(null);
+    }
+  };
 
   const mark = async (eps: Episode[], watched: boolean) => {
     const key = ["season", id, number];
@@ -61,8 +85,9 @@ export default function SeasonScreen() {
   const eps = s?.episodes || [];
   const aired = eps.filter((e) => e.aired);
   const allSeen = aired.length > 0 && aired.every((e) => e.watched);
-  const info = show.data?.seasons.find((x) => x.number === number);
-  const anyInLib = eps.some((e) => e.in_library);
+  // Requests are offered when Sonarr is set up and this profile may ask.
+  const requestable = !!s?.can_request && canRequest(me.data?.profile);
+  const seasonAsk = seasonAction(eps, requestable);
   const focusIndex = focus != null ? eps.findIndex((e) => e.number === focus) : -1;
 
   // The episode asked for: scrolled to once its season has loaded.
@@ -107,17 +132,9 @@ export default function SeasonScreen() {
               <Text style={st.count}>{eps.filter((e) => e.watched).length} of {eps.length} watched</Text>
               {aired.length ? <Chip label={allSeen ? "Season watched" : "Mark season watched"} icon={allSeen ? "tickFill" : "tick"} on={allSeen}
                 onPress={() => mark(allSeen ? aired : aired.filter((e) => !e.watched), !allSeen)} /> : null}
-              {!anyInLib && info?.status !== "available" ? (
-                requested || info?.status ? <Chip label="Requested" icon="clock" on /> : (
-                  <Chip label={`Request season ${number}`} icon="download" onPress={async () => {
-                    try {
-                      const r = await api.post<{ already: boolean }>(`${path}/request`, { seasons: [number] });
-                      setRequested(true);
-                      toast(r.already ? "Already requested" : `Requested season ${number}`);
-                    } catch (e: any) { toast(e.message, { error: true }); }
-                  }} />
-                )
-              ) : null}
+              {seasonAsk.kind === "request" ? (
+                <Chip label={asking === "season" ? "Requesting…" : `Request season ${number}`} icon="download" onPress={() => request("season")} />
+              ) : seasonAsk.kind === "status" ? <Chip label={seasonAsk.label} icon={seasonAsk.icon} on /> : null}
             </View>
           }
           renderItem={({ item: e }) => (
@@ -138,6 +155,7 @@ export default function SeasonScreen() {
                 onAccessibilityTap={() => setOpen(open === e.number ? null : e.number)}>
                 <Text style={[st.epTitle, e.watched ? { color: colors.text2 } : null]}>{e.number}. {e.name}</Text>
                 <Text style={st.epMeta}>{[e.air_date ? (e.aired ? e.air_date : `Airs ${e.air_date}`) : "Date to come", e.runtime ? `${e.runtime}\u00a0min` : null, e.vote ? `★\u00a0${e.vote}` : null].filter(Boolean).join(" · ")}</Text>
+                <EpisodeRequest e={e} requestable={requestable} asking={asking === e.number} onRequest={() => request(e.number)} />
                 {open === e.number && e.overview ? <Text style={st.ov}>{e.overview}</Text> : null}
               </View>
               <View>
@@ -158,6 +176,27 @@ export default function SeasonScreen() {
   );
 }
 
+// An episode's own Request, or how far its request is, under its date.
+function EpisodeRequest({ e, requestable, asking, onRequest }: { e: Episode; requestable: boolean; asking: boolean; onRequest: () => void }) {
+  const a = episodeAction(e, requestable);
+  if (a.kind === "none") return null;
+  if (a.kind === "status") {
+    return (
+      <View style={[st.req, st.reqOn]} accessibilityRole="text" accessibilityLabel={`Episode ${e.number}: ${a.label}`}>
+        <Icon name={a.icon} size={15} color={colors.accent} />
+        <Text style={[st.reqText, { color: colors.accent }]}>{a.label}</Text>
+      </View>
+    );
+  }
+  return (
+    <Pressable onPress={() => { tap(); onRequest(); }} disabled={asking} style={st.req} accessibilityRole="button"
+      accessibilityLabel={`Request episode ${e.number}`} testID={`episode-request-${e.number}`}>
+      <Icon name="download" size={15} color={colors.text2} />
+      <Text style={st.reqText}>{asking ? "Requesting…" : "Request"}</Text>
+    </Pressable>
+  );
+}
+
 const st = StyleSheet.create({
   head: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: gutter, paddingTop: 10 },
   back: { width: 44, height: 44, borderRadius: 22, backgroundColor: "rgba(255,255,255,0.07)", borderWidth: 1, borderColor: colors.line, alignItems: "center", justifyContent: "center" },
@@ -172,4 +211,8 @@ const st = StyleSheet.create({
   epMeta: { color: colors.text3, fontSize: 13.5, marginTop: 2 },
   ov: { color: colors.text2, fontSize: 14, lineHeight: 20, marginTop: 6 },
   tick: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  // As the website's small chip: 36 high here, a comfortable tap.
+  req: { alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 5, height: 36, paddingHorizontal: 12, marginTop: 6, borderRadius: 999, backgroundColor: "rgba(255,255,255,0.07)", borderWidth: 1, borderColor: colors.line },
+  reqOn: { backgroundColor: colors.accentSoft, borderColor: "rgba(245,183,59,0.45)" },
+  reqText: { color: colors.text2, fontWeight: "600", fontSize: 13.5 },
 });

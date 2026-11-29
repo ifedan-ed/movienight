@@ -3,47 +3,41 @@ package stream
 import (
 	"net/http"
 	"net/url"
-	"regexp"
 	"strconv"
 
 	"movienight/server/internal/apierr"
 	"movienight/server/internal/media/protocol"
+	"movienight/server/internal/ticket"
 )
 
-// A library file's addresses under its ticket. The media service writes
-// its playlists with these relative names, so they need no rewriting.
-var (
-	libPlaylistRe = regexp.MustCompile(`^main\.m3u8$`)
-	libInitRe     = regexp.MustCompile(`^hls/init\.mp4$`)
-	libSegmentRe  = regexp.MustCompile(`^hls/(\d{1,6})\.m4s$`)
-)
-
-// libraryTarget maps a path under a library ticket to the media service's
-// route for it. The file, the plan and the play come from the ticket
-// alone; of the browser's query only an external subtitle's name is
+// libraryTarget maps a path under a library ticket (protocol.ParsePart,
+// the same shapes the media service's public route takes) to the media
+// service's route for it. The file, the plan and the play come from the
+// ticket alone; of the browser's query only an external subtitle's name is
 // passed on, and the media service checks it is one of the file's own.
-func (p *Proxy) libraryTarget(c Claims, rel string, query url.Values) (*url.URL, kind, bool) {
+func (p *Proxy) libraryTarget(c ticket.Claims, rel string, query url.Values) (*url.URL, kind, bool) {
+	part, ok := protocol.ParsePart(rel)
+	if !ok {
+		return nil, 0, false
+	}
 	file := url.Values{protocol.KeyFile: {c.File}}
 	hls := url.Values{protocol.KeyFile: {c.File}, protocol.KeyPlan: {c.Plan}, protocol.KeyPlay: {c.Play}}
-	switch {
-	case fileRe.MatchString(rel):
+	switch part.Kind {
+	case protocol.PartFile:
 		return p.media.Target(protocol.File, file), kindFile, true
-	case libPlaylistRe.MatchString(rel):
+	case protocol.PartPlaylist:
 		return p.media.Target(protocol.Playlist, hls), kindPlaylist, true
-	case libInitRe.MatchString(rel):
+	case protocol.PartInit:
 		return p.media.Target(protocol.Init, hls), kindSegment, true
-	case libSegmentRe.MatchString(rel):
-		n := libSegmentRe.FindStringSubmatch(rel)[1]
-		return p.media.Target(protocol.SegmentDir+n+".m4s", hls), kindSegment, true
-	case subtitleRe.MatchString(rel):
-		m := subtitleRe.FindStringSubmatch(rel)
-		if name := query.Get(protocol.KeyName); name != "" && len(name) <= 500 {
+	case protocol.PartSegment:
+		return p.media.Target(protocol.SegmentDir+strconv.Itoa(part.N)+".m4s", hls), kindSegment, true
+	case protocol.PartSubtitle:
+		if name := query.Get(protocol.KeyName); name != "" && len(name) <= protocol.MaxNameLen {
 			file.Set(protocol.KeyName, name)
 		}
-		return p.media.Target(protocol.SubtitleDir+m[1]+"."+m[2], file), kindSubtitle, true
-	case attachmentRe.MatchString(rel):
-		m := attachmentRe.FindStringSubmatch(rel)
-		return p.media.Target(protocol.FontDir+m[1], file), kindAttachment, true
+		return p.media.Target(protocol.SubtitleDir+strconv.Itoa(part.N)+"."+part.Format, file), kindSubtitle, true
+	case protocol.PartFont:
+		return p.media.Target(protocol.FontDir+strconv.Itoa(part.N), file), kindAttachment, true
 	}
 	return nil, 0, false
 }
@@ -51,7 +45,7 @@ func (p *Proxy) libraryTarget(c Claims, rel string, query url.Values) (*url.URL,
 // library serves a library ticket from the media service, as the Jellyfin
 // side does from Jellyfin: Range passed through, the browser's own
 // context, so a closed tab or a seek stops the upstream read at once.
-func (p *Proxy) library(w http.ResponseWriter, r *http.Request, c Claims) {
+func (p *Proxy) library(w http.ResponseWriter, r *http.Request, c ticket.Claims) {
 	if p.media == nil {
 		apierr.Write(w, apierr.NotFound())
 		return
@@ -107,11 +101,22 @@ func (p *Proxy) library(w http.ResponseWriter, r *http.Request, c Claims) {
 	p.pass(w, r, resp, k, method)
 }
 
+// LibraryPrefix is where a library play's addresses start: the media
+// service's public route when publicURL (MEDIA_PUBLIC_URL) is set, so the
+// browser fetches the bytes straight from the machine with the files,
+// else this proxy (Prefix). The paths after the ticket are the same.
+func LibraryPrefix(publicURL string) string {
+	if publicURL == "" {
+		return Prefix
+	}
+	return publicURL + protocol.StreamPrefix
+}
+
 // LibraryHLSURL is a library file's HLS playlist under a ticket.
-func LibraryHLSURL(ticket string) string { return Prefix + ticket + "/main.m3u8" }
+func LibraryHLSURL(prefix, tk string) string { return prefix + tk + "/main.m3u8" }
 
 // ExternalSubtitleURL is a library file's external subtitle under a ticket:
 // its track index, and its name next to the video for the media service.
-func ExternalSubtitleURL(ticket string, index int, format, name string) string {
-	return SubtitleURL(ticket, index, format) + "?" + url.Values{protocol.KeyName: {name}}.Encode()
+func ExternalSubtitleURL(prefix, tk string, index int, format, name string) string {
+	return SubtitleURL(prefix, tk, index, format) + "?" + url.Values{protocol.KeyName: {name}}.Encode()
 }

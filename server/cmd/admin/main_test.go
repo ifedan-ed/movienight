@@ -6,8 +6,10 @@ import (
 	"strings"
 	"testing"
 
+	"movienight/server/internal/clients"
 	"movienight/server/internal/crypto"
 	"movienight/server/internal/testbase"
+	"movienight/server/internal/testenv/fakes"
 )
 
 // withStdin runs f with s on standard input.
@@ -59,5 +61,32 @@ func TestAddResetListAndSignOut(t *testing.T) {
 	}
 	if err := run(ctx, []string{"user", "list"}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// arr check lists the folders and profiles, marks the configured ones,
+// and fails naming a setting that names neither.
+func TestArrCheck(t *testing.T) {
+	r, s := fakes.NewRadarr(t), fakes.NewSonarr(t)
+	up := clients.Upstream()
+	var out strings.Builder
+	good := clients.NewRadarr(up, r.URL, fakes.ArrKey, "/data/media/movies", 4)
+	if err := arrCheck(context.Background(), &out, good, clients.NewSonarr(up, "", "", "", 0)); err != nil {
+		t.Fatal(err, out.String())
+	}
+	if !strings.Contains(out.String(), "* /data/media/movies") || !strings.Contains(out.String(), "* 4  HD-1080p") ||
+		!strings.Contains(out.String(), "Sonarr: not set up") {
+		t.Fatal(out.String())
+	}
+	out.Reset()
+	err := arrCheck(context.Background(), &out, good, clients.NewSonarr(up, s.URL, fakes.ArrKey, "/tv", 9))
+	if err == nil || !strings.Contains(err.Error(), `SONARR_ROOT_FOLDER "/tv"`) || !strings.Contains(err.Error(), "SONARR_QUALITY_PROFILE 9") {
+		t.Fatal(err)
+	}
+	if m, err := parseMap("3=Alice, 4=bob"); err != nil || m[3] != "alice" || m[4] != "bob" {
+		t.Fatal(m, err)
+	}
+	if _, err := parseMap("x=alice"); err == nil {
+		t.Fatal("a bad -map was taken")
 	}
 }

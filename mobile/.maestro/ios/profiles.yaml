@@ -1,0 +1,114 @@
+# "Who's watching?", the PIN pad and a kid's request, on a temporary
+# household (scripts/ios-family.sh: Grown-up with PIN 1234, and Kid, whose
+# requests wait for a grown-up). scripts/e2e.sh puts that household's
+# device token in MAESTRO_E2E_ACCESS for the run. Make a new token for each
+# run: the server asks no PIN for the profile a device is on already, and a
+# run ends on Grown-up.
+#   T=$(mktemp); COMPOSE_DIR=<live checkout> scripts/ios-family.sh > "$T"
+#   scripts/e2e.sh "$T" .eas/workflows/ios-walk-rerun.yml -F build_id=<id> -F flow=profiles
+#   COMPOSE_DIR=<live checkout> scripts/ios-family.sh --end; rm "$T"
+appId: com.example.movienight
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "Movie Night"
+    timeout: 60000
+- runFlow:
+    file: link.yaml
+    env:
+      LINK: "movienight://e2e-signin?token=${MAESTRO_E2E_ACCESS}&server=https%3A%2F%2Fmovienight.example.com"
+- extendedWaitUntil:
+    visible: "Who's watching?"
+    timeout: 30000
+- takeScreenshot: ios-40-who
+- tapOn: "Grown-up"
+- extendedWaitUntil:
+    visible:
+      id: "pin-1"
+    timeout: 5000
+- takeScreenshot: ios-41-pin
+# A wrong PIN: the server's words, an empty pad.
+- tapOn:
+    id: "pin-1"
+- tapOn:
+    id: "pin-2"
+- tapOn:
+    id: "pin-3"
+- tapOn:
+    id: "pin-5"
+- extendedWaitUntil:
+    visible: ".*(Wrong|wrong|PIN).*"
+    timeout: 10000
+- takeScreenshot: ios-42-pin-wrong
+- tapOn:
+    id: "pin-1"
+- tapOn:
+    id: "pin-2"
+- tapOn:
+    id: "pin-3"
+- tapOn:
+    id: "pin-4"
+- extendedWaitUntil:
+    visible: "For You"
+    timeout: 30000
+- takeScreenshot: ios-43-home-grown-up
+# The kid asks for a film nobody has: "Asked a grown-up".
+- tapOn: "Profile"
+- tapOn:
+    id: "profile-switch"
+- tapOn: "Kid"
+- extendedWaitUntil:
+    visible: "For You"
+    timeout: 30000
+- takeScreenshot: ios-44-home-kid
+- runFlow:
+    file: link.yaml
+    env:
+      LINK: "movienight://title/movie/508947"
+- extendedWaitUntil:
+    visible: "Turning Red"
+    timeout: 20000
+- runFlow:
+    when:
+      visible:
+        id: "title-request"
+    commands:
+      - tapOn:
+          id: "title-request"
+- extendedWaitUntil:
+    visible: "Asked a grown-up"
+    timeout: 15000
+- takeScreenshot: ios-45-kid-asked
+# The grown-up sees it waiting.
+- tapOn: "Profile"
+- tapOn:
+    id: "profile-switch"
+- tapOn: "Grown-up"
+- tapOn:
+    id: "pin-1"
+- tapOn:
+    id: "pin-2"
+- tapOn:
+    id: "pin-3"
+- tapOn:
+    id: "pin-4"
+- extendedWaitUntil:
+    visible: "For You"
+    timeout: 30000
+- tapOn: "Profile"
+- extendedWaitUntil:
+    visible: "Asked by a kid"
+    timeout: 15000
+- takeScreenshot: ios-46-profile-asked
+- tapOn: "Asked by a kid"
+- extendedWaitUntil:
+    visible: "Turning Red"
+    timeout: 10000
+- takeScreenshot: ios-47-approvals
+# Say no from the list: the kid's request goes, nothing waits any more.
+- tapOn: "Say no"
+- extendedWaitUntil:
+    visible: "Nothing waiting"
+    timeout: 15000
+- takeScreenshot: ios-48-approvals-answered

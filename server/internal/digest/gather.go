@@ -161,6 +161,18 @@ func (s *Service) Gather(ctx context.Context, user store.User, kind string, star
 		return Data{}, err
 	}
 
+	// "New episodes" (week and month): the next episode of a show the person
+	// watches, out in the period since they last watched it, as the
+	// worker's Up next job keeps it. The period's dates are the person's.
+	var newRows []store.UpNextNewEpisodesRow
+	if kind != "year" {
+		newRows, err = q.UpNextNewEpisodes(ctx, store.UpNextNewEpisodesParams{UserID: user.ID,
+			FromDate: start.In(loc).Format("2006-01-02"), UntilDate: end.In(loc).Format("2006-01-02")})
+		if err != nil {
+			return Data{}, err
+		}
+	}
+
 	// The titles to name: everything watched, the library's newest, and
 	// what was rated (the Python left a rating's name out when the title
 	// was not watched in the same period: an empty line in "Ratings").
@@ -180,6 +192,9 @@ func (s *Service) Gather(ctx context.Context, user store.User, kind string, star
 	}
 	for _, w := range soonRows {
 		soonKeys = append(soonKeys, titles.Key(w.MediaType, int(w.TmdbID)))
+	}
+	for _, r := range newRows {
+		want = append(want, titles.Key("tv", int(r.TmdbID)))
 	}
 	metas, err := s.titles.Ensure(ctx, want, 80)
 	if err != nil {
@@ -329,6 +344,19 @@ func (s *Service) Gather(ctx context.Context, user store.User, kind string, star
 	}
 	sort.SliceStable(coming, func(i, j int) bool { return coming[i].iso < coming[j].iso })
 
+	var newEps []NewEpisode
+	for _, r := range newRows {
+		line := fmt.Sprintf("S%d · E%d", r.Season, r.Episode)
+		if r.Name != "" {
+			line += " – " + r.Name
+		}
+		date := r.AirDate
+		if d, err := time.Parse("2006-01-02", r.AirDate); err == nil {
+			date = d.Format("Jan 2")
+		}
+		newEps = append(newEps, NewEpisode{Title: info(titles.Key("tv", int(r.TmdbID)), ""), Episode: line, Date: date})
+	}
+
 	watched := map[string]bool{}
 	for _, f := range films {
 		if f.Key != nil {
@@ -374,10 +402,11 @@ func (s *Service) Gather(ctx context.Context, user store.User, kind string, star
 		Films: nonNil(films), Shows: firstN(showList, 12),
 		Totals: Totals{Films: len(films), Episodes: episodes, Hours: (minutes + 30) / 60},
 		Rated:  rated, RatedTotal: len(ratedNow), NewFavorites: int(favs),
-		Library: nonNil(library), Coming: firstN(coming, 6),
+		Library: nonNil(library), Coming: firstN(coming, 6), NewEpisodes: firstN(newEps, 8),
 		// Lists cut short say how many more there are, so nothing is left
 		// out without a word.
-		More:      More{Shows: max(0, len(showList)-12), Library: max(0, int(libTotal)-len(library)), Coming: max(0, len(coming)-6)},
+		More: More{Shows: max(0, len(showList)-12), Library: max(0, int(libTotal)-len(library)), Coming: max(0, len(coming)-6),
+			NewEpisodes: max(0, len(newEps)-8)},
 		TopGenres: genres.top(3), Best: best, Picks: picks,
 	}
 	if kind == "year" {

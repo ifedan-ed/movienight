@@ -4,13 +4,11 @@ import (
 	"context"
 	"strings"
 	"testing"
-	"time"
 
 	"movienight/server/internal/store"
 	"movienight/server/internal/testbase"
 	"movienight/server/internal/testenv"
-	"movienight/server/internal/testenv/fakes"
-	"movienight/server/internal/userstate"
+	"movienight/server/internal/titles"
 )
 
 func TestStateIsReadForThePagesTitlesOnly(t *testing.T) {
@@ -56,7 +54,12 @@ func TestStateIsReadForThePagesTitlesOnly(t *testing.T) {
 
 func TestTheStateQueryUsesItsIndexes(t *testing.T) {
 	s, _ := testenv.StartFaked(t, testbase.BaseEnv(t))
-	plan := s.Explain(t, store.StateForTitlesSQL, []string{"movie", "tv"}, []int32{603, 1399}, int32(1), "America/New_York")
+	plan := s.Explain(t, store.StateForTitlesSQL, []string{"movie", "tv"}, []int32{603, 1399}, int32(1), "America/New_York", false)
+	// A kid's page reads the age ratings too: by key, never the whole cache.
+	kid := s.Explain(t, store.StateForTitlesSQL, []string{"movie", "tv"}, []int32{603, 1399}, int32(1), "America/New_York", true)
+	if strings.Contains(kid, "Seq Scan on titles") || !strings.Contains(kid, "titles_pkey") {
+		t.Errorf("a kid's page reads the titles whole:\n%s", kid)
+	}
 	for _, table := range []string{"history", "watchlist", "user_ratings", "favorites", "library_items", "media_files"} {
 		if strings.Contains(plan, "Seq Scan on "+table) {
 			t.Errorf("%s is scanned whole:\n%s", table, plan)
@@ -71,54 +74,82 @@ func TestTheStateQueryUsesItsIndexes(t *testing.T) {
 	}
 }
 
-func TestSeerrStatusIsPulledOnceAndSharedByEveryPage(t *testing.T) {
+func TestRadarrAndSonarrStatusIsPulledOnceAndSharedByEveryPage(t *testing.T) {
 	s, f := testenv.StartFaked(t, testbase.BaseEnv(t))
 	s.Exec(t, `INSERT INTO users (id, username, is_admin, created_at) VALUES (1, 'alice', false, now())`)
-	f.Seerr.Media = []fakes.JSON{
-		{"tmdbId": 603, "mediaType": "movie", "status": 3, "downloadStatus": []fakes.JSON{{"size": 100, "sizeLeft": 25, "status": "downloading", "estimatedCompletionTime": "2026-11-12T20:00:00Z"}}},
-		{"tmdbId": 1399, "mediaType": "tv", "status": 5, "jellyfinMediaId": strings.Repeat("d", 32)},
-	}
+	f.Radarr.Have(603, false, true)
+	f.Radarr.Download(603)
+	f.Sonarr.Have(1399, []int{1, 2, 3}, []int{1, 2, 3})
+	f.Sonarr.Have(1400, []int{2}, []int{1})
 	ctx := context.Background()
 	for i := 0; i < 5; i++ {
-		st, err := s.App.RW.State.Load(ctx, store.User{ID: 1}, []string{"movie:603", "tv:1399", "movie:1"})
+		st, err := s.App.RW.State.Load(ctx, store.User{ID: 1}, []string{"movie:603", "tv:1399", "tv:1400", "movie:1"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		m, show := st.Of("movie", 603), st.Of("tv", 1399)
-		if m.Request == nil || *m.Request != "processing" || m.Progress == nil || m.Progress.Percent != 75 {
+		m, done, part, none := st.Of("movie", 603), st.Of("tv", 1399), st.Of("tv", 1400), st.Of("movie", 1)
+		if m.Request == nil || *m.Request != "processing" || m.Progress == nil || m.Progress.Percent != 40 {
 			t.Fatalf("603: %+v", m)
 		}
-		// Available in Seerr before the library sync knows it: in the library.
-		if !show.InLibrary || show.Request != nil || *show.JellyfinID != strings.Repeat("d", 32) {
-			t.Fatalf("1399: %+v", show)
+		// Sonarr has every season: available (the library shows it by its
+		// next scan).
+		if done.Request == nil || *done.Request != "available" || done.InLibrary {
+			t.Fatalf("1399: %+v", done)
+		}
+		if part.Request == nil || *part.Request != "partial" || none.Request != nil {
+			t.Fatalf("1400: %+v, 1: %+v", part, none)
 		}
 	}
-	if n := f.Seerr.Count("GET /api/v1/media"); n != 1 {
-		t.Fatalf("Seerr's media table was pulled %d times for five pages", n)
+	// One pull of each list and each queue for five pages.
+	if n := f.Radarr.Count("GET /api/v3/movie"); n != 1 {
+		t.Fatalf("Radarr's films were read %d times for five pages", n)
+	}
+	if n := f.Sonarr.Count("GET /api/v3/series"); n != 1 {
+		t.Fatalf("Sonarr's shows were read %d times for five pages", n)
+	}
+	if n := f.Radarr.Count("GET /api/v3/queue"); n != 1 {
+		t.Fatalf("Radarr's queue was read %d times for five pages", n)
 	}
 }
 
-func TestAnEmptySeerrPullKeepsTheMapAndJustRequestedTitles(t *testing.T) {
-	s, f := testenv.StartFaked(t, testbase.BaseEnv(t))
-	s.Exec(t, `INSERT INTO users (id, username, is_admin, created_at) VALUES (1, 'alice', false, now())`)
-	f.Seerr.Media = []fakes.JSON{{"tmdbId": 603, "mediaType": "movie", "status": 2}}
+func TestAKidsCardsKeepOnlyTitlesWithinItsLimit(t *testing.T) {
+	s, _ := testenv.StartFaked(t, testbase.BaseEnv(t))
+	s.Exec(t, `INSERT INTO users (id, username, is_admin, created_at) VALUES (1, 'parent', false, now())`)
+	s.Exec(t, `INSERT INTO users (id, username, is_admin, created_at, account_id, is_kid, max_age)
+		VALUES (2, 'parent~kid', false, now(), 1, true, 10)`)
 	ctx := context.Background()
-	seerr := s.App.RW.State.Seerr()
-	seerr.TTL = 0 // every read pulls again (in the background once a map exists)
-	if got := seerr.Get(ctx, []userstate.Key{{Media: "movie", ID: 603}}); len(got) != 1 {
-		t.Fatalf("first pull: %v", got)
+	// 120 is G and 122 PG in the fake TMDB, 121 R; 9000001 TMDB doesn't know.
+	keys := []string{"movie:120", "movie:121", "movie:122", "movie:9000001"}
+	metas, err := s.App.RW.Titles.Ensure(ctx, keys, len(keys))
+	if err != nil {
+		t.Fatal(err)
 	}
-	// A request made here, then Seerr answers with no media at all.
-	seerr.Put(ctx, userstate.Key{Media: "movie", ID: 604}, map[string]any{"status": 2.0})
-	f.Seerr.SetMedia(nil)
-	before := f.Seerr.Count("GET /api/v1/media")
-	seerr.Get(ctx, []userstate.Key{{Media: "movie", ID: 603}}) // starts a background pull
-	for i := 0; i < 100 && f.Seerr.Count("GET /api/v1/media") == before; i++ {
-		time.Sleep(20 * time.Millisecond)
+	ordered := []*titles.Meta{metas["movie:120"], metas["movie:121"], metas["movie:122"]}
+	kid, err := s.App.RW.Titles.GetMany(ctx, []string{"movie:120"})
+	if err != nil || kid["movie:120"].MinAge == nil || *kid["movie:120"].MinAge != 0 || !kid["movie:120"].AgesRead {
+		t.Fatalf("the age rating wasn't kept with the title: %+v %v", kid["movie:120"], err)
 	}
-	time.Sleep(100 * time.Millisecond) // the pull's writes after its read
-	got := seerr.Get(ctx, []userstate.Key{{Media: "movie", ID: 603}, {Media: "movie", ID: 604}})
-	if len(got) != 2 {
-		t.Fatalf("an empty pull dropped the map: %v", got)
+	ten := int16(10)
+	st, err := s.App.RW.State.Load(ctx, store.User{ID: 2, IsKid: true, MaxAge: &ten}, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []int
+	for _, c := range st.Cards(ordered) {
+		got = append(got, c.TMDBID)
+	}
+	if len(got) != 2 || got[0] != 120 || got[1] != 122 {
+		t.Fatalf("a kid up to 10 got %v", got)
+	}
+	if st.Allowed("movie", 9000001) {
+		t.Fatal("a title with no rating is allowed on a kid's profile")
+	}
+	// The parent: everything, and no age query branch.
+	st, err = s.App.RW.State.Load(ctx, store.User{ID: 1}, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(st.Cards(ordered)); n != 3 {
+		t.Fatalf("the parent got %d cards", n)
 	}
 }

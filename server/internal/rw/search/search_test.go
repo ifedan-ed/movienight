@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"movienight/server/internal/spelling"
 	"movienight/server/internal/testbase"
 	"movienight/server/internal/testenv"
 	"movienight/server/internal/testenv/fakes"
@@ -33,6 +34,7 @@ type searchOut struct {
 	TMDB    []map[string]any `json:"tmdb"`
 	People  []map[string]any `json:"people"`
 	First   string           `json:"first"`
+	PFirst  bool             `json:"people_first"`
 	AI      bool             `json:"ai"`
 	Page    int              `json:"page"`
 	More    map[string]bool  `json:"more"`
@@ -163,6 +165,110 @@ func TestSearchRunsBothWordingsAndSaysSo(t *testing.T) {
 	}
 	if r := search(t, alice, q("treasure map")); r.Fixed != nil {
 		t.Fatal(*r.Fixed)
+	}
+}
+
+func TestAQueryTheCatalogDoesntKnowFindsNothing(t *testing.T) {
+	s, f, alice := start(t, testbase.BaseEnv(t))
+	s.Exec(t, `INSERT INTO app_settings (key, value) VALUES ('catalog_vocab', '{"treasure": 800, "the": 9000}')`)
+	// By meaning, the catalog answers anything with its nearest titles.
+	f.Meili.Catalog = []fakes.JSON{cat(9340, "The Goonies", 0.93, 6433)}
+	f.TMDB.Override("/search/multi", func(w http.ResponseWriter, _ *http.Request) {
+		fakes.Reply(w, fakes.JSON{"results": []fakes.JSON{}, "total_pages": 1})
+	})
+	f.MDBList.Override("/search/any", func(w http.ResponseWriter, _ *http.Request) {
+		fakes.Reply(w, fakes.JSON{"search": []fakes.JSON{}})
+	})
+	for _, junk := range []string{"zzzxqqwv", "the zzzxqqwv"} {
+		r := search(t, alice, q(junk))
+		if len(r.Library)+len(r.TMDB)+len(r.People) != 0 || r.Fixed != nil {
+			t.Fatalf("%q: %v %v %v", junk, field(r.Library, "title"), field(r.TMDB, "title"), r.People)
+		}
+	}
+	// Searched by keywords only, both indexes, twice.
+	if len(f.Meili.Keywords) != 4 {
+		t.Fatal(f.Meili.Keywords)
+	}
+	// A word the catalog knows is searched by meaning as before.
+	if r := search(t, alice, q("treasure")); len(r.TMDB) == 0 || r.TMDB[0]["title"] != "The Goonies" || len(f.Meili.Keywords) != 4 {
+		t.Fatalf("%v %v", field(r.TMDB, "title"), f.Meili.Keywords)
+	}
+}
+
+// vocabulary saves a spelling vocabulary as the catalog job does: words of
+// titles and plots, and the words (and pairs) of people's names.
+func vocabulary(t *testing.T, s *testenv.Server, plots map[string]int, people ...string) {
+	t.Helper()
+	names := map[string]int{}
+	for _, p := range people {
+		spelling.AddName(names, p)
+	}
+	for key, words := range map[string]map[string]int{spelling.VocabKey: plots, spelling.NamesKey: spelling.KeepNames(names)} {
+		raw, _ := json.Marshal(words)
+		s.Exec(t, `INSERT INTO app_settings (key, value) VALUES ($1, $2)`, key, string(raw))
+	}
+}
+
+// plots: "rogen" a rare word of the catalog, "roger" a common one, so as
+// a typo "rogen" would be fixed; "chalamet" not there at all.
+var plots = map[string]int{"seth": 50, "roger": 5000, "rogen": 3, "timothy": 75, "denis": 103, "villeneuve": 6,
+	"treasure": 800, "dune": 160}
+
+func TestANamedPersonComesFirstAndIsNotCorrected(t *testing.T) {
+	s, f, alice := start(t, testbase.BaseEnv(t))
+	vocabulary(t, s, plots, "Seth Rogen", "Seth Green", "Timothée Chalamet", "Denis Villeneuve")
+	var asked sync.Map
+	f.TMDB.Override("/search/multi", func(w http.ResponseWriter, r *http.Request) {
+		asked.Store(r.URL.Query().Get("query"), true)
+		if r.URL.Query().Get("query") != "Seth Rogen" {
+			fakes.Reply(w, fakes.JSON{"results": []fakes.JSON{{"id": 8000, "media_type": "movie", "title": "Roger Dodger", "vote_count": 500}}, "total_pages": 1})
+			return
+		}
+		end := fakes.Movie(109414)
+		end["title"] = "This Is the End"
+		fakes.Reply(w, fakes.JSON{"results": []fakes.JSON{end,
+			{"id": 1, "media_type": "person", "name": "Seth Green"},
+			{"id": 19274, "media_type": "person", "name": "Seth Rogen", "known_for_department": "Acting"}}, "total_pages": 1})
+	})
+	r := search(t, alice, q("Seth Rogen"))
+	if r.Fixed != nil || !r.PFirst || len(r.People) != 2 || r.People[0]["name"] != "Seth Rogen" {
+		t.Fatalf("%v %v %v", r.Fixed, r.PFirst, r.People)
+	}
+	if _, ok := asked.Load("seth roger"); ok {
+		t.Fatal("the wording nobody meant was searched")
+	}
+	// Names with accents, or typed without them, and crew as well as cast.
+	for _, name := range []string{"Timothée Chalamet", "Timothee Chalamet", "Denis Villeneuve"} {
+		if r := search(t, alice, q(name)); r.Fixed != nil {
+			t.Errorf("%q corrected to %q", name, *r.Fixed)
+		}
+	}
+	// A title named better than any person keeps the titles first.
+	if r := search(t, alice, q("This Is the End")); r.PFirst {
+		t.Fatal("people first for a title")
+	}
+	// Real typos are still fixed, beside a name too, and a typo of a name
+	// next to another is read as that name.
+	for typed, want := range map[string]string{"trasure": "treasure", "seth rogen trasure": "seth rogen treasure",
+		"seth rogn": "seth rogen", "Timothée Chalamet in dnue": "timothée chalamet in dune"} {
+		if r := search(t, alice, q(typed)); r.Fixed == nil || *r.Fixed != want {
+			t.Errorf("%q: %v, want %q", typed, r.Fixed, want)
+		}
+	}
+}
+
+// What keeps a name as typed is the vocabulary's names, not TMDB's answer:
+// with no names saved yet, "Seth Rogen" reads as a typo even though TMDB
+// finds the person (both wordings are searched, so nothing is lost).
+func TestWithoutNamesARareNameReadsAsATypo(t *testing.T) {
+	s, f, alice := start(t, testbase.BaseEnv(t))
+	vocabulary(t, s, plots)
+	f.TMDB.Override("/search/multi", func(w http.ResponseWriter, r *http.Request) {
+		fakes.Reply(w, fakes.JSON{"results": []fakes.JSON{
+			{"id": 19274, "media_type": "person", "name": "Seth Rogen", "known_for_department": "Acting"}}, "total_pages": 1})
+	})
+	if r := search(t, alice, q("Seth Rogen")); r.Fixed == nil || *r.Fixed != "seth roger" || len(r.People) != 1 {
+		t.Fatalf("%v %v", r.Fixed, r.People)
 	}
 }
 

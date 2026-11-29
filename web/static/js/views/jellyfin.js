@@ -27,11 +27,10 @@ export default async function render(root) {
         h("div.big-ok", icon("tickFill")),
         h("h2", st.user_name ? `Connected as ${st.user_name}` : "Connected"),
         h("p", `To ${st.server}${st.linked_at ? ` · since ${ago(st.linked_at)}` : ""}.`),
-        h("p.soft", "Your plays in Jellyfin come into your history, Play opens VLC, Infuse or your own player, and your requests reach Seerr as you.")),
+        h("p.soft", "Your plays in Jellyfin, and in Infuse or Kodi through it, come into your history. What you watch here reaches Jellyfin too.")),
       // The last plays read failed, or some plays have no date (not added).
       st.plays_notice ? h("div.note", { role: "status" }, st.plays_notice) : null,
       h("div.rows",
-        h("a.trow", { href: "/settings/players" }, h("span.ic", icon("play")), h("span.tx", h("b", "Players and subtitles"), h("span", "Which app Play opens, and your subtitle language")), icon("right")),
         h("button.trow", { onclick: async (e) => {
           const note = e.currentTarget.querySelector(".tx span");
           note.textContent = "working…";
@@ -71,8 +70,8 @@ export default async function render(root) {
       } }, "Connect"));
     swap(body,
       st.linked
-        ? h("p.intro", `Your Jellyfin plays already come into your history. One more step: sign in once so Play can open VLC, Infuse or your own player.`)
-        : h("p.intro", `Connect your account on ${st.server} so your plays come into your history, Play can open VLC or Infuse, and requests are yours.`),
+        ? h("p.intro", `Your Jellyfin plays already come into your history. One more step: sign in once so what you play here shows in Jellyfin as yours.`)
+        : h("p.intro", `Connect your account on ${st.server} so your plays come into your history, what you play here shows in Jellyfin as yours, and requests are yours.`),
       st.quick_connect === false ? null : qcBox,
       pwBox);
 

@@ -1,0 +1,96 @@
+# Types "martian" on Search's on-screen keyboard with the D-pad alone,
+# from the first key ("a", where the page puts the focus), and waits for
+# the words and the results. Shared by native-search.yaml and
+# native-body.yaml. The keys (SearchKeys.kt), six to a row under the action
+# row: abcdef / ghijkl / mnopqr / stuvwx / yz1234 / 567890.
+appId: com.example.movienight
+---
+- extendedWaitUntil:
+    visible:
+      id: "key-a"
+      focused: true
+    timeout: 20000
+# m
+- pressKey: Remote Dpad Down
+- pressKey: Remote Dpad Down
+- extendedWaitUntil:
+    visible:
+      id: "key-m"
+      focused: true
+    timeout: 3000
+- pressKey: Remote Dpad Center
+# a
+- pressKey: Remote Dpad Up
+- pressKey: Remote Dpad Up
+- extendedWaitUntil:
+    visible:
+      id: "key-a"
+      focused: true
+    timeout: 3000
+- pressKey: Remote Dpad Center
+# r
+- pressKey: Remote Dpad Down
+- pressKey: Remote Dpad Down
+- pressKey: Remote Dpad Right
+- pressKey: Remote Dpad Right
+- pressKey: Remote Dpad Right
+- pressKey: Remote Dpad Right
+- pressKey: Remote Dpad Right
+- extendedWaitUntil:
+    visible:
+      id: "key-r"
+      focused: true
+    timeout: 3000
+- pressKey: Remote Dpad Center
+# t
+- pressKey: Remote Dpad Down
+- pressKey: Remote Dpad Left
+- pressKey: Remote Dpad Left
+- pressKey: Remote Dpad Left
+- pressKey: Remote Dpad Left
+- extendedWaitUntil:
+    visible:
+      id: "key-t"
+      focused: true
+    timeout: 3000
+- pressKey: Remote Dpad Center
+# i
+- pressKey: Remote Dpad Up
+- pressKey: Remote Dpad Up
+- pressKey: Remote Dpad Right
+- extendedWaitUntil:
+    visible:
+      id: "key-i"
+      focused: true
+    timeout: 3000
+- pressKey: Remote Dpad Center
+# a
+- pressKey: Remote Dpad Up
+- pressKey: Remote Dpad Left
+- pressKey: Remote Dpad Left
+- extendedWaitUntil:
+    visible:
+      id: "key-a"
+      focused: true
+    timeout: 3000
+- pressKey: Remote Dpad Center
+# n
+- pressKey: Remote Dpad Down
+- pressKey: Remote Dpad Down
+- pressKey: Remote Dpad Right
+- extendedWaitUntil:
+    visible:
+      id: "key-n"
+      focused: true
+    timeout: 3000
+- pressKey: Remote Dpad Center
+- extendedWaitUntil:
+    visible:
+      id: "search-words"
+      text: "martian"
+    timeout: 5000
+# No Search key: the results come by themselves once typing pauses.
+- extendedWaitUntil:
+    visible:
+      id: "result-lib-0"
+    timeout: 20000

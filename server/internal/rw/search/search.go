@@ -196,7 +196,8 @@ func (s *service) search(ctx context.Context, in *searchIn) (*rw.Body[schema.Sea
 	lastPage, maxHits := s.d.Cfg.RW.SearchMaxPages, s.d.Cfg.SearchMaxHits
 	libLimit, catLimit, shown := LibraryPage*page, CatalogPage*page, OthersPage*page
 
-	// Typos fixed against the catalog's own words; both wordings are searched.
+	// Typos fixed against the catalog's own words and people's names (a
+	// name is never "corrected": spelling); both wordings are searched.
 	vocab, err := s.vocab.Get(ctx)
 	if err != nil {
 		return nil, s.d.Fail(ctx, err)
@@ -206,6 +207,11 @@ func (s *service) search(ctx context.Context, in *searchIn) (*rw.Body[schema.Sea
 	if fixed != q {
 		queries = append(queries, fixed)
 	}
+	// A query none of whose words the catalog knows ("zzzxqqwv") is
+	// searched by keywords only: by meaning it would always find
+	// something, the nearest titles to noise, where "nothing found" is the
+	// answer.
+	keywordsOnly := !vocab.Knows(q) && !vocab.Knows(fixed)
 
 	// Every search of every wording at once; TMDB's pages share one gate.
 	gate := make(chan struct{}, TMDBPagesAtOnce)
@@ -213,11 +219,14 @@ func (s *service) search(ctx context.Context, in *searchIn) (*rw.Body[schema.Sea
 	var wg sync.WaitGroup
 	for i, text := range queries {
 		wg.Add(3)
-		go func() { defer wg.Done(); got[i].lib = s.meili(ctx, text, clients.LibraryIndex, libLimit, m) }()
+		go func() {
+			defer wg.Done()
+			got[i].lib = s.meili(ctx, text, clients.LibraryIndex, libLimit, m, keywordsOnly)
+		}()
 		go func() {
 			defer wg.Done()
 			if s.d.Cfg.CatalogEnabled {
-				got[i].cat = s.meili(ctx, text, clients.CatalogIndex, catLimit, m)
+				got[i].cat = s.meili(ctx, text, clients.CatalogIndex, catLimit, m, keywordsOnly)
 			}
 		}()
 		go func() { defer wg.Done(); got[i].tmdb, got[i].tmdbMore = s.tmdbSearch(ctx, text, page, gate) }()
@@ -368,20 +377,29 @@ func (s *service) search(ctx context.Context, in *searchIn) (*rw.Body[schema.Sea
 	}
 
 	// Every person on the TMDB pages read (no cut): page N + 1 reads more.
+	// Whoever the query names comes first (TMDB orders by popularity), the
+	// rest in TMDB's order.
 	people := []schema.PersonHit{}
 	at := map[int]int{}
+	personMatch := map[int]float64{}
 	for _, r := range results {
 		if r["media_type"] != "person" {
 			continue
 		}
 		pid := int(num(r, "id"))
 		hit := schema.PersonHit{ID: &pid, Name: strp(r, "name"), Photo: strp(r, "profile_path"), KnownFor: strp(r, "known_for_department")}
+		personMatch[pid] = named(str(r, "name"))
 		if j, ok := at[pid]; ok {
 			people[j] = hit
 			continue
 		}
 		at[pid] = len(people)
 		people = append(people, hit)
+	}
+	sort.SliceStable(people, func(i, j int) bool { return personMatch[*people[i].ID] > personMatch[*people[j].ID] })
+	bestPerson := 0.0
+	for _, m := range personMatch {
+		bestPerson = max(bestPerson, m)
 	}
 
 	bestNamed := 0.0
@@ -439,6 +457,9 @@ func (s *service) search(ctx context.Context, in *searchIn) (*rw.Body[schema.Sea
 	if bestOther > bestLib {
 		out.First = "tmdb"
 	}
+	// A query that names a person ("Seth Rogen") better than any title
+	// shows the people first: below thirty titles they would go unseen.
+	out.PeopleFirst = bestPerson >= namedThreshold && bestPerson > bestNamed
 	if fixed != q {
 		out.Corrected = &fixed
 	}
@@ -449,13 +470,18 @@ func (s *service) search(ctx context.Context, in *searchIn) (*rw.Body[schema.Sea
 	return rw.Out(out), nil
 }
 
+// namedThreshold is how closely a query must match a person's name
+// (TitleMatch) to name them, for people_first: exactly, or the start of it;
+// every word somewhere in it (0.85) is not enough.
+const namedThreshold = 0.9
+
 // meili is one Meilisearch search. A failure is logged and the section is
 // empty: a deliberate degrade (as the Python), so one index being down
 // leaves the rest of the search working. (The client itself falls back to
 // keyword search, logged, while the embedder is not ready.)
-func (s *service) meili(ctx context.Context, text, index string, limit int, media string) []clients.JSON {
+func (s *service) meili(ctx context.Context, text, index string, limit int, media string, keywordsOnly bool) []clients.JSON {
 	hits, err := s.d.Clients.Meili.Search(ctx, text, clients.SearchOptions{Index: index,
-		SemanticRatio: s.d.Cfg.RW.MeiliSemanticRatio, Limit: limit, MediaType: media, Scores: true})
+		SemanticRatio: s.d.Cfg.RW.MeiliSemanticRatio, Limit: limit, MediaType: media, Scores: true, KeywordsOnly: keywordsOnly})
 	if err != nil {
 		s.d.Log.WarnContext(ctx, "search failed; that section is empty", "index", index, "err", err)
 		return nil
@@ -608,7 +634,7 @@ func (s *service) searchAI(ctx context.Context, in *searchAIIn) (*rw.Body[schema
 	}
 	out := schema.AiGuessOut{Enabled: true, Matches: []schema.AiGuess{}}
 	for i, mt := range metas {
-		if mt != nil {
+		if mt != nil && st.Allowed(mt.MediaType, mt.TMDBID) {
 			out.Matches = append(out.Matches, schema.AiGuess{Card: st.Card(mt), Why: got[i].why})
 		}
 	}

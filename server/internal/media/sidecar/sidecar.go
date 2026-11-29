@@ -151,6 +151,17 @@ var langs = []lang{
 	{"zu", "zul", "zul", "zulu"}, {"am", "amh", "amh", "amharic"}, {"la", "lat", "lat", "latin"},
 }
 
+// names is each 639-2/B code's English name, as track labels show it.
+var names = func() map[string]string {
+	m := map[string]string{}
+	for _, l := range langs {
+		if _, ok := m[l.b]; !ok {
+			m[l.b] = strings.ToUpper(l.name[:1]) + l.name[1:]
+		}
+	}
+	return m
+}()
+
 var byCode = func() map[string]string {
 	m := map[string]string{}
 	for _, l := range langs {
@@ -174,4 +185,10 @@ var byCode = func() map[string]string {
 // those. "und" (undetermined) is "".
 func Language(s string) string {
 	return byCode[strings.ToLower(strings.TrimSpace(s))]
+}
+
+// Name is the English name of a language given in any form Language reads
+// ("ger", "de", "German" all give "German"); "" when s is none of those.
+func Name(s string) string {
+	return names[Language(s)]
 }

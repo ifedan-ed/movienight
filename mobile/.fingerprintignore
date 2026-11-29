@@ -1,0 +1,11 @@
+# MPVKit's frameworks, which the mpv-player pod downloads at pod install
+# (modules/mpv-player/ios/fetch_mpvkit.rb). They come from the pinned list
+# in mpvkit.json, which is counted, so leaving them out changes nothing a
+# phone gets; counting them made the build's runtime differ from the one
+# EAS computed before pod install.
+modules/mpv-player/ios/vendor/**/*
+
+# app.config.js only adds androidTVRequired to config-tv for the TV build; the
+# resolved config it produces is counted (expoConfig), so counting the file
+# too would only move the phone and iPhone runtimes for nothing.
+app.config.js

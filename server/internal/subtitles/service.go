@@ -22,7 +22,7 @@ import (
 	"movienight/server/internal/config"
 	"movienight/server/internal/ratelimit"
 	"movienight/server/internal/store"
-	"movienight/server/internal/stream"
+	"movienight/server/internal/ticket"
 )
 
 // Limits on one person (docs/limits.md): enough for a family's evening,
@@ -57,17 +57,16 @@ const (
 // Files is what the search reads of the playing file: its name, and two
 // Range reads for the moviehash. The stream proxy implements it.
 type Files interface {
-	FileName(ctx context.Context, c stream.Claims) (string, error)
-	ReadRange(ctx context.Context, c stream.Claims, off int64, n int) ([]byte, int64, error)
+	FileName(ctx context.Context, c ticket.Claims) (string, error)
+	ReadRange(ctx context.Context, c ticket.Claims, off int64, n int) ([]byte, int64, error)
 }
 
 // Service is the online subtitles: search, the stored tracks, their delay.
 type Service struct {
-	q       *store.Queries
-	kv      valkey.Client
-	cache   *cache.Cache
-	log     *slog.Logger
-	isAdmin func(username string) bool
+	q     *store.Queries
+	kv    valkey.Client
+	cache *cache.Cache
+	log   *slog.Logger
 	// sources and files are set after the service is built (the stream
 	// proxy comes later in server.go; tests point the sources at fakes),
 	// and read on every call.
@@ -79,7 +78,7 @@ type Service struct {
 
 // New makes the service with the sources settings turn on.
 func New(cfg *config.Config, q *store.Queries, kv valkey.Client, c *cache.Cache, sources []Source, log *slog.Logger) *Service {
-	s := &Service{q: q, kv: kv, cache: c, log: log, isAdmin: cfg.IsAdmin,
+	s := &Service{q: q, kv: kv, cache: c, log: log,
 		searches:  ratelimit.New(kv, "subtitle-search", SearchesPerHour, time.Hour),
 		downloads: ratelimit.New(kv, "subtitle-download", DownloadsPerHour, time.Hour)}
 	s.SetSources(sources)
@@ -144,7 +143,7 @@ type Item struct {
 	TMDBID  int
 	Season  *int
 	Episode *int
-	File    stream.Claims
+	File    ticket.Claims
 }
 
 // Title is what TMDB says of the film or series.
@@ -161,7 +160,7 @@ type fileFacts struct {
 
 // facts is the playing file's name and moviehash, kept a day. Either may be
 // empty: a file that can't be read is still searched, by its title.
-func (s *Service) facts(ctx context.Context, c stream.Claims) fileFacts {
+func (s *Service) facts(ctx context.Context, c ticket.Claims) fileFacts {
 	f := s.files.Load()
 	if f == nil {
 		return fileFacts{}
@@ -384,10 +383,24 @@ type Track struct {
 	ref       string // the subtitle's id at its source
 }
 
+// Label is the track's name in the player's menu: its language and where
+// it came from ("English · OpenSubtitles"), and SDH for the hard of hearing.
+func (t Track) Label() string {
+	name := t.Language
+	if l, ok := LanguageByCode(t.Language); ok {
+		name = l.Name
+	}
+	label := name + " · " + Labels[t.Source]
+	if t.HearingImpaired {
+		label += " · SDH"
+	}
+	return label
+}
+
 func (s *Service) track(u store.User, id int64, lang, source, ref, release string, hi bool, format string, delayMs int32, by *int32, at time.Time) Track {
 	return Track{ID: id, Language: lang, Source: source, ref: ref, Release: release, HearingImpaired: hi, Format: format,
 		Delay: float64(delayMs) / 1000, AddedBy: by, AddedAt: at,
-		CanRemove: (by != nil && *by == u.ID) || s.isAdmin(u.Username)}
+		CanRemove: (by != nil && *by == u.ID) || u.IsAdmin}
 }
 
 func ptr32(p *int) *int32 {
@@ -542,7 +555,11 @@ func (s *Service) Delete(ctx context.Context, u store.User, id int64) error {
 	if err != nil {
 		return err
 	}
-	if !((r.AddedBy != nil && *r.AddedBy == u.ID) || s.isAdmin(u.Username)) {
+	// The row's admin flag, as everywhere else: it follows ADMIN_USERS on
+	// each visit, and is never set on a kid's profile (users.SeenProfile).
+	// (This used to ask the settings by username, which a profile's
+	// username never matches.)
+	if !((r.AddedBy != nil && *r.AddedBy == u.ID) || u.IsAdmin) {
 		return apierr.New(http.StatusForbidden, "Only the person who added it, or an admin, can remove it")
 	}
 	_, err = s.q.OnlineSubtitleDelete(ctx, id)

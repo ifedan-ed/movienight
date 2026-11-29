@@ -74,7 +74,7 @@ export default async function render(root, { query }) {
         list.append(row(x));
       }
       more = res.more;
-      if (page === 1 && !res.items.length) list.append(h("div.empty", h("b", "Nothing watched yet"), "Plays from Jellyfin and Trakt show up here, and anything you mark as watched."));
+      if (page === 1 && !res.items.length) list.append(h("div.empty", h("b", "Nothing watched yet"), "What you finish playing shows up here, and anything you mark as watched."));
     } catch (e) {
       swap(foot, h("div.err-box", e.message));
       more = false;

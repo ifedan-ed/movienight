@@ -253,6 +253,193 @@ func TestUpNextShowsEveryItemOnePerShow(t *testing.T) {
 	}
 }
 
+// progress saves a watch_progress row as Play here does: position and
+// length in seconds, updated ago.
+func progress(t *testing.T, s *testenv.Server, user, media string, tmdbID int, season, episode *int, pos, dur int, ago time.Duration) {
+	t.Helper()
+	key := fmt.Sprintf("movie:%d", tmdbID)
+	if media == "episode" {
+		key = fmt.Sprintf("tv:%d:%d:%d", tmdbID, *season, *episode)
+	}
+	s.Exec(t, `INSERT INTO watch_progress (user_id, key, media_type, tmdb_id, season, episode, title, episode_title,
+			position_s, duration_s, state, client, device, updated_at)
+		SELECT id, $2, $3, $4, $5, $6, 'As the player named it', 'Pilot', $7, $8, 'stopped', 'Movie Night', 'Browser',
+			now() - make_interval(secs => $9)
+		FROM users WHERE username = $1`, user, key, media, tmdbID, season, episode, pos, dur, ago.Seconds())
+}
+
+// watched records a watch in history, ago.
+func watched(t *testing.T, s *testenv.Server, user, media string, tmdbID int, season, episode *int, ago time.Duration) {
+	t.Helper()
+	s.Exec(t, `INSERT INTO history (user_id, media_type, tmdb_id, season, episode, title, watched_at, source)
+		SELECT id, $2, $3, $4, $5, 'Watched', now() - make_interval(secs => $6), 'player' FROM users WHERE username = $1`,
+		user, media, tmdbID, season, episode, ago.Seconds())
+}
+
+// libraryShow puts episodes of a show in Movie Night's own library: each
+// pair is a season and its first episode; a third number is the file's
+// last episode (one file of several).
+func libraryShow(t *testing.T, s *testenv.Server, tmdbID int, eps ...[]int) {
+	t.Helper()
+	s.Exec(t, `INSERT INTO media_libraries (name, kind, paths) VALUES ('Shows', 'shows', '{/shows}') ON CONFLICT DO NOTHING`)
+	for _, e := range eps {
+		var end *int
+		if len(e) > 2 {
+			end = &e[2]
+		}
+		s.Exec(t, `INSERT INTO media_files (library_id, path, size, mtime, probe, media_type, parsed_title, season, episode, episode_end, tmdb_id)
+			SELECT min(id), $1, 1, 1, '{}', 'tv', 'Show', $2, $3, $4, $5 FROM media_libraries`,
+			fmt.Sprintf("/shows/%d/S%02dE%02d.mkv", tmdbID, e[0], e[1]), e[0], e[1], end, tmdbID)
+	}
+}
+
+func n(v int) *int { return &v }
+
+// upNext is the Up next row's items (none: no row).
+func upNext(t *testing.T, c *testenv.Client, tab string) []map[string]any {
+	t.Helper()
+	rows := get(t, c, "/api/v1/rows/continue?tab="+tab)["rows"].([]any)
+	if len(rows) == 0 {
+		return nil
+	}
+	return items(rows[0].(map[string]any))
+}
+
+func keysOf(got []map[string]any) []string {
+	out := make([]string, len(got))
+	for i, m := range got {
+		out[i], _ = m["key"].(string)
+	}
+	return out
+}
+
+func TestUpNextHasMovieNightsOwnProgressWithoutJellyfin(t *testing.T) {
+	s, _ := testenv.StartFaked(t, testbase.BaseEnv(t))
+	alice, bob := s.Client("alice", true), s.Client("bob", true)
+	get(t, alice, "/api/v1/home")
+	get(t, bob, "/api/v1/home")
+	progress(t, s, "alice", "movie", 4, nil, nil, 1500, 6000, time.Minute)
+	// Not in Up next: finished (past 90 %), opened by mistake (under a
+	// minute), and marked watched after the position was kept.
+	progress(t, s, "alice", "movie", 8, nil, nil, 5500, 6000, time.Minute)
+	progress(t, s, "alice", "movie", 12, nil, nil, 30, 6000, time.Minute)
+	// A three-minute clip counts from 5 % in (9 s), not a whole minute.
+	progress(t, s, "alice", "movie", 24, nil, nil, 10, 180, 3*time.Minute)
+	progress(t, s, "alice", "movie", 16, nil, nil, 1500, 6000, time.Hour)
+	watched(t, s, "alice", "movie", 16, nil, nil, time.Minute)
+	// A film with no length from the player: the title's runtime (100 min).
+	progress(t, s, "alice", "movie", 20, nil, nil, 3000, 0, 2*time.Minute)
+	s.Exec(t, `UPDATE watch_progress SET duration_s = NULL WHERE key = 'movie:20'`)
+
+	got := upNext(t, alice, "for_you")
+	if k := keysOf(got); len(k) != 3 || k[0] != "movie:4" || k[1] != "movie:20" || k[2] != "movie:24" {
+		t.Fatal(k)
+	}
+	m := got[0]
+	if m["title"] != "Movie 4" || m["progress"] != 25.0 || m["runtime_min"] != 100.0 || m["poster"] != "/p4.jpg" ||
+		m["backdrop"] != "/b4.jpg" || m["media_type"] != "movie" || m["tmdb_id"] != 4.0 {
+		t.Fatal(m)
+	}
+	if got[1]["progress"] != 50.0 || got[1]["runtime_min"] != 100.0 {
+		t.Fatal(got[1])
+	}
+	if len(upNext(t, alice, "shows")) != 0 || len(upNext(t, bob, "for_you")) != 0 {
+		t.Fatal("films in the shows tab, or alice's progress on bob's Home")
+	}
+	// The plan reads the person's rows by index, never every row.
+	plan := s.Explain(t, store.UpNextOwnSQL, int32(1), "", time.Now(), []int32{}, int32(60), 0.05, 0.9, "2026-11-23")
+	if strings.Contains(plan, "Seq Scan") {
+		t.Fatal(plan)
+	}
+}
+
+func TestUpNextOffersTheNextEpisodeInTheLibrary(t *testing.T) {
+	s, _ := testenv.StartFaked(t, testbase.BaseEnv(t))
+	alice := s.Client("alice", true)
+	get(t, alice, "/api/v1/home")
+	// Show 1399: S1E1 and S1E2 watched (out of order); the library has up
+	// to S2E1, so the next one is S1E3.
+	libraryShow(t, s, 1399, []int{1, 1}, []int{1, 2}, []int{1, 3}, []int{2, 1})
+	watched(t, s, "alice", "episode", 1399, n(1), n(2), 2*time.Hour)
+	watched(t, s, "alice", "episode", 1399, n(1), n(1), time.Hour)
+	// Show 1400: one file holds E1 and E2; after E1 the next is E2.
+	libraryShow(t, s, 1400, []int{1, 1, 2}, []int{1, 3})
+	watched(t, s, "alice", "episode", 1400, n(1), n(1), 3*time.Hour)
+	// Show 1401: caught up with the library. Show 1402: last watched two
+	// years ago. Neither is offered.
+	libraryShow(t, s, 1401, []int{1, 1})
+	watched(t, s, "alice", "episode", 1401, n(1), n(1), time.Minute)
+	libraryShow(t, s, 1402, []int{1, 1}, []int{1, 2})
+	watched(t, s, "alice", "episode", 1402, n(1), n(1), 2*365*24*time.Hour)
+	// Show 1403: an episode part way through, after the last finished one:
+	// it stands for the show (one card per show), with its progress.
+	libraryShow(t, s, 1403, []int{1, 1}, []int{1, 2}, []int{1, 3})
+	watched(t, s, "alice", "episode", 1403, n(1), n(1), 4*time.Hour)
+	progress(t, s, "alice", "episode", 1403, n(1), n(2), 600, 2400, 30*time.Minute)
+
+	got := upNext(t, alice, "shows")
+	if k := keysOf(got); len(k) != 3 || k[0] != "tv:1403" || k[1] != "tv:1399" || k[2] != "tv:1400" {
+		t.Fatal(k)
+	}
+	if got[0]["subtitle"] != "S1 · E2 – Pilot" || got[0]["progress"] != 25.0 || got[0]["title"] != "Show 1403" {
+		t.Fatal(got[0])
+	}
+	if got[1]["subtitle"] != "S1 · E3" || got[1]["season"] != 1.0 || got[1]["episode"] != 3.0 || got[1]["progress"] != 0.0 {
+		t.Fatal(got[1])
+	}
+	if got[2]["episode"] != 2.0 {
+		t.Fatal(got[2])
+	}
+	if len(upNext(t, alice, "movies")) != 0 {
+		t.Fatal("episodes in the films tab")
+	}
+}
+
+func TestUpNextMergesJellyfinsNewestFirstOneCardPerTitle(t *testing.T) {
+	s, f := testenv.StartFaked(t, testbase.BaseEnv(t))
+	alice := s.Client("alice", true)
+	get(t, alice, "/api/v1/home")
+	s.SeedLibrary(t) // Jellyfin's show "b"x32 is TMDB 1399
+	s.Exec(t, `UPDATE users SET jellyfin_user_id = $1 WHERE username = 'alice'`, strings.Repeat("f", 32))
+	ago := func(d time.Duration) string { return time.Now().Add(-d).UTC().Format(time.RFC3339Nano) }
+	f.Jellyfin.Resume = []fakes.JSON{
+		// Movie 4 in both: Movie Night's own is newer and wins.
+		{"Id": strings.Repeat("1", 32), "Type": "Movie", "Name": "Movie 4", "ProviderIds": fakes.JSON{"Tmdb": "4"},
+			"UserData": fakes.JSON{"PlayedPercentage": 70.0, "LastPlayedDate": ago(48 * time.Hour)}},
+		// Movie 5 in Jellyfin only, an hour ago.
+		{"Id": strings.Repeat("2", 32), "Type": "Movie", "Name": "Movie 5", "ProviderIds": fakes.JSON{"Tmdb": "5"},
+			"UserData": fakes.JSON{"PlayedPercentage": 10.0, "LastPlayedDate": ago(time.Hour)}},
+	}
+	// Show 1399's next episode, dated by its newest watch here (5 hours).
+	f.Jellyfin.NextUp = []fakes.JSON{{"Id": strings.Repeat("3", 32), "Type": "Episode", "Name": "Next",
+		"SeriesId": strings.Repeat("b", 32), "SeriesName": "Show 1399", "ParentIndexNumber": 1, "IndexNumber": 4}}
+	watched(t, s, "alice", "episode", 1399, n(1), n(3), 5*time.Hour)
+	progress(t, s, "alice", "movie", 4, nil, nil, 1200, 6000, time.Minute)
+	progress(t, s, "alice", "movie", 6, nil, nil, 1200, 6000, 3*time.Hour)
+
+	got := upNext(t, alice, "for_you")
+	if k := keysOf(got); len(k) != 4 || k[0] != "movie:4" || k[1] != "movie:5" || k[2] != "movie:6" || k[3] != "tv:1399" {
+		t.Fatal(k)
+	}
+	if got[0]["progress"] != 20.0 || got[0]["jellyfin_id"] != nil {
+		t.Fatal("movie 4 is not Movie Night's own", got[0])
+	}
+	if got[1]["progress"] != 10.0 || got[1]["jellyfin_id"] != strings.Repeat("2", 32) {
+		t.Fatal(got[1])
+	}
+	if got[3]["subtitle"] != "S1 · E4 – Next" || got[3]["jellyfin_id"] != strings.Repeat("3", 32) {
+		t.Fatal(got[3])
+	}
+	// Jellyfin down: Movie Night's own half still shows.
+	f.Jellyfin.Fail("/Shows/NextUp", http.StatusBadGateway)
+	if err := s.KV.Do(context.Background(), s.KV.B().Flushall().Build()).Error(); err != nil {
+		t.Fatal(err) // the cached answer forgotten
+	}
+	if k := keysOf(upNext(t, alice, "for_you")); len(k) != 2 || k[0] != "movie:4" || k[1] != "movie:6" {
+		t.Fatal(k)
+	}
+}
+
 func TestBecauseYouWatchedLooksPastALongBinge(t *testing.T) {
 	// 700 episodes of one show, newest; 20 films before them. The Python's
 	// read of the 600 newest rows found one title; all 15 seeds are found.

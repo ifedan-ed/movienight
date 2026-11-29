@@ -399,6 +399,11 @@ func TestAListCutShortSaysHowManyMore(t *testing.T) {
 	if !strings.Contains(page, "…and 3 more shows") || !strings.Contains(text, "...and 3 more shows") {
 		t.Error("the cut is not said")
 	}
+	// The posters come from this server's picture store, by whole address
+	// (a mail client has no page to resolve a path against), never TMDB's.
+	if !strings.Contains(page, `src="http://mn.test/img/w185/p1000.jpg"`) || strings.Contains(page, "image.tmdb.org") {
+		t.Error("the posters are not this server's")
+	}
 }
 
 func TestTheSameWatchTwiceInOneEveningCountsOnce(t *testing.T) {
@@ -429,6 +434,52 @@ func TestALongCommentIsShortenedWithAMark(t *testing.T) {
 	}
 	if len(data.Rated) != 1 || data.Rated[0].Title != "Movie 603" || data.Best == nil {
 		t.Errorf("%+v", data.Rated)
+	}
+}
+
+// "New episodes": the next episode of a show the person watches, out in
+// the week since they last watched it (internal/upnext keeps it), and only
+// in the week's dates.
+func TestNewEpisodesOfShowsBeingWatchedAreInTheWeek(t *testing.T) {
+	in := setup(t, nil, nil)
+	u := in.user("alice")
+	in.watch(u, 603, inLastWeek())
+	for _, r := range []struct {
+		show  int
+		date  string
+		isNew bool
+		name  string
+	}{{900, "2026-11-04", true, "Return"}, {901, "2026-11-05", false, "Seen it out"}, {902, "2026-11-09", true, "Next week's"},
+		{903, "2026-11-01", true, "Last week's"}} {
+		in.exec(`INSERT INTO up_next_episodes (user_id, tmdb_id, season, episode, name, air_date, is_new) VALUES ($1, $2, 2, 5, $3, $4, $5)`,
+			u.ID, r.show, r.name, r.date, r.isNew)
+	}
+	if in.run("week") != 1 {
+		t.Fatal("not sent")
+	}
+	html := in.mail.sent[0].HTML
+	if !strings.Contains(html, "New episodes") || !strings.Contains(html, "Show 900") || !strings.Contains(html, "S2 · E5 – Return") ||
+		!strings.Contains(html, "Nov 4") {
+		t.Fatal("the new episode is not in it")
+	}
+	for _, not := range []string{"Show 901", "Show 902", "Show 903"} {
+		if strings.Contains(html, not) {
+			t.Error(not, "is in it")
+		}
+	}
+}
+
+// A week with nothing watched but a new episode of a show the person
+// watches is still worth an email: the new episode is the news.
+func TestAWeekWithOnlyANewEpisodeIsSent(t *testing.T) {
+	in := setup(t, nil, nil)
+	u := in.user("alice")
+	in.exec(`INSERT INTO up_next_episodes (user_id, tmdb_id, season, episode, name, air_date, is_new) VALUES ($1, 900, 2, 5, 'Return', '2026-11-04', true)`, u.ID)
+	if in.run("week") != 1 {
+		t.Fatal("a week with only a new episode was not sent")
+	}
+	if !strings.Contains(in.mail.sent[0].HTML, "New episodes") || !strings.Contains(in.mail.sent[0].HTML, "Show 900") {
+		t.Error("the new episode is not in it")
 	}
 }
 

@@ -5,6 +5,7 @@ import { ActivityIndicator, Animated, Pressable, StyleSheet, Text, View, type St
 import * as Haptics from "expo-haptics";
 
 import { colors, gutter } from "../lib/theme";
+import { focusRing } from "../lib/tv";
 import { Icon, type IconName } from "./Icon";
 
 export function tap() {
@@ -13,9 +14,11 @@ export function tap() {
 
 type Kind = "play" | "request" | "status" | "ghost" | "quiet" | "danger";
 
-export function Button({ label, icon, kind = "quiet", onPress, disabled, busy, small, style, testID }: {
+export function Button({ label, icon, kind = "quiet", onPress, disabled, busy, small, style, testID, preferred }: {
   label: string; icon?: IconName; kind?: Kind; onPress?: () => void; disabled?: boolean; busy?: boolean; small?: boolean;
   style?: StyleProp<ViewStyle>; testID?: string;
+  /** On a TV: takes the remote's focus when it appears. */
+  preferred?: boolean;
 }) {
   const look = BUTTON[kind];
   return (
@@ -23,8 +26,9 @@ export function Button({ label, icon, kind = "quiet", onPress, disabled, busy, s
       accessibilityRole="button"
       testID={testID}
       disabled={disabled || busy}
+      hasTVPreferredFocus={preferred}
       onPress={() => { tap(); onPress?.(); }}
-      style={({ pressed }) => [styles.btn, small && styles.btnSmall, look.box, (disabled || busy) && { opacity: 0.6 }, pressed && { transform: [{ scale: 0.985 }] }, style]}
+      style={({ pressed, focused }) => [styles.btn, small && styles.btnSmall, look.box, (disabled || busy) && { opacity: 0.6 }, pressed && { transform: [{ scale: 0.985 }] }, focused && focusRing, style]}
     >
       {busy ? <ActivityIndicator color={look.text.color as string} /> : icon ? <Icon name={icon} size={small ? 18 : 22} color={look.text.color as string} /> : null}
       <Text style={[styles.btnText, small && { fontSize: 15 }, look.text]} numberOfLines={1}>{label}</Text>
@@ -43,7 +47,7 @@ const BUTTON: Record<Kind, { box: ViewStyle; text: { color: string } }> = {
 
 export function Chip({ label, on, icon, onPress }: { label: string; on?: boolean; icon?: IconName; onPress?: () => void }) {
   return (
-    <Pressable onPress={() => { tap(); onPress?.(); }} style={[styles.chip, on && styles.chipOn]} accessibilityRole="button" accessibilityState={{ selected: !!on }}>
+    <Pressable onPress={() => { tap(); onPress?.(); }} style={({ focused }) => [styles.chip, on && styles.chipOn, focused && focusRing]} accessibilityRole="button" accessibilityState={{ selected: !!on }}>
       {icon ? <Icon name={icon} size={18} color={on ? colors.accent : colors.text2} /> : null}
       <Text style={[styles.chipText, on && { color: colors.accent }]}>{label}</Text>
     </Pressable>
@@ -54,7 +58,7 @@ export function Segmented<T extends string>({ value, options, onChange }: { valu
   return (
     <View style={styles.seg}>
       {options.map(([v, label]) => (
-        <Pressable key={v} onPress={() => { if (v !== value) { tap(); onChange(v); } }} style={[styles.segBtn, v === value && styles.segOn]}>
+        <Pressable key={v} onPress={() => { if (v !== value) { tap(); onChange(v); } }} style={({ focused }) => [styles.segBtn, v === value && styles.segOn, focused && focusRing]}>
           <Text style={[styles.segText, v === value && { color: colors.text }]}>{label}</Text>
         </Pressable>
       ))}

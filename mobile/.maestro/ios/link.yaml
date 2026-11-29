@@ -1,0 +1,7 @@
+# Opens one of the app's own links and says yes to iOS's "Open in Movie Night?".
+appId: com.example.movienight
+---
+- openLink: ${LINK}
+- tapOn:
+    text: "Open"
+    optional: true

@@ -24,6 +24,8 @@ type SearchOut struct {
 	People  []PersonHit `json:"people"`
 	// Which section holds the best match, so it can be shown first.
 	First string `json:"first" required:"false" default:"library" enum:"library,tmdb"`
+	// The query names a person better than any title: people go first.
+	PeopleFirst bool `json:"people_first" required:"false" default:"false"`
 	// The search as it was run after fixing typos, when that changed it.
 	Corrected *string `json:"corrected" required:"false" nullable:"true"`
 	// It reads like a described plot and the AI is on: ask /search/ai too.

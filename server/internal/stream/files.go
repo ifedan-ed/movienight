@@ -21,6 +21,7 @@ import (
 	"strings"
 
 	"movienight/server/internal/clients"
+	"movienight/server/internal/ticket"
 )
 
 // maxRead caps one ReadRange.
@@ -29,7 +30,7 @@ const maxRead = 1 << 20
 // ReadRange reads n bytes of the ticket's file from off, with a Range
 // request, and returns them with the whole file's size (from
 // Content-Range).
-func (p *Proxy) ReadRange(ctx context.Context, c Claims, off int64, n int) ([]byte, int64, error) {
+func (p *Proxy) ReadRange(ctx context.Context, c ticket.Claims, off int64, n int) ([]byte, int64, error) {
 	if n <= 0 || n > maxRead || off < 0 {
 		return nil, 0, errors.New("stream: bad range")
 	}
@@ -73,7 +74,7 @@ func (p *Proxy) ReadRange(ctx context.Context, c Claims, off int64, n int) ([]by
 // FileName is the name of the ticket's file without its folders
 // ("Film.2010.1080p.BluRay.x264-GROUP.mkv"): a library ticket carries its
 // path; a Jellyfin one is read from Jellyfin's item.
-func (p *Proxy) FileName(ctx context.Context, c Claims) (string, error) {
+func (p *Proxy) FileName(ctx context.Context, c ticket.Claims) (string, error) {
 	if c.Library() {
 		return path.Base(c.File), nil
 	}

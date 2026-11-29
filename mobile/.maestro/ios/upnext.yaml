@@ -1,0 +1,61 @@
+# Up next at the end of an episode: The Sketch Show S1 E8 (the last of its
+# season) goes on to S2 E1. Near the end the card shows with its countdown;
+# Cancel takes it away; a second play left to run starts the next season's
+# first episode by itself.
+appId: com.example.movienight
+---
+- runFlow:
+    file: link.yaml
+    env:
+      LINK: "movienight://watch/tv/11204?season=1&episode=8"
+- extendedWaitUntil:
+    visible:
+      id: "player-exact"
+    timeout: 30000
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 5000
+    optional: true
+# Near the end of the bar (an iPhone 16 Pro held upright): inside the
+# last 30 s, where the card comes in.
+- tapOn:
+    point: "73%,78%"
+- extendedWaitUntil:
+    visible:
+      id: "upnext-countdown"
+    timeout: 20000
+- takeScreenshot: ios-40-up-next
+- tapOn:
+    id: "upnext-cancel"
+- assertNotVisible:
+    id: "upnext-countdown"
+- takeScreenshot: ios-41-up-next-cancelled
+- tapOn:
+    id: "player-close"
+- runFlow:
+    file: link.yaml
+    env:
+      LINK: "movienight://watch/tv/11204?season=1&episode=8"
+- extendedWaitUntil:
+    visible:
+      id: "player-exact"
+    timeout: 30000
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 5000
+    optional: true
+# Near the end of the bar (an iPhone 16 Pro held upright): inside the
+# last 30 s, where the card comes in.
+- tapOn:
+    point: "73%,78%"
+- extendedWaitUntil:
+    visible:
+      id: "upnext-countdown"
+    timeout: 20000
+# The countdown runs out (10 s): the next season's first episode plays.
+- extendedWaitUntil:
+    visible: ".*S02 E01.*"
+    timeout: 45000
+- takeScreenshot: ios-42-next-season-playing
+- tapOn:
+    id: "player-close"

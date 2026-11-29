@@ -1,0 +1,244 @@
+# Coming back to the app where it was left (run at the end of
+# native-body.yaml, on the title page with Resume focused).
+#
+# Mid-film, the Home button: the film pauses. Back into the app, the same
+# second, paused, with the controls up. Home again, and the app's process
+# is ended as Android ends a TV app in the background (killApp: am kill);
+# opened again, the player is put back at that second, paused (no "Who's
+# watching?" in between), and Back goes to the film's title page with
+# Resume focused. Then Home's focus: a card opened from a row, and Back
+# from its page, lands on that card again (the screenshots show it).
+appId: com.example.movienight
+---
+# Search (after Home's case below): typed by the D-pad, a result opened and
+# Back lands on the same result; Back to the keys, the drawer, out.
+# Resume: the player, playing; a few seconds in.
+- pressKey: Remote Dpad Center
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 15000
+    optional: true
+# The controls up, the time read, and straight to the TV's home screen.
+- pressKey: Remote Dpad Down
+- extendedWaitUntil:
+    visible:
+      id: "player-time"
+    timeout: 5000
+- copyTextFrom:
+    id: "player-time"
+- evalScript: ${output.left = (function (t) { var p = t.split(':'), s = 0; for (var i = 0; i < p.length; i++) s = s * 60 + parseInt(p[i], 10); return s; })(maestro.copiedText)}
+- takeScreenshot: native-26-before-home
+- pressKey: Home
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 5000
+    optional: true
+- takeScreenshot: native-27-tv-home
+# Back into the app (its process still there): the same second, paused.
+- launchApp:
+    stopApp: false
+- extendedWaitUntil:
+    visible:
+      id: "player-time"
+    timeout: 15000
+- assertVisible:
+    id: "player-paused"
+- copyTextFrom:
+    id: "player-time"
+- evalScript: ${output.back1 = (function (t) { var p = t.split(':'), s = 0; for (var i = 0; i < p.length; i++) s = s * 60 + parseInt(p[i], 10); return s; })(maestro.copiedText)}
+# Where it paused is the moment Home was pressed: a few seconds after the
+# time was read (the emulator's screenshot and key press are slow).
+- assertTrue: ${output.back1 >= output.left && output.back1 - output.left <= 8}
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 3000
+    optional: true
+- takeScreenshot: native-28-back-paused
+# Paused holds: the time is the same seconds later.
+- copyTextFrom:
+    id: "player-time"
+- assertTrue: ${(function (t) { var p = t.split(':'), s = 0; for (var i = 0; i < p.length; i++) s = s * 60 + parseInt(p[i], 10); return s; })(maestro.copiedText) == output.back1}
+# Home again, and the process ended as Android would (am kill).
+- pressKey: Home
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 3000
+    optional: true
+- killApp
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 3000
+    optional: true
+- launchApp:
+    stopApp: false
+# The player again (a fresh stream), at that second, paused.
+- extendedWaitUntil:
+    visible:
+      id: "player-time"
+    timeout: 60000
+- assertNotVisible: "Who's watching\\?"
+# Paused once its first frame is drawn (Loading until then: the stream
+# decodes from the keyframe before the saved second, slowly on the
+# emulator's software decoder).
+- extendedWaitUntil:
+    visible:
+      id: "player-paused"
+    timeout: 30000
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 4000
+    optional: true
+- copyTextFrom:
+    id: "player-time"
+- evalScript: ${output.back2 = (function (t) { var p = t.split(':'), s = 0; for (var i = 0; i < p.length; i++) s = s * 60 + parseInt(p[i], 10); return s; })(maestro.copiedText)}
+# At the second it left (within 2 s). The clock shows the saved second
+# whatever the stream holds; that the picture is that second's frame is in
+# the emulator's log: the mn-sync line "reader from init.mp4: first frame
+# at" must be at or before it. A media service from before a resume's run
+# started where it begins (cf0b999) begins the stream at a later keyframe
+# (32.7 s for 20.9 s in The Martian), and that later frame is what shows.
+- assertTrue: ${output.back2 >= output.back1 - 2 && output.back2 - output.back1 <= 2}
+- takeScreenshot: native-29-after-kill
+# Cold return again: Home, the process ended, opened: the picture is
+# there, paused.
+- pressKey: Home
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 3000
+    optional: true
+- killApp
+- launchApp:
+    stopApp: false
+- extendedWaitUntil:
+    visible:
+      id: "player-time"
+    timeout: 60000
+# Paused once its first frame is drawn (Loading until then: the stream
+# decodes from the keyframe before the saved second, slowly on the
+# emulator's software decoder).
+- extendedWaitUntil:
+    visible:
+      id: "player-paused"
+    timeout: 30000
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 4000
+    optional: true
+- copyTextFrom:
+    id: "player-time"
+- evalScript: ${output.back3 = (function (t) { var p = t.split(':'), s = 0; for (var i = 0; i < p.length; i++) s = s * 60 + parseInt(p[i], 10); return s; })(maestro.copiedText)}
+- assertTrue: ${output.back3 >= output.back2 - 2 && output.back3 - output.back2 <= 2}
+- takeScreenshot: native-29b-after-kill-2
+# Cold return again: Home, the process ended, opened: the picture is
+# there, paused.
+- pressKey: Home
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 3000
+    optional: true
+- killApp
+- launchApp:
+    stopApp: false
+- extendedWaitUntil:
+    visible:
+      id: "player-time"
+    timeout: 60000
+# Paused once its first frame is drawn (Loading until then: the stream
+# decodes from the keyframe before the saved second, slowly on the
+# emulator's software decoder).
+- extendedWaitUntil:
+    visible:
+      id: "player-paused"
+    timeout: 30000
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 4000
+    optional: true
+- copyTextFrom:
+    id: "player-time"
+- evalScript: ${output.back4 = (function (t) { var p = t.split(':'), s = 0; for (var i = 0; i < p.length; i++) s = s * 60 + parseInt(p[i], 10); return s; })(maestro.copiedText)}
+- assertTrue: ${output.back4 >= output.back3 - 2 && output.back4 - output.back3 <= 2}
+- takeScreenshot: native-29c-after-kill-3
+# Play/pause has the focus: OK plays on from there.
+- pressKey: Remote Dpad Center
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 6000
+    optional: true
+- takeScreenshot: native-30-plays-on
+- pressKey: Remote Media Play Pause
+# Paused, Back leaves the player for the title page, Resume focused.
+- pressKey: Back
+- extendedWaitUntil:
+    visible:
+      id: "title-play"
+    timeout: 15000
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 2500
+    optional: true
+- takeScreenshot: native-31-title-after-kill
+# Home's focus, the owner's case: down four rows and three cards right, OK
+# (a title page, or Continue watching's player), Back: the same row and
+# card have the focus, scrolled as before (the spotlight names it).
+- openLink: "movienight://"
+- extendedWaitUntil:
+    visible: "Featured"
+    timeout: 30000
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 6000
+    optional: true
+- repeat:
+    times: 4
+    commands:
+      - pressKey: Remote Dpad Down
+      - extendedWaitUntil:
+          visible: "never-on-screen"
+          timeout: 1200
+          optional: true
+- repeat:
+    times: 3
+    commands:
+      - pressKey: Remote Dpad Right
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 2500
+    optional: true
+- copyTextFrom:
+    id: "spot-title"
+- evalScript: ${output.spot = maestro.copiedText}
+- takeScreenshot: native-32-home-focus
+- pressKey: Remote Dpad Center
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 8000
+    optional: true
+- takeScreenshot: native-33-opened
+# A player (Continue watching): its first Back may only hide the controls.
+- pressKey: Back
+- extendedWaitUntil:
+    visible:
+      id: "home-tab-for_you"
+    timeout: 6000
+    optional: true
+- runFlow:
+    when:
+      notVisible:
+        id: "home-tab-for_you"
+    commands:
+      - pressKey: Back
+- extendedWaitUntil:
+    visible:
+      id: "home-tab-for_you"
+    timeout: 15000
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 5000
+    optional: true
+- copyTextFrom:
+    id: "spot-title"
+- assertTrue: ${maestro.copiedText == output.spot}
+- takeScreenshot: native-34-home-same-card
+# Search: the on-screen keyboard, the results and back (native-search.yaml).
+- runFlow: native-search.yaml

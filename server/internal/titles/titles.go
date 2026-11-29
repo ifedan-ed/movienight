@@ -20,6 +20,10 @@
 //     stale detailed row, a page at a time with keyset paging, with no
 //     nightly cap: the Python refreshed at most a few hundred a night, so a
 //     large cache never caught up.
+//   - Each title's age rating (min_age, migration 0026) is read from the
+//     same details call (it asks TMDB for the certifications too), so a kid
+//     profile's limit costs no TMDB call for a title seen before. A title
+//     never fetched in full is read on demand (ReadAges), only for kids.
 package titles
 
 import (
@@ -34,6 +38,7 @@ import (
 	"sync"
 	"time"
 
+	"movienight/server/internal/agerating"
 	"movienight/server/internal/clients"
 	"movienight/server/internal/store"
 )
@@ -108,6 +113,11 @@ type Meta struct {
 	VoteCount     *int     `json:"vote_count,omitempty"`
 	IMDbID        *string  `json:"imdb_id,omitempty"`
 	Detailed      bool     `json:"detailed,omitempty"`
+	// MinAge is the age the title is rated for (package agerating), nil
+	// when it has none; AgesRead says whether it was read at all (a list
+	// page's title carries no certification).
+	MinAge   *int `json:"min_age,omitempty"`
+	AgesRead bool `json:"ages_read,omitempty"`
 }
 
 // Vote is the card's rounded score (one decimal), nil for none or zero.
@@ -250,7 +260,11 @@ func NormalizeAll(results []clients.JSON, media string) []*Meta {
 func FromRow(t store.Title) *Meta {
 	m := &Meta{Key: t.Key, MediaType: t.MediaType, TMDBID: int(t.TmdbID), Title: t.Title, OriginalTitle: t.OriginalTitle,
 		ReleaseDate: t.ReleaseDate, PosterPath: t.PosterPath, BackdropPath: t.BackdropPath, Overview: t.Overview,
-		VoteAverage: t.VoteAverage, IMDbID: t.ImdbID, Detailed: t.Detailed}
+		VoteAverage: t.VoteAverage, IMDbID: t.ImdbID, Detailed: t.Detailed, AgesRead: t.AgesRead}
+	if t.MinAge != nil {
+		a := int(*t.MinAge)
+		m.MinAge = &a
+	}
 	if t.Year != nil {
 		y := int(*t.Year)
 		m.Year = &y
@@ -278,13 +292,25 @@ type Fetcher interface {
 type Service struct {
 	q    *store.Queries
 	tmdb func() Fetcher
-	log  *slog.Logger
+	// region is WATCH_REGION: whose age ratings are read first.
+	region string
+	log    *slog.Logger
 }
 
 // New makes the service. tmdb is read on every call (tests swap the TMDB
-// client after the app is built).
-func New(q *store.Queries, tmdb func() Fetcher, log *slog.Logger) *Service {
-	return &Service{q: q, tmdb: tmdb, log: log}
+// client after the app is built). region is WATCH_REGION.
+func New(q *store.Queries, tmdb func() Fetcher, region string, log *slog.Logger) *Service {
+	return &Service{q: q, tmdb: tmdb, region: region, log: log}
+}
+
+// normalize is Normalize for a details answer, with the title's age rating
+// read from it.
+func (s *Service) normalize(got clients.JSON, media string) *Meta {
+	m := Normalize(got, media)
+	if m != nil {
+		m.MinAge, m.AgesRead = agerating.FromTMDB(got, media, s.region)
+	}
+	return m
 }
 
 // GetMany reads the cached titles for keys (missing ones are absent).
@@ -333,6 +359,8 @@ type row struct {
 	VoteCount     *int     `json:"vote_count"`
 	IMDbID        *string  `json:"imdb_id"`
 	Detailed      bool     `json:"detailed"`
+	MinAge        *int     `json:"min_age"`
+	AgesRead      bool     `json:"ages_read"`
 }
 
 // Upsert writes metas (detailed: from TMDB's details call), sorted by key,
@@ -352,7 +380,7 @@ func (s *Service) Upsert(ctx context.Context, metas []*Meta, detailed bool) erro
 		r := row{Key: m.Key, MediaType: m.MediaType, TMDBID: m.TMDBID, Title: m.Title, OriginalTitle: m.OriginalTitle,
 			Year: m.Year, ReleaseDate: m.ReleaseDate, PosterPath: m.PosterPath, BackdropPath: m.BackdropPath,
 			Overview: m.Overview, Runtime: m.Runtime, VoteAverage: m.VoteAverage, VoteCount: m.VoteCount,
-			IMDbID: m.IMDbID, Detailed: detailed}
+			IMDbID: m.IMDbID, Detailed: detailed, MinAge: m.MinAge, AgesRead: m.AgesRead}
 		if len(m.Genres) > 0 {
 			b, _ := json.Marshal(m.Genres)
 			g := string(b)
@@ -450,7 +478,7 @@ func (s *Service) Ensure(ctx context.Context, keys []string, maxFetch int) (map[
 			metas = append(metas, bare)
 			continue
 		}
-		if m := Normalize(got, media); m != nil {
+		if m := s.normalize(got, media); m != nil {
 			metas = append(metas, m)
 		}
 	}
@@ -565,7 +593,7 @@ func (s *Service) RefreshStale(ctx context.Context, now time.Time) (refreshed, m
 				continue
 			}
 			media, _, _ := Split(k)
-			if m := Normalize(got, media); m != nil {
+			if m := s.normalize(got, media); m != nil {
 				metas = append(metas, m)
 			}
 		}
@@ -577,4 +605,70 @@ func (s *Service) RefreshStale(ctx context.Context, now time.Time) (refreshed, m
 		last := rows[len(rows)-1]
 		p.AfterFetched, p.AfterKey = last.FetchedAt, last.Key
 	}
+}
+
+// ReadAges reads the age ratings of titles whose rating is not known yet,
+// for a kid profile's page: up to maxFetch of them from TMDB now
+// (EnsureAtOnce at a time), each stored with the rest of its details so it
+// is never asked for again. The answer maps each key read to its age (nil:
+// TMDB has no rating for it, which a kid's limit treats as too old). A key
+// TMDB couldn't answer for, or beyond maxFetch, is absent: the caller hides
+// it for now, and a later page reads it.
+func (s *Service) ReadAges(ctx context.Context, keys []string, maxFetch int) (map[string]*int, error) {
+	out := map[string]*int{}
+	keys = dedupe(keys)
+	var valid []string
+	for _, k := range keys {
+		if _, _, ok := Split(k); ok {
+			valid = append(valid, k)
+		}
+	}
+	if len(valid) > maxFetch {
+		valid = valid[:maxFetch]
+	}
+	if len(valid) == 0 {
+		return out, nil
+	}
+	var metas []*Meta
+	for k, got := range s.fetch(ctx, valid) {
+		media, id, _ := Split(k)
+		if got == nil {
+			// TMDB has no such title: remembered as rated "none", so a kid
+			// never sees it and it is not asked for again.
+			metas = append(metas, &Meta{Key: k, MediaType: media, TMDBID: id, AgesRead: true})
+			out[k] = nil
+			continue
+		}
+		if m := s.normalize(got, media); m != nil {
+			// A details answer without certifications (TMDB trouble on its
+			// side) still counts as read: no rating, so hidden for kids.
+			m.AgesRead = true
+			metas = append(metas, m)
+			out[k] = m.MinAge
+		}
+	}
+	if err := s.Upsert(ctx, metas, true); err != nil {
+		return nil, fmt.Errorf("title ages write: %w", err)
+	}
+	return out, nil
+}
+
+// Age is one title's age rating for a kid profile's check (a title page, a
+// play): the stored one, else read from TMDB now. ok false: it couldn't be
+// read just now (TMDB trouble), which the caller treats as not allowed.
+func (s *Service) Age(ctx context.Context, media string, id int) (age *int, ok bool, err error) {
+	k := Key(media, id)
+	have, err := s.GetMany(ctx, []string{k})
+	if err != nil {
+		return nil, false, err
+	}
+	if m := have[k]; m != nil && m.AgesRead {
+		return m.MinAge, true, nil
+	}
+	got, err := s.ReadAges(ctx, []string{k}, 1)
+	if err != nil {
+		return nil, false, err
+	}
+	a, ok := got[k]
+	return a, ok, nil
 }

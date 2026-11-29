@@ -1,0 +1,151 @@
+# The walk after sign-in (walk.yaml has what it checks).
+appId: com.example.movienight
+---
+- extendedWaitUntil:
+    visible: "For You"
+    timeout: 60000
+- runFlow: wait.yaml
+- takeScreenshot: ios-03-home
+- scroll
+- runFlow: wait.yaml
+- takeScreenshot: ios-04-home-rows
+- scrollUntilVisible:
+    element: "For You"
+    direction: UP
+- tapOn: "Shows"
+- runFlow: wait.yaml
+- takeScreenshot: ios-05-home-shows
+# Discover
+- tapOn: "Discover"
+- runFlow: wait.yaml
+- takeScreenshot: ios-06-discover
+- tapOn: "Shows"
+- runFlow: wait.yaml
+- takeScreenshot: ios-07-discover-shows
+# Search
+- tapOn: "Search"
+- tapOn: "Titles, people, or describe a movie"
+- inputText: "martian"
+- runFlow: wait.yaml
+- takeScreenshot: ios-08-search
+- tapOn: "Search"
+- tapOn: "Titles, people, or describe a movie"
+- eraseText
+- inputText: "a stranded astronaut grows potatoes on mars"
+- extendedWaitUntil:
+    visible: "Best guess"
+    timeout: 20000
+    optional: true
+- takeScreenshot: ios-09-search-described
+# A film's page, its sheets
+- runFlow:
+    file: link.yaml
+    env:
+      LINK: "movienight://title/movie/286217"
+- extendedWaitUntil:
+    visible: "The Martian"
+    timeout: 20000
+- runFlow: wait.yaml
+- takeScreenshot: ios-10-title
+- scroll
+- takeScreenshot: ios-11-title-more
+- scroll
+- takeScreenshot: ios-12-title-cast
+- scrollUntilVisible:
+    element:
+      id: "title-rate"
+    direction: UP
+- tapOn:
+    id: "title-rate"
+- extendedWaitUntil:
+    visible: "Save"
+    timeout: 5000
+- takeScreenshot: ios-13-rate
+- tapOn: "Cancel"
+- tapOn:
+    id: "title-lists"
+- runFlow: wait.yaml
+- takeScreenshot: ios-14-add-to-list
+- tapOn: "Done"
+- tapOn:
+    id: "title-watched"
+- runFlow: wait.yaml
+- takeScreenshot: ios-15-watched
+- tapOn: "Cancel"
+# A show, a season, a person
+- runFlow:
+    file: link.yaml
+    env:
+      LINK: "movienight://title/tv/1396"
+- extendedWaitUntil:
+    visible: "Breaking Bad"
+    timeout: 20000
+- runFlow: wait.yaml
+- takeScreenshot: ios-16-show
+- runFlow:
+    file: link.yaml
+    env:
+      LINK: "movienight://season/1396/1?episode=3"
+- runFlow: wait.yaml
+- takeScreenshot: ios-17-season
+- runFlow:
+    file: link.yaml
+    env:
+      LINK: "movienight://person/17419"
+- runFlow: wait.yaml
+- takeScreenshot: ios-18-person
+# Lists
+- tapOn: "Lists"
+- runFlow: wait.yaml
+- takeScreenshot: ios-19-lists
+- tapOn: "Watchlist"
+- runFlow: wait.yaml
+- takeScreenshot: ios-20-watchlist
+- tapOn: "Lists"
+- tapOn: "Favorites"
+- runFlow: wait.yaml
+- takeScreenshot: ios-20a-favorites
+- tapOn: "Lists"
+- tapOn: "Ratings"
+- runFlow: wait.yaml
+- takeScreenshot: ios-20b-ratings
+- tapOn: "Lists"
+- runFlow:
+    when:
+      visible: "Walk picks"
+    commands:
+      - tapOn: "Walk picks"
+      - runFlow: wait.yaml
+      - takeScreenshot: ios-20c-list
+      - tapOn: "Lists"
+# Profile and the settings
+- tapOn: "Profile"
+- runFlow: wait.yaml
+- takeScreenshot: ios-21-profile
+- scroll
+- takeScreenshot: ios-22-profile-settings
+- tapOn: "Subtitles"
+- runFlow: wait.yaml
+- takeScreenshot: ios-23-subtitle-settings
+- tapOn: "Profile"
+- tapOn: "Notifications"
+- runFlow: wait.yaml
+- takeScreenshot: ios-23a-notifications
+- tapOn: "Profile"
+- tapOn: "Signed-in devices"
+- runFlow: wait.yaml
+- takeScreenshot: ios-24-devices
+- tapOn: "Profile"
+- tapOn: "Sign in a TV"
+- takeScreenshot: ios-25-sign-in-tv
+- tapOn: "Profile"
+- tapOn: "Requests"
+- runFlow: wait.yaml
+- takeScreenshot: ios-26-requests
+- tapOn: "Profile"
+- tapOn: "Time zone"
+- runFlow: wait.yaml
+- takeScreenshot: ios-27-time-zone
+- tapOn: "Cancel"
+- runFlow: player.yaml
+- runFlow: upnext.yaml

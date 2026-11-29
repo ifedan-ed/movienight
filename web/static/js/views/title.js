@@ -7,7 +7,8 @@ import { back } from "../nav.js";
 import { fillPosters, remember, rowEl, states } from "../ui.js";
 import { episodeHref, fmtDate, h, icon, img, initials, runtime, sourceLabel, swap } from "../util.js";
 
-// Where the person stopped (from the Movie Night plugin for Jellyfin).
+// Where the person stopped, from Play here or the Movie Night plugin for
+// Jellyfin, whichever reported last.
 function clock(sec) {
   const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = Math.floor(sec % 60);
   return h ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${m}:${String(s).padStart(2, "0")}`;
@@ -132,6 +133,19 @@ export default async function render(root, { params }) {
   const onState = (e) => { if (e.detail.key === key) { paintActions(); primary.paint(e.detail.state); } };
   document.addEventListener("mn:state", onState);
 
+  // --- where you are in it ("Watching now", "Stopped at"). The player's
+  // last report lands after Back has already shown this page again: when
+  // it has (mn:played), the line is read afresh.
+  const resumeSlot = h("div", { style: { display: "contents" } }, resumeLine(d.resume, media === "tv" ? id : null));
+  const onPlayed = async (e) => {
+    if (e.detail.key !== key) return;
+    try {
+      const fresh = await get(`/api/v1/title/${media}/${id}`, { fresh: true });
+      swap(resumeSlot, resumeLine(fresh.resume, media === "tv" ? id : null));
+    } catch { /* the line as it was */ }
+  };
+  document.addEventListener("mn:played", onPlayed);
+
   // --- your watches (movies; shows have their episode lists)
   const watchesBox = h("div");
   function paintWatches() {
@@ -231,7 +245,7 @@ export default async function render(root, { params }) {
       (d.genres || []).length ? h("div.d-genres", d.genres.map((g) => h("span", g))) : null,
       scores,
       scoresNote,
-      h("div.d-primary", primary, nextNote, upNext, resumeLine(d.resume, media === "tv" ? id : null)),
+      h("div.d-primary", primary, nextNote, upNext, resumeSlot),
       actions,
       d.tagline ? h("p.tagline", d.tagline) : null,
       d.overview ? h("p.overview", { style: d.tagline ? {} : { marginTop: "22px" } }, d.overview) : null,
@@ -266,20 +280,25 @@ export default async function render(root, { params }) {
     fillPosters(related);
   }).catch(() => {});
 
+  // Requested or downloading: the page follows it; Radarr or Sonarr has
+  // it and the library doesn't yet: until the worker's scan finds it.
+  const following = (s) => ["pending", "processing", "partial"].includes(s.request) || (s.request === "available" && !s.in_library);
   const s0 = states.get(key) || {};
-  if (["pending", "processing", "partial"].includes(s0.request)) startPolling(c, (next) => primary.paint(next));
+  if (following(s0)) startPolling(c, (next) => primary.paint(next));
 
   return {
     onShow: () => {
       document.addEventListener("mn:state", onState);
+      document.addEventListener("mn:played", onPlayed);
       const s = states.get(key) || {};
       primary.paint(s);
       paintActions();
       loadNext();
-      if (["pending", "processing", "partial"].includes(s.request)) startPolling(c, (next) => primary.paint(next));
+      if (following(s)) startPolling(c, (next) => primary.paint(next));
     },
     onHide: () => {
       document.removeEventListener("mn:state", onState);
+      document.removeEventListener("mn:played", onPlayed);
       stopPolling(key);
     },
   };

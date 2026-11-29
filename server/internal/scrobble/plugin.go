@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -34,6 +35,22 @@ type PluginEvent struct {
 
 // DoneShare: past this share of the runtime a stop counts as finished.
 const DoneShare = 0.9
+
+// OpenPlayStale: a play still open ("playing" or "paused") that nothing
+// has reported on for this long is read as stopped. The website's player
+// reports every 10 s (paused too), Jellyfin's clients about as often; a
+// play cut off without a stop (a browser killed, a phone out of battery)
+// would otherwise say "Watching now" for ever.
+const OpenPlayStale = 5 * time.Minute
+
+// ReadState is a watch_progress state as of now: "stopped" for an open
+// play gone quiet (OpenPlayStale), else as stored.
+func ReadState(state string, updated, now time.Time) string {
+	if (state == "playing" || state == "paused") && now.Sub(updated) > OpenPlayStale {
+		return "stopped"
+	}
+	return state
+}
 
 // ProgressKey is a watch_progress key: one row per person and film or
 // episode.

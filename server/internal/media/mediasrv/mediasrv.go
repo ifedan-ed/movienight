@@ -1,10 +1,12 @@
 // Package mediasrv is the media service's HTTP side (cmd/media): scans,
 // the file itself, HLS, subtitles and fonts, and the play stop, each on a
-// route of package protocol behind the shared secret.
+// route of package protocol behind the shared secret; and, when
+// MEDIA_ALLOWED_ORIGIN is set, the same bytes for the browser under a
+// ticket the API signed (public.go).
 //
 // It reads only files inside its media folders (MEDIA_LIBRARIES), whatever
-// a caller asks for: the secret proves the API is calling, the folders
-// bound what even the API can reach.
+// a caller asks for: the secret or the ticket proves the API sent the
+// call, the folders bound what even the API can reach.
 package mediasrv
 
 import (
@@ -32,6 +34,11 @@ import (
 type Server struct {
 	Secret  string
 	Allowed []string // MEDIA_LIBRARIES
+	// Origin is MEDIA_ALLOWED_ORIGIN: the site (the API's PUBLIC_URL
+	// origin) whose pages fetch library files straight from here. Empty:
+	// the public stream route is not served, and every byte goes through
+	// the API's proxy.
+	Origin  string
 	Scanner *scan.Scanner
 	Engine  *engine.Engine
 	Log     *slog.Logger
@@ -42,7 +49,9 @@ type Server struct {
 const maxScanRequest = 64 << 20
 
 // writeIdle: a scan line the API does not take for this long ends the
-// scan (the server itself has no write timeout: a film is a long answer).
+// scan, and a browser on the public route that takes no bytes for this
+// long is dropped, as the API's proxy drops one (the server itself has no
+// write timeout: a film is a long answer).
 const writeIdle = 2 * time.Minute
 
 var (
@@ -50,6 +59,21 @@ var (
 	subtitleRe = regexp.MustCompile(`^(\d{1,5})\.(vtt|ass)$`)
 	fontRe     = regexp.MustCompile(`^(\d{1,5})$`)
 )
+
+// call is one request's inputs: from the query on the API's routes, from
+// the ticket on the browser's (public.go). The file is checked against the
+// media folders either way.
+type call struct {
+	file string // the video's path
+	plan string // plan.Plan.String()
+	play string // the Movie Night play
+	name string // an external subtitle's name; "" for an embedded one
+}
+
+func queryCall(r *http.Request) call {
+	q := r.URL.Query()
+	return call{file: q.Get(protocol.KeyFile), plan: q.Get(protocol.KeyPlan), play: q.Get(protocol.KeyPlay), name: q.Get(protocol.KeyName)}
+}
 
 // Handler is every route.
 func (s *Server) Handler() http.Handler {
@@ -59,12 +83,36 @@ func (s *Server) Handler() http.Handler {
 		_, _ = io.WriteString(w, "ok\n")
 	})
 	mux.HandleFunc("POST "+protocol.Scan, s.auth(s.scan))
-	mux.HandleFunc("GET "+protocol.File, s.auth(s.file))
-	mux.HandleFunc("GET "+protocol.Playlist, s.auth(s.playlist))
-	mux.HandleFunc("GET "+protocol.Init, s.auth(s.init))
-	mux.HandleFunc("GET "+protocol.SegmentDir+"{name}", s.auth(s.segment))
-	mux.HandleFunc("GET "+protocol.SubtitleDir+"{name}", s.auth(s.subtitle))
-	mux.HandleFunc("GET "+protocol.FontDir+"{name}", s.auth(s.font))
+	mux.HandleFunc("GET "+protocol.File, s.auth(func(w http.ResponseWriter, r *http.Request) { s.file(w, r, queryCall(r)) }))
+	mux.HandleFunc("GET "+protocol.Playlist, s.auth(func(w http.ResponseWriter, r *http.Request) { s.playlist(w, r, queryCall(r)) }))
+	mux.HandleFunc("GET "+protocol.Init, s.auth(func(w http.ResponseWriter, r *http.Request) { s.init(w, r, queryCall(r)) }))
+	mux.HandleFunc("GET "+protocol.SegmentDir+"{name}", s.auth(func(w http.ResponseWriter, r *http.Request) {
+		m := segmentRe.FindStringSubmatch(r.PathValue("name"))
+		if m == nil {
+			http.NotFound(w, r)
+			return
+		}
+		n, _ := strconv.Atoi(m[1])
+		s.segment(w, r, queryCall(r), n)
+	}))
+	mux.HandleFunc("GET "+protocol.SubtitleDir+"{name}", s.auth(func(w http.ResponseWriter, r *http.Request) {
+		m := subtitleRe.FindStringSubmatch(r.PathValue("name"))
+		if m == nil {
+			http.NotFound(w, r)
+			return
+		}
+		index, _ := strconv.Atoi(m[1])
+		s.subtitle(w, r, queryCall(r), index, m[2])
+	}))
+	mux.HandleFunc("GET "+protocol.FontDir+"{name}", s.auth(func(w http.ResponseWriter, r *http.Request) {
+		m := fontRe.FindStringSubmatch(r.PathValue("name"))
+		if m == nil {
+			http.NotFound(w, r)
+			return
+		}
+		index, _ := strconv.Atoi(m[1])
+		s.font(w, r, queryCall(r), index)
+	}))
 	mux.HandleFunc("POST "+protocol.Stop, s.auth(s.stop))
 	mux.HandleFunc("GET "+protocol.Status, s.auth(func(w http.ResponseWriter, _ *http.Request) {
 		// The folders too: the Libraries page offers them when adding one.
@@ -73,6 +121,9 @@ func (s *Server) Handler() http.Handler {
 			Folders []string `json:"folders"`
 		}{s.Engine.Status(), s.Allowed})
 	}))
+	if s.Origin != "" {
+		s.registerPublic(mux)
+	}
 	return mux
 }
 
@@ -86,10 +137,10 @@ func (s *Server) auth(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// fileParam is the request's video, refused unless it is a file inside
-// the media folders.
-func (s *Server) fileParam(w http.ResponseWriter, r *http.Request) (string, bool) {
-	f := r.URL.Query().Get(protocol.KeyFile)
+// fileParam is the call's video, refused unless it is a file inside the
+// media folders.
+func (s *Server) fileParam(w http.ResponseWriter, c call) (string, bool) {
+	f := c.file
 	if f == "" || !filepath.IsAbs(f) {
 		http.Error(w, "no file", http.StatusBadRequest)
 		return "", false
@@ -108,22 +159,21 @@ func (s *Server) fileParam(w http.ResponseWriter, r *http.Request) (string, bool
 	return f, true
 }
 
-func (s *Server) request(w http.ResponseWriter, r *http.Request) (engine.Request, bool) {
-	f, ok := s.fileParam(w, r)
+func (s *Server) request(w http.ResponseWriter, c call) (engine.Request, bool) {
+	f, ok := s.fileParam(w, c)
 	if !ok {
 		return engine.Request{}, false
 	}
-	p, err := plan.Parse(r.URL.Query().Get(protocol.KeyPlan))
+	p, err := plan.Parse(c.plan)
 	if err != nil || p.Mode == plan.Direct {
 		http.Error(w, "bad plan", http.StatusBadRequest)
 		return engine.Request{}, false
 	}
-	play := r.URL.Query().Get(protocol.KeyPlay)
-	if play == "" || len(play) > 64 {
+	if c.play == "" || len(c.play) > 64 {
 		http.Error(w, "no play", http.StatusBadRequest)
 		return engine.Request{}, false
 	}
-	return engine.Request{File: f, Plan: p, Play: play}, true
+	return engine.Request{File: f, Plan: p, Play: c.play}, true
 }
 
 // scan streams a scan's events as JSON lines, flushed one by one.
@@ -154,8 +204,8 @@ func (s *Server) scan(w http.ResponseWriter, r *http.Request) {
 
 // file is the video itself, with Range (http.ServeContent): seeking in a
 // direct play is the browser asking for another range.
-func (s *Server) file(w http.ResponseWriter, r *http.Request) {
-	f, ok := s.fileParam(w, r)
+func (s *Server) file(w http.ResponseWriter, r *http.Request, c call) {
+	f, ok := s.fileParam(w, c)
 	if !ok {
 		return
 	}
@@ -171,7 +221,8 @@ func (s *Server) file(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", contentType(f))
-	// The writer is passed as it is, so the copy can use sendfile.
+	// The writer is passed as it is, so the copy can use sendfile (the
+	// public route's writer keeps that: publicWriter.ReadFrom).
 	http.ServeContent(w, r, filepath.Base(f), st.ModTime(), fh)
 }
 
@@ -189,8 +240,8 @@ func contentType(f string) string {
 	return "application/octet-stream"
 }
 
-func (s *Server) playlist(w http.ResponseWriter, r *http.Request) {
-	req, ok := s.request(w, r)
+func (s *Server) playlist(w http.ResponseWriter, r *http.Request, c call) {
+	req, ok := s.request(w, c)
 	if !ok {
 		return
 	}
@@ -204,8 +255,8 @@ func (s *Server) playlist(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(body)
 }
 
-func (s *Server) init(w http.ResponseWriter, r *http.Request) {
-	req, ok := s.request(w, r)
+func (s *Server) init(w http.ResponseWriter, r *http.Request, c call) {
+	req, ok := s.request(w, c)
 	if !ok {
 		return
 	}
@@ -217,17 +268,11 @@ func (s *Server) init(w http.ResponseWriter, r *http.Request) {
 	serveFile(w, r, path, "video/mp4")
 }
 
-func (s *Server) segment(w http.ResponseWriter, r *http.Request) {
-	m := segmentRe.FindStringSubmatch(r.PathValue("name"))
-	if m == nil {
-		http.NotFound(w, r)
-		return
-	}
-	req, ok := s.request(w, r)
+func (s *Server) segment(w http.ResponseWriter, r *http.Request, c call, n int) {
+	req, ok := s.request(w, c)
 	if !ok {
 		return
 	}
-	n, _ := strconv.Atoi(m[1])
 	path, err := s.Engine.Segment(r.Context(), req, n)
 	if err != nil {
 		s.fail(w, r, err)
@@ -236,22 +281,20 @@ func (s *Server) segment(w http.ResponseWriter, r *http.Request) {
 	serveFile(w, r, path, "video/iso.segment")
 }
 
-func (s *Server) subtitle(w http.ResponseWriter, r *http.Request) {
-	m := subtitleRe.FindStringSubmatch(r.PathValue("name"))
-	if m == nil {
-		http.NotFound(w, r)
-		return
-	}
-	f, ok := s.fileParam(w, r)
+// subtitle is an embedded track (index, as WebVTT or ASS), or with
+// c.name the subtitle file of that name beside the video, which the
+// engine checks is one of the video's own.
+func (s *Server) subtitle(w http.ResponseWriter, r *http.Request, c call, index int, format string) {
+	f, ok := s.fileParam(w, c)
 	if !ok {
 		return
 	}
 	ctype := "text/vtt; charset=utf-8"
-	if m[2] == "ass" {
+	if format == "ass" {
 		ctype = "text/x-ssa; charset=utf-8"
 	}
-	if name := r.URL.Query().Get(protocol.KeyName); name != "" {
-		body, err := s.Engine.External(r.Context(), f, name, m[2])
+	if c.name != "" {
+		body, err := s.Engine.External(r.Context(), f, c.name, format)
 		if err != nil {
 			s.fail(w, r, err)
 			return
@@ -261,8 +304,7 @@ func (s *Server) subtitle(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(body)
 		return
 	}
-	index, _ := strconv.Atoi(m[1])
-	path, err := s.Engine.Subtitle(r.Context(), f, index, m[2])
+	path, err := s.Engine.Subtitle(r.Context(), f, index, format)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -270,17 +312,11 @@ func (s *Server) subtitle(w http.ResponseWriter, r *http.Request) {
 	serveFile(w, r, path, ctype)
 }
 
-func (s *Server) font(w http.ResponseWriter, r *http.Request) {
-	m := fontRe.FindStringSubmatch(r.PathValue("name"))
-	if m == nil {
-		http.NotFound(w, r)
-		return
-	}
-	f, ok := s.fileParam(w, r)
+func (s *Server) font(w http.ResponseWriter, r *http.Request, c call, index int) {
+	f, ok := s.fileParam(w, c)
 	if !ok {
 		return
 	}
-	index, _ := strconv.Atoi(m[1])
 	path, mime, err := s.Engine.Attachment(r.Context(), f, index)
 	if err != nil {
 		s.fail(w, r, err)
@@ -310,8 +346,10 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, context.Canceled) || r.Context().Err() != nil:
 		// The player moved on (a seek cancels the segment in flight).
 	default:
-		s.Log.Warn("media: request failed", "path", r.URL.Path, "err", err)
-		http.Error(w, err.Error(), http.StatusBadGateway)
+		// Logged here, not answered: ffmpeg's message names files and
+		// folders, and on the public route the answer goes to a browser.
+		s.Log.Warn("media: request failed", "path", logPath(r), "err", err)
+		http.Error(w, "the media service couldn't make the stream", http.StatusBadGateway)
 	}
 }
 

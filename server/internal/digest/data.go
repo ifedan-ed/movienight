@@ -46,6 +46,14 @@ type Coming struct {
 	iso  string // for sorting by date (the Python sorted "Nov 3" as text)
 }
 
+// NewEpisode is the next episode of a show the person watches, out in the
+// period since they last watched the show (internal/upnext works it out).
+type NewEpisode struct {
+	Title
+	Episode string `json:"episode"` // "S2 · E5 – Its name"
+	Date    string `json:"date"`    // "Nov 18"
+}
+
 // Pick is a suggestion for "Up next".
 type Pick struct {
 	Key       string  `json:"key"`
@@ -68,6 +76,8 @@ type More struct {
 	Shows   int `json:"shows"`
 	Library int `json:"library"`
 	Coming  int `json:"coming"`
+	// NewEpisodes: absent (0) from digests made before it.
+	NewEpisodes int `json:"new_episodes,omitempty"`
 }
 
 // Month is one month of the year in review.
@@ -107,6 +117,8 @@ type Data struct {
 	Best         *Film    `json:"best"`
 	Picks        []Pick   `json:"picks"`
 	Year         *Year    `json:"year"`
+	// NewEpisodes (week and month): absent from digests made before it.
+	NewEpisodes []NewEpisode `json:"new_episodes,omitempty"`
 }
 
 // Words are the email's own sentences: from the model, or plain.
@@ -125,9 +137,11 @@ type stored struct {
 }
 
 // IsEmpty: nothing watched, rated or favourited in the period, and (for a
-// week or a month) nothing new in the library. The schedule doesn't send
-// such a digest (picks and "coming from your watchlist" alone don't make
-// one worth an email). The year in review has no "New in the library"
+// week or a month) nothing new in the library and no new episode of a show
+// the person watches. The schedule doesn't send such a digest (picks and
+// "coming from your watchlist" alone don't make one worth an email). A new
+// episode does: it is news about the person's own shows, even in a week
+// they watched nothing (the owner, 2026-11-23). The year in review has neither
 // section, so for a year only the person's own watching, rating and
 // favourites count.
 func IsEmpty(d Data) bool {
@@ -135,5 +149,6 @@ func IsEmpty(d Data) bool {
 	if d.Kind == "year" {
 		return !own
 	}
-	return !(own || len(d.Library) > 0 || d.More.Library > 0)
+	news := len(d.Library) > 0 || d.More.Library > 0 || len(d.NewEpisodes) > 0 || d.More.NewEpisodes > 0
+	return !(own || news)
 }

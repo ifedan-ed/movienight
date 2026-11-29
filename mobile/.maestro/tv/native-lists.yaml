@@ -1,0 +1,245 @@
+# The title page's Favorite and Add to list, and My lists in full (run by
+# native-release.yaml, on the throwaway test account: it leaves a favorite
+# and a list behind, which go with the account).
+#
+# Favorite on The Martian; Add to list → New list "TV walk list" (made and
+# the film added), taken out again, added again; My lists then has
+# Favorites and the new list as rows; a row's name opens the whole
+# collection as a grid; Back returns to the same row. Up next at the end
+# of an episode plays the next one by itself. Then, on the
+# account's kid profile "Kid" (requests wait for a grown-up, no PIN): the
+# same show opened twice is one screen (Back goes straight to My lists),
+# and on Bluey one episode of season 2, then the rest of the season, are
+# asked of a grown-up.
+appId: com.example.movienight
+---
+- openLink: "movienight://title/movie/286217"
+- extendedWaitUntil:
+    visible:
+      id: "title-play"
+    timeout: 15000
+- repeat:
+    while:
+      notVisible:
+        id: "title-favorite"
+        focused: true
+    times: 5
+    commands:
+      - pressKey: Remote Dpad Right
+# A favorite from an earlier run of the walk is taken off first.
+- runFlow:
+    when:
+      visible: "Favorited"
+    commands:
+      - pressKey: Remote Dpad Center
+      - extendedWaitUntil:
+          visible: "Favorite"
+          timeout: 10000
+- pressKey: Remote Dpad Center
+- extendedWaitUntil:
+    visible: "Favorited"
+    timeout: 10000
+- takeScreenshot: native-40-favorited
+- pressKey: Remote Dpad Right
+- pressKey: Remote Dpad Center
+- extendedWaitUntil:
+    visible:
+      id: "lists-panel"
+    timeout: 10000
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 2000
+    optional: true
+- takeScreenshot: native-41-lists-panel
+# New list (focused first): a name, the keyboard's Done makes it and adds the film.
+- pressKey: Remote Dpad Center
+- extendedWaitUntil:
+    visible:
+      id: "list-name"
+    timeout: 5000
+- inputText: "TV walk list"
+- pressKey: Enter
+- extendedWaitUntil:
+    visible: "Added to TV walk list"
+    timeout: 15000
+- assertVisible:
+    id: "list-\\d+-in"
+- takeScreenshot: native-42-list-added
+# Out again: down to the list, OK.
+- pressKey: Remote Dpad Down
+- pressKey: Remote Dpad Center
+- extendedWaitUntil:
+    visible: "Removed from TV walk list"
+    timeout: 10000
+- assertNotVisible:
+    id: "list-\\d+-in"
+- takeScreenshot: native-43-list-removed
+- pressKey: Remote Dpad Center
+- extendedWaitUntil:
+    visible: "Added to TV walk list"
+    timeout: 10000
+- pressKey: Back
+- extendedWaitUntil:
+    notVisible:
+      id: "lists-panel"
+    timeout: 5000
+# My lists: Favorites and the new list as rows.
+- openLink: "movienight://lists"
+- extendedWaitUntil:
+    visible: "TV walk list"
+    timeout: 20000
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 3000
+    optional: true
+- takeScreenshot: native-44-my-lists
+# Up from the first card is its row's name: OK opens the whole collection.
+- pressKey: Remote Dpad Up
+- pressKey: Remote Dpad Center
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 5000
+    optional: true
+# The grid has no See all cards: they are only at the ends of rows.
+- assertNotVisible:
+    id: "see-all"
+- takeScreenshot: native-45-grid
+- pressKey: Back
+- extendedWaitUntil:
+    visible: "TV walk list"
+    timeout: 10000
+- takeScreenshot: native-46-lists-back
+# Up next: The Office S1E1 resumes at 89 % (set up on the test account
+# for the walk); 30 s before the end the card shows S01E02 with its
+# countdown, then the next episode plays by itself.
+- openLink: "movienight://title/tv/2316"
+- extendedWaitUntil:
+    visible:
+      id: "title-play"
+    timeout: 15000
+- extendedWaitUntil:
+    visible: "Resume.*"
+    timeout: 10000
+- pressKey: Remote Dpad Center
+- extendedWaitUntil:
+    visible:
+      id: "upnext-card"
+    timeout: 240000
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 2000
+    optional: true
+- assertVisible: "S01E02"
+- assertVisible: "Diversity Day"
+- takeScreenshot: native-51-up-next
+# Play now (focused): the next episode's player, whose panel names it
+# "S01 E02 · Diversity Day" (the card says "S01E02"). The countdown runs
+# out the same way; the emulator stops answering a few seconds into it,
+# so the walk presses Play now.
+- pressKey: Remote Dpad Center
+- extendedWaitUntil:
+    visible: "S01 E02.*"
+    timeout: 60000
+- assertNotVisible:
+    id: "upnext-card"
+- takeScreenshot: native-52-next-episode
+# A kid's profile whose requests wait for a grown-up ("Kid", made with the
+# test account): Profile → Switch profile → Kid (no PIN).
+- openLink: "movienight://profile"
+- extendedWaitUntil:
+    visible:
+      id: "profile-switch"
+    timeout: 10000
+- pressKey: Remote Dpad Center
+- extendedWaitUntil:
+    visible: "Who's watching\\?"
+    timeout: 10000
+# The focus starts on the profile in use (Grown-up); Kid is next.
+- pressKey: Remote Dpad Right
+- pressKey: Remote Dpad Center
+# Home on the kid's profile (its own rows; it may have no Featured row).
+- extendedWaitUntil:
+    visible:
+      id: "home-tab-for_you"
+    timeout: 30000
+# Opening the same show twice is one screen: Back goes to My lists.
+- openLink: "movienight://lists"
+- extendedWaitUntil:
+    visible:
+      id: "page-heading"
+    timeout: 10000
+- openLink: "movienight://title/tv/82728"
+- extendedWaitUntil:
+    visible: "Season 1"
+    timeout: 15000
+- openLink: "movienight://title/tv/82728"
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 3000
+    optional: true
+- pressKey: Back
+- extendedWaitUntil:
+    visible:
+      id: "page-heading"
+    timeout: 10000
+- takeScreenshot: native-47-back-once
+# Requests as a kid: Season 2, one episode, then the rest of the season:
+# each reads Asked a grown-up.
+- openLink: "movienight://title/tv/82728"
+- extendedWaitUntil:
+    visible: "Season 2"
+    timeout: 15000
+- pressKey: Remote Dpad Down
+- repeat:
+    while:
+      notVisible:
+        id: "season-2"
+        focused: true
+    times: 6
+    commands:
+      - pressKey: Remote Dpad Right
+- pressKey: Remote Dpad Center
+- extendedWaitUntil:
+    visible:
+      id: "season-request"
+    timeout: 15000
+- takeScreenshot: native-48-season-request
+# One episode first: down past Request season 2 to the episodes, OK on the
+# first: it reads Asked a grown-up.
+- repeat:
+    while:
+      notVisible:
+        id: "episode-1"
+        focused: true
+    times: 3
+    commands:
+      - pressKey: Remote Dpad Down
+- pressKey: Remote Dpad Center
+- extendedWaitUntil:
+    visible: ".*Asked a grown-up.*"
+    timeout: 15000
+- takeScreenshot: native-49a-episode-asked
+# Then the rest of the season: up to Request season 2, OK.
+- repeat:
+    while:
+      notVisible:
+        id: "season-request"
+        focused: true
+    times: 3
+    commands:
+      - pressKey: Remote Dpad Up
+- pressKey: Remote Dpad Center
+- extendedWaitUntil:
+    notVisible:
+      id: "season-request"
+    timeout: 15000
+- assertVisible:
+    id: "season-request-note"
+- takeScreenshot: native-49-season-asked
+# Back from the season: the screen before (My lists), once.
+- pressKey: Back
+- extendedWaitUntil:
+    visible:
+      id: "page-heading"
+    timeout: 10000
+- takeScreenshot: native-50-season-back

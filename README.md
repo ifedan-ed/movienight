@@ -4,7 +4,7 @@
 
 <p align="center">
 A self-hosted film and TV tracker that plays your own films and shows.<br>
-History, ratings, lists, requests and what to watch next, on the web, iPhone, Android, Kodi and Jellyfin.
+History, ratings, lists, requests and what to watch next, on the web, iPhone, Android, Android TV, Kodi and Jellyfin.
 </p>
 
 <p align="center">
@@ -26,14 +26,16 @@ History, ratings, lists, requests and what to watch next, on the web, iPhone, An
 - Shows ticked off season by season, with what's up next in everything you follow.
 - Home rows like a media center's: Up next, new on the server, your watchlist, trending, coming soon, "Because you watched", and AI-picked rows if you set up a model.
 - Search by title, person or a described plot ("the one where a robot sings to sleeping passengers"). A model can add its best guess.
-- Media libraries: point it at your film and show folders. It matches each file to TMDB from its name, finds the subtitle files beside it, and rescans every 30 minutes.
+- Media libraries: point it at your film and show folders. It matches each file to TMDB from its name, finds the subtitle files beside it, and rescans every 30 minutes and soon after Radarr or Sonarr imports a file.
 - Play here, in the browser: the file as it is, remuxed, or converted when the browser can't play it, with audio and subtitle tracks, styled subtitles, subtitle delay, speed, chapters, Skip intro and resume. It reads minutes ahead on a good connection. The watch is recorded at the end.
 - Jellyfin, optional: the library syncs, plays come into each person's history, and ticks are sent back. A play Jellyfin has no date for is listed in Profile, to add with a date or to mark as not watched.
 - Subtitles from OpenSubtitles, SubDL, SubSource, Jimaku, Podnapisi and Addic7ed (through Gestdown), searched from the player. The one made for your file comes first, and a picked one stays as a track for everyone. These sites hold subtitles their users uploaded, and each has its own terms.
-- Play in VLC, Infuse, Outplayer, Swiftfin, Streamyfin or a player you add yourself, with subtitles. Afterwards Movie Night asks "Finished it?" and records the watch.
-- Requests through Seerr, followed until the title is available.
-- A website you can install as an app, an iPhone and Android app, a Kodi add-on and a Jellyfin plugin, all talking to your server.
-- Sign-in with a username and password, any OIDC provider (Authentik, Keycloak, Pocket ID and others), or both. The phone app offers the same, with password autofill on iPhone. Sessions live on the server, so signing out ends them.
+- Jellyfin, and Infuse or Kodi connected to it, stay in step both ways: their plays and resume points come into Movie Night, and what you watch in Movie Night reaches Jellyfin.
+- Requests straight to Radarr and Sonarr (a film, a whole show, a season or single episodes), followed from requested to downloading to available.
+- A website you can install as an app, a native iPhone app, an Android app, a native Android TV app, a Kodi add-on and a Jellyfin plugin, all talking to your server.
+- The iPhone app: its own player with picture in picture and AirPlay, Up next at the end of an episode, requests down to single episodes, and notifications sent by your server straight to Apple (a request ready, a new episode, a kid asking for a title, a TV asking to sign in), each switched off per profile.
+- The Android TV app: its own on-screen search keyboard (the D-pad moves between keys and results), Back returning where you were and the player resuming, Up next at the end of an episode, favourites and lists, requests, profiles, and subtitle search.
+- Sign-in with a username and password, any OIDC provider (Authentik, Keycloak, Pocket ID and others), or both. The phone apps offer the same, with password autofill on iPhone, and a TV signs in with a code. Sessions live on the server, so signing out ends them.
 - Each person's own time zone, reported by their browser or phone or picked in Profile. Their days, "this year", Home's rows and their digest emails follow it.
 - No ads, analytics or tracking. The data stays on your server, and everyone can download theirs.
 
@@ -41,7 +43,7 @@ Movie Night plays only files you already have: the folders you point its librari
 
 ## Quick start
 
-You need Docker with Compose, a Jellyfin server, a free [TMDB API key](https://www.themoviedb.org/settings/api), and a domain name with a TLS reverse proxy.
+You need Docker with Compose, a folder of films and shows (or a Jellyfin server), a free [TMDB API key](https://www.themoviedb.org/settings/api), and a domain name with a TLS reverse proxy.
 
 ```sh
 git clone https://github.com/ifedan-ed/movienight.git
@@ -53,19 +55,24 @@ docker compose up -d --build
 docker compose exec api admin user add alice --name "Alice"
 ```
 
-Then point your reverse proxy at `127.0.0.1:8137` and open your address. The [self-hosting guide](https://ifedan-ed.github.io/movienight/self-hosting/) covers each step: the settings, the reverse proxy, sign-in, Jellyfin, the phone app, Kodi, backups and upgrades.
+Then point your reverse proxy at `127.0.0.1:8137` and open your address. The [self-hosting guide](https://ifedan-ed.github.io/movienight/self-hosting/) covers each step: the settings, the reverse proxy, sign-in, Jellyfin, the apps, Kodi, backups and upgrades.
 
 Coming from the Python version? Read [Upgrading from the Python version](https://ifedan-ed.github.io/movienight/operations/#upgrading-from-the-python-version) first. There is one new setting and one new container, and everyone signs in once more.
 
 ## How it fits together
 
-<p align="center"><img src="docs/images/architecture.svg" width="100%" alt="Your people's devices reach Movie Night through your reverse proxy; Movie Night's api and worker use Postgres, Meilisearch and Valkey, TMDB and your Jellyfin, and optionally Seerr, MDBList, an AI endpoint and SMTP."></p>
+<p align="center"><img src="docs/images/architecture.svg" width="100%" alt="Your people's devices reach Movie Night through your reverse proxy; Movie Night's api, worker and media service use Postgres, Meilisearch and Valkey, your own folders and TMDB, and optionally Jellyfin, Radarr, Sonarr, MDBList, an AI endpoint and SMTP."></p>
 
-The server is written in Go. One image holds four commands:
+Requests go from Movie Night to Radarr or Sonarr, which hand the release to your download client; Movie Night reads their queue and lists back to show Downloading and Available ([Requests](https://ifedan-ed.github.io/movienight/requests/)):
+
+<p align="center"><img src="docs/images/request-flow.svg" width="100%" alt="1: Movie Night adds the title to Radarr or Sonarr and asks for a search; 2: they send the release to qBittorrent or SABnzbd; 3: it finishes; 4: they import it into your folders. Movie Night reads back the queue, their lists and their history, and scans its library after an import."></p>
+
+The server is written in Go. One image holds five commands:
 
 - `api` serves the website, the JSON API and the add-on downloads.
-- `worker` runs the scheduled jobs (Jellyfin syncs, IMDb ratings, the search catalog, digest emails) and the work the API queues.
-- `migrate` brings the database up to date before either starts.
+- `worker` runs the scheduled jobs (library scans, Jellyfin syncs, IMDb ratings, the search catalog, digest emails) and the work the API queues.
+- `media` scans your folders and plays the files with ffmpeg.
+- `migrate` brings the database up to date before the others start.
 - `admin` manages accounts.
 
 Postgres holds everyone's data and the sign-in sessions. Meilisearch holds the search indexes. Valkey holds the shared caches and queues.
@@ -74,7 +81,9 @@ Postgres holds everyone's data and the sign-in sessions. Meilisearch holds the s
 |---|---|
 | `server/` | The server: commands in `cmd/`, packages in `internal/`, SQL and migrations in `db/`. See [server/README.md](server/README.md) |
 | `web/` | The website: plain JavaScript, no build step |
-| `mobile/` | The iPhone and Android app (Expo, React Native). See [mobile/README.md](mobile/README.md) |
+| `ios/` | The iPhone and iPad app (Swift, SwiftUI). See [ios/README.md](ios/README.md) |
+| `mobile/` | The Android phone app (Expo, React Native). See [mobile/README.md](mobile/README.md) |
+| `tv-android/` | The Android TV app (Kotlin, Compose for TV, Media3). See [tv-android/README.md](tv-android/README.md) |
 | `kodi/` | The Kodi add-on |
 | `jellyfin-plugin/` | The Jellyfin plugin (C#), built into the server image and served from `/jellyfin/` |
 | `docs/` | [Configuration](docs/configuration.md), [limits and schedules](docs/limits.md), the API description (`openapi.json`) and the documentation site |
@@ -89,9 +98,9 @@ server/scripts/go.sh build ./...
 server/scripts/test.sh     # starts a throwaway Postgres and Valkey and runs every Go test
 ```
 
-The tests are behaviour tests over real HTTP against a real database. TMDB, Jellyfin, Seerr, Meilisearch, MDBList and the AI are fakes. The website is plain JavaScript in `web/static/`: edit and reload. For the phone app, run `cd mobile && npm install && npx expo start`.
+The tests are behaviour tests over real HTTP against a real database. TMDB, Jellyfin, Radarr, Sonarr, Meilisearch, MDBList and the AI are fakes. The website is plain JavaScript in `web/static/`: edit and reload. For the Android app, run `cd mobile && npm install && npx expo start`. The iPhone app is built from `ios/` (XcodeGen, then Xcode) and the TV app from `tv-android/` (Gradle).
 
-After an API change, regenerate the API description that the phone app's types come from:
+After an API change, regenerate the API description that the Android app's types come from:
 
 ```sh
 docker build -f server/Dockerfile -t movienight-server .

@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,10 +19,29 @@ type Media struct {
 	URL string
 	// MEDIA_SECRET: shared with the media service; every call carries it.
 	Secret string
+	// MEDIA_PUBLIC_URL: the media service's public address (an origin, such
+	// as https://media.example.com) when the browser fetches library files
+	// straight from it; the API still signs every play's ticket. Empty:
+	// library files pass through the API's stream proxy.
+	PublicURL string
 }
 
 // Enabled reports whether libraries are on.
 func (m Media) Enabled() bool { return m.URL != "" }
+
+// Direct reports whether the browser fetches library files straight from
+// the media service (MEDIA_PUBLIC_URL).
+func (m Media) Direct() bool { return m.PublicURL != "" }
+
+// PublicOrigin is MEDIA_PUBLIC_URL's origin as a browser names it (for the
+// site's Content-Security-Policy); "" when unset.
+func (m Media) PublicOrigin() string {
+	if m.PublicURL == "" {
+		return ""
+	}
+	o, _ := origin(m.PublicURL) // checked when read
+	return o
+}
 
 func (r *reader) media() Media {
 	m := Media{URL: strings.TrimRight(r.optional("MEDIA_URL"), "/"), Secret: r.optional("MEDIA_SECRET")}
@@ -32,7 +52,30 @@ func (r *reader) media() Media {
 	if m.Secret != "" && len(m.Secret) < 16 {
 		r.fail("MEDIA_SECRET must be at least 16 characters")
 	}
+	m.PublicURL = strings.TrimRight(r.optional("MEDIA_PUBLIC_URL"), "/")
+	if m.PublicURL != "" {
+		if m.URL == "" {
+			r.fail("MEDIA_PUBLIC_URL needs MEDIA_URL and MEDIA_SECRET (it is the same media service's public address)")
+		}
+		if _, err := origin(m.PublicURL); err != nil {
+			r.fail("MEDIA_PUBLIC_URL " + err.Error())
+		}
+	}
 	return m
+}
+
+// origin checks v is a bare http(s) origin (scheme://host[:port], no path,
+// query or user) and returns it in lower case, as a browser writes it in
+// Origin and as CSP and CORS compare it.
+func origin(v string) (string, error) {
+	u, err := url.Parse(v)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", fmt.Errorf("must be an http(s) address, not %q", v)
+	}
+	if (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+		return "", fmt.Errorf("must be an origin only (scheme://host[:port], no path), not %q", v)
+	}
+	return strings.ToLower(u.Scheme + "://" + u.Host), nil
 }
 
 // MediaService is the media command's own settings (cmd/media). It reads
@@ -59,6 +102,12 @@ type MediaService struct {
 	// MEDIA_HWACCEL_DEVICE: the GPU render node for vaapi and qsv.
 	// Default /dev/dri/renderD128.
 	HWDevice string
+	// MEDIA_ALLOWED_ORIGIN: the site's origin (the API's PUBLIC_URL, e.g.
+	// https://movies.example.com) when browsers fetch library files
+	// straight from here (the API's MEDIA_PUBLIC_URL). Set, the public
+	// stream route (/stream/) is served and answers that origin only;
+	// empty, it is not served and only the API's calls are.
+	AllowedOrigin string
 }
 
 // LoadMediaService reads the media command's settings through lookup.
@@ -86,6 +135,13 @@ func LoadMediaService(lookup func(string) (string, bool)) (*MediaService, error)
 		r.fail(fmt.Sprintf("MEDIA_HWACCEL must be none, vaapi, qsv or nvenc, not %q", m.HWAccel))
 	}
 	m.HWDevice = r.withDefault("MEDIA_HWACCEL_DEVICE", "/dev/dri/renderD128")
+	if v := strings.TrimRight(r.optional("MEDIA_ALLOWED_ORIGIN"), "/"); v != "" {
+		o, err := origin(v)
+		if err != nil {
+			r.fail("MEDIA_ALLOWED_ORIGIN " + err.Error())
+		}
+		m.AllowedOrigin = o
+	}
 	if len(r.problems) > 0 {
 		return nil, errors.New("settings are not usable:\n  - " + strings.Join(r.problems, "\n  - "))
 	}

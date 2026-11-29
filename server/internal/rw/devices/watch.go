@@ -9,6 +9,7 @@ import (
 	"movienight/server/internal/playback"
 	"movienight/server/internal/rw"
 	"movienight/server/internal/rw/schema"
+	rwsubtitles "movienight/server/internal/rw/subtitles"
 )
 
 // registerWatch adds Movie Night's own player ("Play here"): starting a
@@ -31,7 +32,7 @@ func registerWatch(d *rw.Deps) {
 		b := in.Body
 		c := b.Caps
 		w, err := d.Playback.Watch(ctx, id.User, in.Media, in.TMDBID, playback.WatchRequest{
-			Season: b.Season, Episode: b.Episode, Audio: b.Audio, Burn: b.BurnSubtitle, Replace: deref(b.Replace),
+			Season: b.Season, Episode: b.Episode, Audio: b.Audio, Burn: b.BurnSubtitle, Replace: deref(b.Replace), Quality: deref(b.Quality),
 			Caps: playback.BrowserCaps{DirectContainers: c.DirectContainers, DirectVideo: c.DirectVideo, DirectAudio: c.DirectAudio,
 				HLSVideo: c.HLSVideo, HLSAudio: c.HLSAudio, AudioChannels: c.AudioChannels}})
 		if err != nil {
@@ -64,18 +65,26 @@ func watchTracks(ts []playback.Track) []schema.WatchTrack {
 	out := make([]schema.WatchTrack, len(ts))
 	for i, t := range ts {
 		out[i] = schema.WatchTrack{Index: t.Index, Label: t.Label, Language: t.Language, Codec: t.Codec, Kind: t.Kind,
-			Default: t.Default, Forced: t.Forced, External: t.External, Channels: t.Channels, URL: t.URL}
+			Default: t.Default, Forced: t.Forced, HI: t.HI, External: t.External, Channels: t.Channels, URL: t.URL}
 	}
 	return out
 }
 
 func watchOut(w playback.Watch) schema.WatchOut {
 	out := schema.WatchOut{Ticket: w.Ticket, PlayID: w.Play, Mode: w.Mode, URL: w.URL, DurationS: w.Duration,
-		ResumeS: w.Resume, Title: w.Title, MediaType: w.Media, TMDBID: w.TMDBID, Season: w.Season, Episode: w.Episode,
+		ResumeS: w.Resume, Title: w.Title, Year: w.Year, MediaType: w.Media, TMDBID: w.TMDBID, Season: w.Season, Episode: w.Episode,
 		Key: w.Key, ItemID: w.ItemID, Backdrop: w.Backdrop, Audio: watchTracks(w.Audio), AudioIndex: w.AudioIdx,
-		Subtitles: watchTracks(w.Subs), Subtitle: w.Subtitle, BurntIndex: w.Burnt,
+		Subtitles: watchTracks(w.Subs), Subtitle: w.Subtitle, SubtitleOnline: w.SubtitleOnline, BurntIndex: w.Burnt,
+		Online: make([]schema.OnlineSubtitle, len(w.Online)), Search: w.Search,
 		Chapters: make([]schema.WatchChapter, len(w.Chapters)), Segments: make([]schema.WatchSegment, len(w.Segments)),
-		Fonts: w.Fonts, Source: w.Source}
+		Fonts: w.Fonts, Source: w.Source, Qualities: make([]schema.WatchQuality, len(w.Qualities)), Quality: w.Quality,
+		QualityBusy: w.QualityBusy}
+	for i, q := range w.Qualities {
+		out.Qualities[i] = schema.WatchQuality{ID: q.ID, Width: q.Width, Height: q.Height, Bitrate: q.Bitrate()}
+	}
+	for i, t := range w.Online {
+		out.Online[i] = rwsubtitles.TrackOut(t)
+	}
 	for i, c := range w.Chapters {
 		out.Chapters[i] = schema.WatchChapter{Start: c.Start, Name: c.Name}
 	}

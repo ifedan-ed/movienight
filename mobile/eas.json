@@ -14,10 +14,29 @@
         "SENTRY_DISABLE_AUTO_UPLOAD": "true"
       }
     },
+    "android-tv": {
+      "extends": "preview",
+      "android": {
+        "buildType": "apk"
+      },
+      "channel": "android-tv",
+      "env": {
+        "EXPO_TV": "1",
+        "SENTRY_DISABLE_AUTO_UPLOAD": "true"
+      }
+    },
     "production": {
       "autoIncrement": true,
       "channel": "production",
       "env": {
+        "SENTRY_DISABLE_AUTO_UPLOAD": "true"
+      }
+    },
+    "android-tv-production": {
+      "extends": "production",
+      "channel": "android-tv",
+      "env": {
+        "EXPO_TV": "1",
         "SENTRY_DISABLE_AUTO_UPLOAD": "true"
       }
     },
@@ -35,6 +54,97 @@
       "env": {
         "EXPO_PUBLIC_E2E": "1",
         "SENTRY_DISABLE_AUTO_UPLOAD": "true"
+      }
+    },
+    "android-tv-e2e": {
+      "extends": "e2e",
+      "channel": "e2e",
+      "env": {
+        "EXPO_PUBLIC_E2E": "1",
+        "EXPO_TV": "1",
+        "SENTRY_DISABLE_AUTO_UPLOAD": "true"
+      }
+    },
+    "tv-native-e2e": {
+      "distribution": "internal",
+      "withoutCredentials": true,
+      "android": {
+        "buildType": "apk",
+        "config": "tv-native.yml"
+      },
+      "environment": "development",
+      "env": {
+        "TV_E2E": "true"
+      }
+    },
+    "tv-native": {
+      "distribution": "internal",
+      "withoutCredentials": true,
+      "android": {
+        "buildType": "apk",
+        "config": "tv-native.yml"
+      },
+      "env": {
+        "TV_E2E": "false"
+      }
+    },
+    "tv-native-release": {
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk",
+        "config": "tv-native-release.yml"
+      },
+      "env": {
+        "TV_ARTIFACT": "apk",
+        "TV_VERSION_CODE": "1007"
+      }
+    },
+    "tv-native-production": {
+      "android": {
+        "buildType": "app-bundle",
+        "config": "tv-native-release.yml"
+      },
+      "env": {
+        "TV_ARTIFACT": "aab",
+        "TV_VERSION_CODE": "1007"
+      }
+    },
+    "ios-native-sim": {
+      "distribution": "internal",
+      "withoutCredentials": true,
+      "environment": "development",
+      "ios": {
+        "simulator": true,
+        "config": "ios-native.yml",
+        "image": "latest"
+      },
+      "env": {
+        "IOS_TESTS_STRICT": "true"
+      }
+    },
+    "ios-native": {
+      "distribution": "internal",
+      "autoIncrement": true,
+      "ios": {
+        "config": "ios-native-release.yml",
+        "image": "latest"
+      },
+      "env": {
+        "IOS_EXPORT_METHOD": "release-testing",
+        "MN_IOS_NATIVE": "1",
+        "IOS_PUSH": "true"
+      }
+    },
+    "ios-native-production": {
+      "autoIncrement": true,
+      "ios": {
+        "config": "ios-native-release.yml",
+        "image": "latest"
+      },
+      "env": {
+        "IOS_EXPORT_METHOD": "app-store-connect",
+        "MN_IOS_NATIVE": "1",
+        "IOS_PUSH": "true"
       }
     }
   }

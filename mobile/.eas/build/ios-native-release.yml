@@ -1,0 +1,78 @@
+# EAS custom build of the native iPhone app (../ios) for devices, signed
+# with this project's iOS credentials on EAS (the ones the Expo app's builds
+# use: distribution certificate and an ad hoc or App Store profile for
+# com.example.movienight). IOS_EXPORT_METHOD (eas.json) says which:
+# release-testing (ad hoc, for the internal install link: profile
+# ios-native) or app-store-connect (profile ios-native-production).
+#
+# The unit tests run first on a simulator, as in ios-native.yml. The build
+# number is EAS's count for this app (autoIncrement), the same count the
+# Expo app's builds used, so it is always above the store's; the version is
+# project.yml's MARKETING_VERSION (EAS's own version step would put back
+# app.json's 1.0.0).
+build:
+  name: Movie Night for iPhone (native, signed)
+  steps:
+    - eas/checkout
+    - run:
+        name: Make the Xcode project (XcodeGen)
+        command: |
+          set -euo pipefail
+          ../ios/scripts/xcodegen.sh
+    - run:
+        name: Unit tests on a simulator
+        command: |
+          set -uo pipefail
+          cd ../ios
+          dest=$(scripts/simulator.sh)
+          code=0
+          xcodebuild test -project MovieNight.xcodeproj -scheme MovieNight -destination "id=$dest" \
+            -derivedDataPath "$HOME/dd-test" CODE_SIGNING_ALLOWED=NO > "$HOME/xcodebuild-test.log" 2>&1 || code=$?
+          grep -E "error:|Test Case .*failed|Executed|\*\* TEST" "$HOME/xcodebuild-test.log" | sort -u | tail -100 || true
+          if [ "$code" != 0 ]; then tail -80 "$HOME/xcodebuild-test.log"; exit "$code"; fi
+    # EAS's credentials step looks for ios/*.xcodeproj under its working
+    # directory: the repository root, where ../ios is.
+    - eas/configure_ios_credentials:
+        working_directory: ..
+    - eas/configure_ios_version:
+        working_directory: ..
+    - run:
+        name: Archive and export
+        command: |
+          set -euo pipefail
+          cd ../ios
+          # IOS_PUSH (eas.json): false while the App ID has no Push
+          # Notifications capability, whose profile then can't sign
+          # aps-environment; the app runs the same without it, only with no
+          # notifications (registering fails quietly). One setting, no guess.
+          if [ "${IOS_PUSH:?IOS_PUSH must be true or false}" != "true" ]; then
+            /usr/libexec/PlistBuddy -c "Delete :aps-environment" MovieNight/MovieNight.entitlements
+            echo "Notifications: off in this build (IOS_PUSH=$IOS_PUSH)"
+          fi
+          version=$(sed -n 's/^ *MARKETING_VERSION: "\(.*\)"/\1/p' project.yml)
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" MovieNight/Info.plist
+          echo "Version $version, build $(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' MovieNight/Info.plist)"
+          profile=$(grep -m1 'PROVISIONING_PROFILE_SPECIFIER' MovieNight.xcodeproj/project.pbxproj | sed 's/.*= "*\([^";]*\)"*;/\1/')
+          echo "Profile: $profile"
+          xcodebuild archive -project MovieNight.xcodeproj -scheme MovieNight -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$HOME/MovieNight.xcarchive" > "$HOME/xcodebuild-archive.log" 2>&1 \
+            || { grep -E "error:" "$HOME/xcodebuild-archive.log" | head -60; tail -40 "$HOME/xcodebuild-archive.log"; exit 1; }
+          cat > "$HOME/ExportOptions.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>${IOS_EXPORT_METHOD}</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>teamID</key><string>YOURTEAMID</string>
+            <key>provisioningProfiles</key><dict><key>com.example.movienight</key><string>${profile}</string></dict>
+            <key>uploadSymbols</key><false/>
+          </dict></plist>
+          PLIST
+          xcodebuild -exportArchive -archivePath "$HOME/MovieNight.xcarchive" -exportOptionsPlist "$HOME/ExportOptions.plist" \
+            -exportPath "$HOME/export" > "$HOME/xcodebuild-export.log" 2>&1 || { tail -60 "$HOME/xcodebuild-export.log"; exit 1; }
+          mv "$HOME"/export/*.ipa /Users/expo/MovieNight.ipa
+    - eas/upload_artifact:
+        name: Upload the app
+        inputs:
+          type: application-archive
+          path: /Users/expo/MovieNight.ipa

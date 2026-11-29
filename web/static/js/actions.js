@@ -1,7 +1,8 @@
 // Everything you can do to a title, shared by the title page, search results
 // and the rate bar: request, watchlist, watched, rating, favourite, lists.
 import { del, get, post, put } from "./api.js";
-import { playSheet } from "./play.js";
+import { playTitle } from "./play.js";
+import { canRequest } from "./profiles.js";
 import { setState, sheet, stars, ratingWord, states, toast, promptSheet } from "./ui.js";
 import { fmtDate, h, icon, sourceLabel, swap, until } from "./util.js";
 
@@ -34,10 +35,14 @@ async function once(id, fn) {
 // ---------------------------------------------------------------------------
 
 // next: for shows, {season, episode, label} of the episode Play starts.
-export function primaryButton(c, s, { compact = false, onChange = null, next = null } = {}) {
+// seasons: the button is for an episode nobody has yet (Up next): Request
+// asks for those seasons only, and the show being in the library (other
+// seasons of it) is no Play.
+export function primaryButton(c, s, { compact = false, onChange = null, next = null, seasons = null } = {}) {
   const wrap = h("div");
   const paint = (st) => {
-    swap(wrap, ...buttonFor(c, st, compact, (n) => { paint(n); onChange && onChange(n); }, wrap.next));
+    if (seasons) st = { ...st, in_library: false };
+    swap(wrap, ...buttonFor(c, st, compact, (n) => { paint(n); onChange && onChange(n); }, wrap.next, seasons));
   };
   wrap.next = next;
   paint(s);
@@ -45,14 +50,14 @@ export function primaryButton(c, s, { compact = false, onChange = null, next = n
   return wrap;
 }
 
-function buttonFor(c, s, compact, repaint, next) {
+function buttonFor(c, s, compact, repaint, next, seasons) {
   if (s.in_library) {
-    const label = next ? next.label : (compact ? "Play" : "Play");
+    const label = next ? next.label : "Play";
     const btn = h("button.btn.btn-play", { type: "button" }, icon("play"), label);
     btn.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
-      playSheet(c, next ? { season: next.season, episode: next.episode } : {});
+      playTitle(c, next ? { season: next.season, episode: next.episode } : {});
     });
     return [btn];
   }
@@ -63,15 +68,25 @@ function buttonFor(c, s, compact, repaint, next) {
     const btn = h("div.btn.btn-status", { role: "status" },
       p ? h("i.fill", { style: { width: `${p.percent}%` } }) : null,
       icon(p ? "download" : "clock"), h("span", label));
-    return compact ? [btn] : [btn, h("div.btn-note", req === "partial" ? "Some episodes are already in Jellyfin" : "It appears in Jellyfin by itself when it's done")];
+    return compact ? [btn] : [btn, h("div.btn-note", req === "partial" ? "Some episodes are already in your library" : "It appears in your library by itself when it's done")];
   }
   if (req === "pending") {
-    const btn = h("div.btn.btn-status", { role: "status" }, icon("clock"), h("span", compact ? "Requested" : "Requested · waiting for approval"));
+    const btn = h("div.btn.btn-status", { role: "status" }, icon("clock"), h("span", compact ? "Requested" : "Requested · waiting for a release"));
     return [btn];
+  }
+  // Radarr or Sonarr has the files and the library hasn't shown them yet
+  // (the worker scans for them within a couple of minutes of the import).
+  if (req === "available") {
+    return [h("div.btn.btn-status", { role: "status" }, icon("check"), h("span", "Available"))];
   }
   if (req === "dry_run") {
     return [h("div.btn.btn-status", icon("info"), h("span", "Test mode: request not sent"))];
   }
+  // A kid's profile: a request waits for a grown-up, or there is none.
+  if (req === "approval") {
+    return [h("div.btn.btn-status", { role: "status" }, icon("clock"), h("span", "Asked a grown-up"))];
+  }
+  if (!canRequest()) return [h("div.btn.btn-status", icon("info"), h("span", "Not in the library"))];
   const btn = h("button.btn.btn-request", { type: "button" }, icon("download"), h("span", "Request"));
   btn.addEventListener("click", async (e) => {
     e.preventDefault();
@@ -79,7 +94,7 @@ function buttonFor(c, s, compact, repaint, next) {
     btn.disabled = true;
     swap(btn, h("span.spin"), h("span", "Requesting…"));
     try {
-      const res = await post(`${base(c)}/request`);
+      const res = await post(`${base(c)}/request`, seasons ? { seasons } : undefined);
       const next = setState(c.key, requestPart(res.state));
       toast(res.already ? "Already requested — showing its status" : `Requested ${c.title || ""}`.trim());
       repaint(next);
@@ -90,24 +105,39 @@ function buttonFor(c, s, compact, repaint, next) {
       swap(btn, icon("download"), h("span", "Request"));
     }
   });
-  return compact ? [btn] : [btn, h("div.btn-note", "Sends it to Seerr, which downloads it into Jellyfin")];
+  return [btn];
 }
 
 // Live status while a title is requested/downloading and its page is open.
+// Once Radarr or Sonarr has the files ("available") the worker finds them
+// within a couple of minutes of the import (its arr-imports job), so the
+// page keeps asking, more slowly, until Play shows. It stops after
+// availableFor: a file no library reads would otherwise be asked about for
+// as long as the page stays open.
+const availableEvery = 15000;
+const availableFor = 5 * 60000;
 const pollers = new Map();
 export function startPolling(c, repaint) {
   stopPolling(c.key);
+  let availableSince = 0;
   const tick = async () => {
     // Stop once the title page is gone; its onShow restarts polling.
     if (!document.querySelector(`[data-poll="${c.key}"]`)) return stopPolling(c.key);
+    let wait = 8000;
     if (!document.hidden) {
       try {
         const st = await get(`${base(c)}/status`, { fresh: true });
         repaint(setState(c.key, requestPart(st)));
+        // Nothing more to follow once it plays, or nothing is asked for.
         if (st.in_library || !st.request) return stopPolling(c.key);
+        if (st.request === "available") {
+          availableSince = availableSince || Date.now();
+          if (Date.now() - availableSince > availableFor) return stopPolling(c.key);
+          wait = availableEvery;
+        }
       } catch { /* try again next tick */ }
     }
-    pollers.set(c.key, setTimeout(tick, 8000));
+    pollers.set(c.key, setTimeout(tick, wait));
   };
   pollers.set(c.key, setTimeout(tick, 5000));
 }

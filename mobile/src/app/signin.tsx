@@ -1,4 +1,4 @@
-// The sign-in screen: the server's address, then whichever ways that server
+// The phone's sign-in screen: the server's address, then whichever ways that server
 // offers. With PASSWORD_SIGNIN on (GET /api/v1/auth/methods), a username and
 // password typed here, above the browser sign-in (the SSO provider, or whatever
 // OIDC_BUTTON_LABEL says); otherwise the browser sign-in alone, as before.
@@ -10,15 +10,24 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Button, useToast } from "@/components/ui";
 import { takeSignOutReason } from "@/lib/api";
 import { setErrorReports } from "@/lib/errorReports";
+import { TVSignIn } from "@/components/TVSignIn";
 import { normalizeServer, signIn, signInMethods, signInWithPassword, type SignedIn } from "@/lib/auth";
 import { useSession } from "@/lib/session";
 import { caret, colors, gutter } from "@/lib/theme";
+import { isTV } from "@/lib/tv";
 import type { SignInMethodsOut } from "@/lib/types";
 
 // Asked once typing in the address has paused this long, not per letter.
 const METHODS_DELAY_MS = 400;
 
-export default function SignIn() {
+// A TV gets its own screen (components/TVSignIn): a code to enter on a phone,
+// and the accounts it knows as tiles, laid out for a remote and a keyboard
+// that covers half the screen.
+export default function SignInScreen() {
+  return isTV ? <TVSignIn /> : <SignIn />;
+}
+
+function SignIn() {
   const { server, setSignedIn } = useSession();
   const [address, setAddress] = useState(server);
   // What the server at an address offers, kept with that address so an

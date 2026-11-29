@@ -1,0 +1,51 @@
+# The release build's sign-in, as a TV is set up (shared by native-release.yaml
+# and native-release-extras.yaml): the address typed, the code entered by
+# the flow as a phone would (approve-code.js), "Who's watching?" and the PIN
+# pad (Grown-up, 1234).
+appId: com.example.movienight
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "Movie Night address"
+    timeout: 60000
+- takeScreenshot: rel-01-address
+# The address box has the focus: type, and the keyboard's Go goes on.
+- inputText: "movienight.example.com"
+- takeScreenshot: rel-02-address-typed
+- pressKey: Enter
+- extendedWaitUntil:
+    visible: "Sign in with a code"
+    timeout: 30000
+- extendedWaitUntil:
+    visible:
+      id: "tv-code"
+    timeout: 30000
+- takeScreenshot: rel-03-code
+- copyTextFrom:
+    id: "tv-code"
+- runScript:
+    file: approve-code.js
+    env:
+      CODE: ${maestro.copiedText}
+- extendedWaitUntil:
+    visible: "Who's watching\\?"
+    timeout: 30000
+- takeScreenshot: rel-04-who
+# The focus starts on the profile in use; right to Grown-up, OK: the PIN pad.
+- pressKey: Remote Dpad Right
+- pressKey: Remote Dpad Center
+- extendedWaitUntil:
+    visible: "Grown-up"
+    timeout: 10000
+- takeScreenshot: rel-05-pin
+# 1 2 3 along the top row, then 4 (down from 3 is 6, left twice is 4).
+- pressKey: Remote Dpad Center
+- pressKey: Remote Dpad Right
+- pressKey: Remote Dpad Center
+- pressKey: Remote Dpad Right
+- pressKey: Remote Dpad Center
+- pressKey: Remote Dpad Down
+- pressKey: Remote Dpad Left
+- pressKey: Remote Dpad Left
+- pressKey: Remote Dpad Center

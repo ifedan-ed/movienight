@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- iOS offers the Movie Night password saved for the site on the sign-in fields
+	     (the server answers /.well-known/apple-app-site-association when APPLE_APP_ID is set). -->
+	<key>com.apple.developer.associated-domains</key>
+	<array>
+		<string>webcredentials:movienight.example.com</string>
+	</array>
+	<!-- Notifications sent by the Movie Night server straight to Apple (APNs), never through a push service. -->
+	<key>aps-environment</key>
+	<string>production</string>
+</dict>
+</plist>

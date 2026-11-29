@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"movienight/server/internal/media/mediaclient"
+	"movienight/server/internal/ticket"
 )
 
 // A library ticket's paths map to the media service's routes with the
@@ -21,7 +22,7 @@ func TestLibraryTargets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := Claims{Member: 1, Item: "lib-7", File: "/media/Films/A (2001)/A.mkv", Plan: "m=remux&a=1&ac=1", Play: "play1"}
+	c := ticket.Claims{Member: 1, Item: "lib-7", File: "/media/Films/A (2001)/A.mkv", Plan: "m=remux&a=1&ac=1", Play: "play1"}
 	evil := url.Values{"file": {"/etc/passwd"}, "plan": {"m=transcode"}, "name": {"A.en.srt"}}
 	for rel, want := range map[string]string{
 		"stream.mkv":      "/v1/file?file=%2Fmedia%2FFilms%2FA+%282001%29%2FA.mkv",
@@ -40,7 +41,7 @@ func TestLibraryTargets(t *testing.T) {
 			t.Errorf("%s: %s, want %s", rel, got, want)
 		}
 	}
-	for _, rel := range []string{"../x", "hls/../../etc", "Videos/abc/stream", "hls/1.ts", "master.m3u8"} {
+	for _, rel := range []string{"../x", "hls/../../etc", "Videos/abc/stream", "hls/1.ts", "master.m3u8", "subtitles/3.ssa", "hls/1234567.m4s"} {
 		if _, _, ok := p.libraryTarget(c, rel, nil); ok {
 			t.Errorf("%s was served", rel)
 		}

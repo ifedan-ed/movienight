@@ -1,0 +1,106 @@
+# Seeking in the phone player (the owner 2026-11-28: "the apps don't seek
+# well"). Plays a film in Movie Night's own library, pauses, and reads the
+# position after each seek: +10 s, -10 s twice, then a tap on the middle of
+# the seek bar (half way through the film). Each step waits for mpv to get
+# there and takes a screenshot, so the time on the bar can be compared with
+# the picture. On a film whose keyframes are far apart, a build before the
+# fix landed off target (HLS of a copied MKV, and keyframe jumps).
+# TITLE is the film's TMDB id (by default 5683, Pee-wee's Big Adventure,
+# an MKV with keyframes up to 10.4 s apart, in the live server's library).
+# SERVER is the token's server. Started by
+# scripts/e2e.sh <token-file> .eas/workflows/seek-walk.yml, or on builds made
+# earlier with seek-walk-rerun.yml -F android_build_id=<id> -F ios_build_id=<id>
+appId: com.example.movienight
+env:
+  TITLE: "5683"
+  SERVER: "https://movienight.example.com"
+  # The seek bar's row in the iPhone's portrait frame (tap.yaml).
+  IOS_BAR_X: "20%"
+---
+# Signed in to SERVER (a fresh install's address is a placeholder).
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "Sign in|Discover(, tab.*)?"
+    timeout: 60000
+- runFlow:
+    file: ../shared/open.yaml
+    env:
+      LINK: "movienight://e2e-signin?token=${MAESTRO_E2E_ACCESS}&server=${SERVER}"
+- extendedWaitUntil:
+    visible: "Discover(, tab.*)?"
+    timeout: 60000
+- runFlow:
+    file: ../shared/open.yaml
+    env:
+      LINK: "movienight://watch/movie/${TITLE}"
+# The player is up: the resume prompt (an earlier run left a point), or
+# the film with its controls shown or hidden.
+- extendedWaitUntil:
+    visible: "Start over|Show controls|Hide controls"
+    timeout: 90000
+- runFlow:
+    when:
+      visible: "Start over"
+    file: tap.yaml
+    env:
+      LABEL: "Start over"
+      POINT: "43%,50%"
+- extendedWaitUntil:
+    visible: "Show controls|Hide controls"
+    timeout: 60000
+# Twenty seconds of play from the start.
+- extendedWaitUntil:
+    visible: "never shown, a pause"
+    timeout: 20000
+    optional: true
+- runFlow: pause.yaml
+- runFlow:
+    file: seek-step.yaml
+    env:
+      STEP: "01-paused"
+      LABEL: ""
+      POINT: ""
+- runFlow:
+    file: seek-step.yaml
+    env:
+      STEP: "02-forward-10"
+      LABEL: "Forward 10 seconds"
+      POINT: "50%,67%"
+- runFlow:
+    file: seek-step.yaml
+    env:
+      STEP: "03-back-10"
+      LABEL: "Back 10 seconds"
+      POINT: "50%,33%"
+- runFlow:
+    file: seek-step.yaml
+    env:
+      STEP: "04-back-10-again"
+      LABEL: "Back 10 seconds"
+      POINT: "50%,33%"
+# The middle of the seek bar: half way through the film.
+- runFlow:
+    file: seek-step.yaml
+    env:
+      STEP: "05-seek-bar-middle"
+      LABEL: "Seek"
+      ID: "player-seekbar"
+      POINT: "${IOS_BAR_X},50%"
+# It plays on from where it landed.
+- runFlow:
+    file: tap.yaml
+    env:
+      LABEL: "Play"
+      POINT: "50%,50%"
+- extendedWaitUntil:
+    visible: "never shown, a pause"
+    timeout: 6000
+    optional: true
+- runFlow: pause.yaml
+- runFlow:
+    file: seek-step.yaml
+    env:
+      STEP: "06-played-on"
+      LABEL: ""
+      POINT: ""

@@ -5,6 +5,7 @@ package catalog_test
 // stub TMDB and Meilisearch servers and the real Postgres.
 
 import (
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -74,10 +75,41 @@ func TestDocHashesAreThePythons(t *testing.T) {
 }
 
 // fakeTMDB serves discover: a few titles in 1985, or perDay titles a day of
-// 2001 (a year past 500 pages), nothing in other years.
+// 2001 (a year past 500 pages), nothing in other years; and the daily
+// people export (people, or "down", or a broken line).
 type fakeTMDB struct {
 	perDay  func(day time.Time) int
 	failAll bool
+	export  string
+}
+
+// people is the export's people, one JSON line each, gzipped as TMDB
+// serves them.
+var people = []string{
+	`{"adult":false,"id":19274,"name":"Seth Rogen","popularity":3.8976}`,
+	`{"adult":false,"id":1190668,"name":"Timothée Chalamet","popularity":7.5494}`,
+	`{"adult":false,"id":137427,"name":"Denis Villeneuve","popularity":5.5973}`,
+	`{"adult":false,"id":151,"name":"Roger Deakins","popularity":1.1855}`,
+	`{"adult":false,"id":54768,"name":"Turo Pajala","popularity":0.1356}`,
+	`{"adult":true,"id":99,"name":"Adultia Performer","popularity":2.5}`,
+}
+
+func (f *fakeTMDB) people(t *testing.T, w http.ResponseWriter, r *http.Request) {
+	// Yesterday's file, UTC: today's may not be published yet.
+	if want := "/person_ids_" + time.Now().UTC().AddDate(0, 0, -1).Format("01_02_2006") + ".json.gz"; r.URL.Path != want {
+		t.Errorf("asked for %s, not %s", r.URL.Path, want)
+	}
+	lines := people
+	switch f.export {
+	case "down":
+		http.Error(w, "<Error>AccessDenied</Error>", http.StatusForbidden)
+		return
+	case "broken":
+		lines = append(append([]string{}, people[:2]...), `{"adult":false,"id":`)
+	}
+	gz := gzip.NewWriter(w)
+	_, _ = io.WriteString(gz, strings.Join(lines, "\n")+"\n")
+	_ = gz.Close()
 }
 
 func movie(id int, adult bool) jsonx.Obj {
@@ -88,6 +120,10 @@ func movie(id int, adult bool) jsonx.Obj {
 
 func (f *fakeTMDB) handler(t *testing.T) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/person_ids_") {
+			f.people(t, w, r)
+			return
+		}
 		if f.failAll {
 			http.Error(w, "down", http.StatusInternalServerError)
 			return
@@ -149,11 +185,18 @@ func (m *fakeMeili) handler(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPatch:
 		_, _ = w.Write([]byte(`{"taskUid": 2}`))
 	case r.URL.Path == "/indexes/catalog/documents/fetch":
-		var body struct{ Offset, Limit int }
+		var body struct {
+			Offset, Limit int
+			Fields        []string
+		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		var res []map[string]any
 		for id, d := range m.docs {
-			res = append(res, map[string]any{"id": id, "h": d["h"]})
+			row := map[string]any{"id": id}
+			for _, f := range body.Fields {
+				row[f] = d[f]
+			}
+			res = append(res, row)
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"results": res, "total": len(res)})
 	case r.Method == http.MethodPut:
@@ -186,8 +229,9 @@ func setup(t *testing.T, env testbase.Env, tm *fakeTMDB, firstYear int) (*catalo
 	t.Cleanup(ms.Close)
 	cfg := env.Config(t)
 	cl := &clients.Set{
-		TMDB:  clients.NewTMDB(ts.Client(), ts.URL, "key", "en-US", "US", false),
-		Meili: clients.NewMeili(ms.Client(), ms.URL, "", "model", 1000, quiet),
+		TMDB:        clients.NewTMDB(ts.Client(), ts.URL, "key", "en-US", "US", false),
+		TMDBExports: clients.NewTMDBExports(ts.Client(), ts.URL),
+		Meili:       clients.NewMeili(ms.Client(), ms.URL, "", "model", 1000, quiet),
 	}
 	s := catalog.New(cfg, pool, cl, quiet)
 	catalog.SetFirstYear(s, firstYear)
@@ -236,6 +280,72 @@ func TestSyncSendsOnlyNewAndChangedTitles(t *testing.T) {
 		!strings.Contains(raw, `"treasure":24`) || strings.Contains(raw, `"hunt"`) == false {
 		t.Fatal(raw, err)
 	}
+}
+
+func TestSyncKeepsTheNamesOfTheMostPopularPeople(t *testing.T) {
+	s, _, pool := setup(t, env(t), &fakeTMDB{}, 1985)
+	catalog.SetMaxPeople(s, 5)
+	ctx := context.Background()
+	res, err := s.Sync(ctx)
+	if err != nil {
+		t.Fatal(res, err)
+	}
+	names := savedNames(t, pool)
+	// Every word of the five most popular, once each however rare, folded
+	// ("timothee"), and the pairs; the sixth, Turo Pajala, left out.
+	for _, w := range []string{"seth", "rogen", "timothee", "chalamet", "villeneuve", "deakins", "seth rogen", "adultia"} {
+		if names[w] != 1 {
+			t.Errorf("%q: %v", w, names)
+		}
+	}
+	if _, ok := names["pajala"]; ok || res.Names != len(names) {
+		t.Fatal(res.Names, names)
+	}
+}
+
+func TestHideAdultTitlesLeavesOutAdultPerformersNames(t *testing.T) {
+	e := env(t)
+	e["HIDE_ADULT_TITLES"] = "true"
+	s, _, pool := setup(t, e, &fakeTMDB{}, 1985)
+	if _, err := s.Sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if names := savedNames(t, pool); names["adultia"] != 0 || names["pajala"] != 1 {
+		t.Fatal(names)
+	}
+}
+
+// The people export failing (not there, or cut off) keeps the names saved
+// before, and the rest of the run goes on.
+func TestAnUnreadableExportKeepsTheNamesAsTheyWere(t *testing.T) {
+	for _, how := range []string{"down", "broken"} {
+		s, _, pool := setup(t, env(t), &fakeTMDB{export: how}, 1985)
+		ctx := context.Background()
+		if _, err := pool.Exec(ctx, `INSERT INTO app_settings (key, value) VALUES ('catalog_names', '{"kept":1}')
+			ON CONFLICT (key) DO UPDATE SET value = excluded.value`); err != nil {
+			t.Fatal(err)
+		}
+		res, err := s.Sync(ctx)
+		if err != nil || res.Titles != 14 || res.Names != 0 {
+			t.Fatal(how, res, err)
+		}
+		if names := savedNames(t, pool); len(names) != 1 || names["kept"] != 1 {
+			t.Fatal(how, "the names were replaced:", names)
+		}
+	}
+}
+
+func savedNames(t *testing.T, pool *pgxpool.Pool) map[string]int {
+	t.Helper()
+	var raw string
+	if err := pool.QueryRow(context.Background(), "SELECT value FROM app_settings WHERE key = 'catalog_names'").Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	var names map[string]int
+	if err := json.Unmarshal([]byte(raw), &names); err != nil {
+		t.Fatal(err)
+	}
+	return names
 }
 
 func TestHideAdultTitlesLeavesOutOnlyWhatTMDBMarksAdult(t *testing.T) {

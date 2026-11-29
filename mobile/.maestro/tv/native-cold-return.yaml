@@ -1,0 +1,65 @@
+# Coming back into a film alone, without the whole walk (native.yaml runs
+# the same return at its end): a tv-native-e2e build signed in by link as
+# MAESTRO_E2E_ACCESS's user, The Martian played from the start for about
+# fifteen seconds (its opening has keyframes ten seconds apart, the case
+# that left the picture black), back to its title page, then
+# native-return.yaml: Home, back paused; then three times Home, the
+# process ended, opened again: the picture at that second, paused.
+# Run by .eas/workflows/tv-walk-rerun.yml with flow=native-cold-return.
+appId: com.example.movienight
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "Movie Night address"
+    timeout: 60000
+- openLink: "movienight://e2e-signin?token=${MAESTRO_E2E_ACCESS}&server=https%3A%2F%2Fmovienight.example.com"
+- extendedWaitUntil:
+    visible: "Featured"
+    timeout: 60000
+- openLink: "movienight://title/movie/286217"
+- extendedWaitUntil:
+    visible:
+      id: "title-play"
+    timeout: 15000
+# From the start: Start over (right of Resume) when there is something to
+# resume, else Play.
+- runFlow:
+    when:
+      visible:
+        id: "title-start-over"
+    commands:
+      - pressKey: Remote Dpad Right
+- pressKey: Remote Dpad Center
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 15000
+    optional: true
+- takeScreenshot: native-cold-15-playing
+# Back leaves the player for the title page (a first Back may only hide
+# the controls), whose button then resumes.
+- pressKey: Back
+- extendedWaitUntil:
+    visible:
+      id: "title-play"
+    timeout: 5000
+    optional: true
+- runFlow:
+    when:
+      notVisible:
+        id: "title-play"
+    commands:
+      - extendedWaitUntil:
+          notVisible:
+            id: "player-toggle"
+          timeout: 15000
+      - pressKey: Back
+- extendedWaitUntil:
+    visible:
+      id: "title-play"
+    timeout: 10000
+- extendedWaitUntil:
+    visible: "Resume.*"
+    timeout: 10000
+    optional: true
+- runFlow: native-return.yaml

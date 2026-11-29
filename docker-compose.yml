@@ -9,12 +9,16 @@
 # scheduled jobs and the queued work. Valkey holds caches, sign-in limits
 # and the work queues, with no persistence (sessions are in Postgres).
 # api and worker run as uid 1000 and see the movienight-data volume
-# read-only at /data, for a file such as SMTP2GO_API_KEY_FILE.
+# read-only at /data, for a file such as SMTP2GO_API_KEY_FILE. Both write
+# TMDB's pictures to the movienight-images volume at /images (IMAGE_DIR):
+# the api keeps each one the first time it is shown, the worker fills the
+# rest in slowly. It is a cache that can always be fetched again, so it is
+# not backed up.
 #
 # The media service (the libraries' scans and playback) is in
 # docker-compose.media.yml, added by COMPOSE_FILE in .env when it runs on
 # this machine. When it runs where the files are instead, leave that file
-# out and set MEDIA_URL (docs/self-hosting.md).
+# out and set MEDIA_URL (public/docs/self-hosting.md).
 
 # The project name pins the volumes and the network to the existing ones
 # (movienight_movienight-pg, movienight_default, ...) whatever folder this
@@ -40,6 +44,9 @@ x-server: &server
     # postgresql+psycopg:// is refused with a message).
     DATABASE_URL: postgresql://movienight:${POSTGRES_PASSWORD}@postgres:5432/movienight
     VALKEY_URL: redis://valkey:6379/0
+    # The picture store's folder: the movienight-images volume, mounted
+    # into api and worker (migrate and admin never read it).
+    IMAGE_DIR: /images
   logging: *logging
 
 services:
@@ -48,7 +55,7 @@ services:
     restart: unless-stopped
     # A cache and short-lived queues: no snapshots, no append-only file. The
     # memory cap evicts only keys with a lifetime (the caches); the queues
-    # and the Seerr status map have none, so they are never evicted.
+    # and the Radarr/Sonarr status maps have none, so they are never evicted.
     command: ["valkey-server", "--save", "", "--appendonly", "no",
               "--maxmemory", "256mb", "--maxmemory-policy", "volatile-lru"]
     networks:
@@ -76,6 +83,7 @@ services:
     user: "1000:1000"
     volumes:
       - movienight-data:/data:ro
+      - movienight-images:/images
     ports:
       - "127.0.0.1:8137:8000"
     # Requests in flight get up to 25 s to finish after SIGTERM.
@@ -105,6 +113,7 @@ services:
     user: "1000:1000"
     volumes:
       - movienight-data:/data:ro
+      - movienight-images:/images
     # A job under way gets time to stop at its next check.
     stop_grace_period: 60s
     # ai: LiteLLM ("Picked for you", the digests' wording).
@@ -152,6 +161,9 @@ services:
 
 volumes:
   movienight-data:
+  # TMDB's pictures (internal/images): about 30 GB with the whole search
+  # catalog, at most IMAGE_STORE_MAX_GB (50 by default). Safe to remove.
+  movienight-images:
   movienight-pg:
   meilisearch-v154:
 

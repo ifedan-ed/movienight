@@ -1,0 +1,35 @@
+# Google Play's Android TV screenshots (1920 x 1080), on an Android TV
+# emulator, against the made-up catalogue in store-demo: no real films,
+# posters, people or brands. Run by .eas/workflows/tv-screenshots.yml (builds
+# the android-tv-e2e test app) or tv-screenshots-rerun.yml (a build made before).
+appId: com.example.movienight
+---
+- runFlow: ../shared/signin-demo.yaml
+- extendedWaitUntil:
+    visible: "Movie Night"
+    timeout: 30000
+# The posters and the banner come over the network: give them time (a wait
+# for something that never shows, as Maestro has no pause).
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 12000
+    optional: true
+- takeScreenshot: tv-01-home
+- runFlow:
+    file: ../shared/open.yaml
+    env:
+      LINK: "movienight://title/movie/900002"
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 10000
+    optional: true
+- takeScreenshot: tv-02-title
+- runFlow:
+    file: ../shared/open.yaml
+    env:
+      LINK: "movienight://discover"
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 10000
+    optional: true
+- takeScreenshot: tv-03-discover

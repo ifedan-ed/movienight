@@ -8,6 +8,8 @@ package server_test
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -15,6 +17,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"movienight/server/internal/media/mediatest"
@@ -40,10 +43,21 @@ type libFixture struct {
 // startLibraries makes three films and a show episode, a fresh install
 // without Jellyfin, the media service on the folder, and the two
 // libraries scanned.
-func startLibraries(t *testing.T) *libFixture { t.Helper(); return startLibrariesWith(t, false) }
+func startLibraries(t *testing.T) *libFixture { t.Helper(); return startLibrariesWith(t, libSetup{}) }
 
-// startLibrariesWith keeps Jellyfin (the fake) set up when withJellyfin.
-func startLibrariesWith(t *testing.T, withJellyfin bool) *libFixture {
+// libSetup is how startLibrariesWith differs from a plain install.
+type libSetup struct {
+	jellyfin bool // Jellyfin (the fake) stays set up
+	direct   bool // the browser fetches library files from the media service (MEDIA_PUBLIC_URL)
+	// big adds a 1080p film (tmdb 606, Matroska: a remux at Original), the
+	// one the Quality presets shrink.
+	big bool
+	// media is the media service's own options (an ffmpeg wrapper, fewer
+	// transcode slots); its Direct is set from direct.
+	media testenv.MediaOptions
+}
+
+func startLibrariesWith(t *testing.T, o libSetup) *libFixture {
 	t.Helper()
 	mediatest.FFmpeg(t)
 	folder := t.TempDir()
@@ -55,6 +69,9 @@ func startLibrariesWith(t *testing.T, withJellyfin bool) *libFixture {
 	mediatest.Sidecar(t, hevc, "de")
 	mediatest.H264MKV(t, filepath.Join(shows, "Some Show (2011) [tmdbid-1399]", "Season 01", "Some Show - S01E01.mkv"))
 	mediatest.H264MKV(t, filepath.Join(shows, "Some Show (2011) [tmdbid-1399]", "Season 01", "Some Show - S01E02.mkv"))
+	if o.big {
+		mediatest.H264MKV1080(t, filepath.Join(films, "Big Film (2004) [tmdbid-606]", "Big Film (2004).mkv"))
+	}
 	// A film whose name matches nothing (the fake TMDB finds every search,
 	// so this one is a file ffprobe can't read instead).
 	if err := os.WriteFile(filepath.Join(films, "Broken.mkv"), []byte("not a video"), 0o644); err != nil {
@@ -62,12 +79,13 @@ func startLibrariesWith(t *testing.T, withJellyfin bool) *libFixture {
 	}
 
 	env := testbase.BaseEnv(t)
-	if !withJellyfin {
+	if !o.jellyfin {
 		testenv.NoJellyfin(env)
 	} else {
 		env["DRY_RUN"] = "false" // Jellyfin's played marks are sent
 	}
-	testenv.StartMedia(t, env, folder)
+	o.media.Direct = o.direct
+	testenv.StartMediaWith(t, env, folder, o.media)
 	s, fk := testenv.StartFaked(t, env)
 	admin := s.Client("owner", true)
 	f := &libFixture{s: s, admin: admin, folder: folder, films: films, shows: shows, subs: fk.Subtitles, fakes: fk}
@@ -225,6 +243,7 @@ type libWatch struct {
 	Resume   float64 `json:"resume_s"`
 	Title    string  `json:"title"`
 	Source   string  `json:"source"`
+	Backdrop string  `json:"backdrop"`
 	AudioIdx *int    `json:"audio_index"`
 	Audio    []struct {
 		Index    int    `json:"index"`
@@ -257,10 +276,20 @@ func TestLibraryPlaysDirectRemuxAndTranscode(t *testing.T) {
 	f := startLibraries(t)
 	alice := f.s.Client("alice", true)
 
-	// An H.264/AAC MP4 plays as it is, with Range.
+	// An H.264/AAC MP4 plays as it is, with Range, through the proxy
+	// (MEDIA_PUBLIC_URL is not set); the site's CSP names no other origin.
 	w := watchLib(t, alice, "/api/v1/title/movie/603/watch", "")
-	if w.Mode != "direct" || w.Source != "library" || !strings.HasSuffix(w.URL, "/stream.mp4") || w.Duration < 19 {
+	if w.Mode != "direct" || w.Source != "library" || !strings.HasPrefix(w.URL, "/api/v1/stream/") ||
+		!strings.HasSuffix(w.URL, "/stream.mp4") || w.Duration < 19 {
 		t.Fatalf("direct %+v", w)
+	}
+	// The player's backdrop is this server's copy of TMDB's picture.
+	if w.Backdrop != "/img/w1280/b603.jpg" {
+		t.Fatalf("backdrop %q", w.Backdrop)
+	}
+	if csp := alice.Do(t, "GET", "/", nil).Header.Get("Content-Security-Policy"); !strings.Contains(csp, "media-src 'self' blob:;") ||
+		!strings.Contains(csp, "connect-src 'self';") {
+		t.Fatalf("CSP without MEDIA_PUBLIC_URL: %s", csp)
 	}
 	req, _ := http.NewRequest("GET", alice.Base+w.URL, nil)
 	req.Header.Set("Range", "bytes=0-99")
@@ -346,7 +375,7 @@ func TestLibraryPlaysDirectRemuxAndTranscode(t *testing.T) {
 	if ep.Next == nil || ep.Next.Episode != 2 || !strings.Contains(ep.Title, "S01E01") {
 		t.Fatalf("episode %+v", ep)
 	}
-	// The Play sheet sends a library-only title straight to Play here.
+	// The play info of a library title: there, and the library's.
 	info := alice.Do(t, "GET", "/api/v1/title/movie/603/play", nil).Map(t)
 	if info["available"] != true || info["in_library"] != true || info["in_jellyfin"] != false {
 		t.Fatalf("play info %v", info)
@@ -370,6 +399,103 @@ func TestLibraryTicketReachesOnlyItsOwnFile(t *testing.T) {
 	// A forged ticket.
 	if r := alice.Do(t, "GET", "/api/v1/stream/abc.def/stream.mp4", nil); r.StatusCode != 403 {
 		t.Fatalf("a forged ticket: %d", r.StatusCode)
+	}
+}
+
+// With MEDIA_PUBLIC_URL the play's addresses are on the media service
+// (another origin): the browser fetches the file, HLS, subtitles and fonts
+// from there with no cookie, the ticket alone opening them, while the API
+// still starts the play, takes its reports and refreshes its ticket.
+func TestLibraryPlaysStraightFromTheMediaService(t *testing.T) {
+	f := startLibrariesWith(t, libSetup{direct: true})
+	alice := f.s.Client("alice", true)
+	media := f.s.App.RW.Cfg.Media.PublicURL
+	const site = "http://mn.test" // testbase's PUBLIC_URL
+
+	// The site lets the player reach the media origin, and its styled
+	// subtitles' worker too.
+	if csp := alice.Do(t, "GET", "/", nil).Header.Get("Content-Security-Policy"); !strings.Contains(csp, "media-src 'self' blob: "+media+";") ||
+		!strings.Contains(csp, "connect-src 'self' "+media+";") {
+		t.Fatalf("CSP: %s", csp)
+	}
+	worker := alice.Do(t, "GET", "/static/vendor/jassub-1.8.8/jassub-worker.js", nil)
+	if !strings.Contains(worker.Header.Get("Content-Security-Policy"), "connect-src 'self' "+media+";") {
+		t.Fatalf("worker CSP: %s", worker.Header.Get("Content-Security-Policy"))
+	}
+
+	// fetch is a browser on the site: no cookie, the site's Origin.
+	fetch := func(u string, hdr ...string) (*http.Response, []byte) {
+		t.Helper()
+		if !strings.HasPrefix(u, media+"/stream/") {
+			t.Fatalf("not on the media service: %s", u)
+		}
+		req, _ := http.NewRequest("GET", u, nil)
+		req.Header.Set("Origin", site)
+		for i := 0; i+1 < len(hdr); i += 2 {
+			req.Header.Set(hdr[i], hdr[i+1])
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != 200 && resp.StatusCode != 206 {
+			t.Fatalf("%s: %d %s", u, resp.StatusCode, b)
+		}
+		if resp.Header.Get("Access-Control-Allow-Origin") != site {
+			t.Fatalf("%s: no CORS for the site: %v", u, resp.Header)
+		}
+		return resp, b
+	}
+
+	w := watchLib(t, alice, "/api/v1/title/movie/603/watch", "")
+	if w.Mode != "direct" || !strings.HasPrefix(w.Ticket, "m.") {
+		t.Fatalf("direct %+v", w)
+	}
+	if resp, b := fetch(w.URL, "Range", "bytes=0-99"); resp.StatusCode != 206 || len(b) != 100 || resp.Header.Get("Content-Type") != "video/mp4" {
+		t.Fatalf("range: %d %d", resp.StatusCode, len(b))
+	}
+
+	w = watchLib(t, alice, "/api/v1/title/movie/605/watch", "")
+	base := strings.TrimSuffix(w.URL, "main.m3u8")
+	if _, list := fetch(w.URL); !strings.Contains(string(list), "hls/1.m4s") {
+		t.Fatalf("playlist %s", list)
+	}
+	fetch(base + "hls/init.mp4")
+	if _, seg := fetch(base + "hls/1.m4s"); len(seg) < 1000 {
+		t.Fatalf("segment of %d bytes", len(seg))
+	}
+	for _, sub := range w.Subtitles {
+		if _, b := fetch(*sub.URL); !strings.Contains(string(b), "line") {
+			t.Fatalf("subtitle %d: %s", sub.Index, b)
+		}
+	}
+	if _, b := fetch(w.Fonts[0]); string(b) != "not really a font, but bytes all the same" {
+		t.Fatalf("font %q", b)
+	}
+	// A ticket the API signs for its proxy (Jellyfin's key) opens nothing
+	// on the media service, and the bytes no longer need the API's route.
+	if resp, err := http.Get(media + "/stream/abc.def/main.m3u8"); err != nil || resp.StatusCode != 403 {
+		t.Fatalf("a forged ticket: %v %v", resp, err)
+	}
+
+	// Another audio track: a fresh ticket for the same play, from the API.
+	w2 := watchLib(t, alice, "/api/v1/title/movie/605/watch", `,"audio":2,"replace":"`+w.Ticket+`"`)
+	if w2.PlayID != w.PlayID || w2.Ticket == w.Ticket || !strings.HasPrefix(w2.URL, media+"/stream/") {
+		t.Fatalf("audio switch %+v", w2)
+	}
+	fetch(strings.TrimSuffix(w2.URL, "main.m3u8") + "hls/0.m4s")
+	// Reports go to the API as before and record the watch at the end.
+	reportWatch(t, alice, w2.Ticket, "start", 8)
+	if !reportWatch(t, alice, w2.Ticket, "stop", 17) {
+		t.Fatal("a stop in the credits recorded no watch")
+	}
+	// Someone else can't report on it.
+	bob := f.s.Client("bob", true)
+	body := `{"ticket":"` + w2.Ticket + `","event":"progress","position_s":3}`
+	if r := bob.Do(t, "POST", "/api/v1/watch/report", body); r.StatusCode < 400 {
+		t.Fatalf("someone else's ticket: %d", r.StatusCode)
 	}
 }
 
@@ -416,10 +542,48 @@ func TestLibrarySearchOnline(t *testing.T) {
 	}
 }
 
+// A library play of a title Jellyfin has too gives Jellyfin's copy the
+// place it was paused and stopped at, for the person's Jellyfin user: so
+// Jellyfin, and Infuse or Kodi playing through it, resume where Movie
+// Night stopped. Progress while playing is not sent.
+func TestLibraryPlaySavesJellyfinsResumePoint(t *testing.T) {
+	f := startLibrariesWith(t, libSetup{jellyfin: true})
+	f.s.SeedLibrary(t) // Jellyfin has movie 603 as item "a"×32
+	alice := f.s.Client("alice", true)
+	_, jf := link(t, f.s, "alice")
+	var mu sync.Mutex
+	var saved []string
+	f.fakes.Jellyfin.Override("POST /UserItems/"+strings.Repeat("a", 32)+"/UserData", func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		saved = append(saved, fmt.Sprintf("%s %v", r.URL.Query().Get("userId"), body["PlaybackPositionTicks"]))
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte("{}"))
+	})
+	w := watchLib(t, alice, "/api/v1/title/movie/603/watch", "")
+	if w.Source != "library" {
+		t.Fatalf("played from %s", w.Source)
+	}
+	reportWatch(t, alice, w.Ticket, "start", 1)
+	reportWatch(t, alice, w.Ticket, "progress", 4)
+	reportWatch(t, alice, w.Ticket, "pause", 6)
+	if reportWatch(t, alice, w.Ticket, "stop", 7.5) {
+		t.Fatal("a stop part way recorded a watch")
+	}
+	mu.Lock()
+	got := strings.Join(saved, ", ")
+	mu.Unlock()
+	if want := jf + " 6e+07, " + jf + " 7.5e+07"; got != want {
+		t.Fatalf("Jellyfin's resume point: %q, want %q", got, want)
+	}
+}
+
 // With Jellyfin set up too, a title in both plays from the library, and
 // the watch recorded at the end marks Jellyfin's copy played as well.
 func TestLibraryPlayMarksJellyfinsCopyPlayed(t *testing.T) {
-	f := startLibrariesWith(t, true)
+	f := startLibrariesWith(t, libSetup{jellyfin: true})
 	f.s.SeedLibrary(t) // Jellyfin has movie 603 as item "a"×32
 	alice := f.s.Client("alice", true)
 	_, jf := link(t, f.s, "alice")

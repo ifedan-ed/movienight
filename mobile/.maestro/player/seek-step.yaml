@@ -1,0 +1,17 @@
+# One step of seek.yaml: press LABEL (POINT on an iPhone; tap.yaml), if
+# any, give mpv five seconds to get there, then log the position on the
+# seek bar and take a screenshot.
+appId: com.example.movienight
+---
+- runFlow:
+    when:
+      true: ${LABEL != ""}
+    file: tap.yaml
+- extendedWaitUntil:
+    visible: "never shown, a pause"
+    timeout: 5000
+    optional: true
+- copyTextFrom:
+    id: "player-position"
+- evalScript: ${console.log('seek-walk ' + STEP + ' position ' + maestro.copiedText)}
+- takeScreenshot: ${STEP}

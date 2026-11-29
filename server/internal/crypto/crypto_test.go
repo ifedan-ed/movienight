@@ -1,6 +1,7 @@
 package crypto
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"strings"
@@ -152,6 +153,9 @@ func TestKeysAreSeparate(t *testing.T) {
 	k, _ := NewKeys("s")
 	if k.FormToken("x") == k.ConnectSig("x", "", "", "", 0) {
 		t.Fatal("two uses share a key")
+	}
+	if bytes.Equal(k.KnownDeviceMAC([]byte("x")), k.StreamMAC([]byte("x"))) {
+		t.Fatal("the known-device cards share the stream tickets' key")
 	}
 	if _, err := NewKeys(""); err == nil {
 		t.Fatal("an empty SECRET_KEY was accepted")

@@ -12,9 +12,9 @@
 //	rw/search   search, the AI's best guess, people, /titles/fill, images
 //	rw/lists    lists and their items, collections, MDBList explore/follow
 //	rw/profile  /me, history, requests, rate prompt, export, account settings
-//	            (Jellyfin link, players, scrobble token)
-//	rw/devices  scrobbles, the Jellyfin webhook and plugin, Play and
-//	            "Finished it?", Play here (the in-browser player), the
+//	            (Jellyfin link, subtitles, scrobble token)
+//	rw/devices  scrobbles, the Jellyfin webhook and plugin, Play info,
+//	            Movie Night's own players (watch and its reports), the
 //	            manual syncs
 //	rw/digests  digest emails: settings, the digests, preview and send
 //
@@ -37,6 +37,7 @@ import (
 	"movienight/server/internal/airows"
 	"movienight/server/internal/api"
 	"movienight/server/internal/apierr"
+	"movienight/server/internal/arr"
 	"movienight/server/internal/auth"
 	"movienight/server/internal/cache"
 	"movienight/server/internal/clients"
@@ -50,14 +51,16 @@ import (
 	"movienight/server/internal/mail"
 	"movienight/server/internal/media/mediaclient"
 	"movienight/server/internal/playback"
-	"movienight/server/internal/players"
+	"movienight/server/internal/profiles"
 	"movienight/server/internal/scrobble"
 	"movienight/server/internal/settings"
 	"movienight/server/internal/status"
 	"movienight/server/internal/store"
-	"movienight/server/internal/stream"
+	"movienight/server/internal/subprefs"
 	"movienight/server/internal/subtitles"
+	"movienight/server/internal/ticket"
 	"movienight/server/internal/titles"
+	"movienight/server/internal/tmdbcache"
 	"movienight/server/internal/users"
 	"movienight/server/internal/userstate"
 )
@@ -66,14 +69,17 @@ import (
 // handlers read Clients' fields per call, so tests can swap a client for a
 // fake after the app is built.
 type Deps struct {
-	Cfg      *config.Config
-	Pool     *pgxpool.Pool
-	Q        *store.Queries
-	KV       valkey.Client
-	Clients  *clients.Set
-	Cache    *cache.Cache
-	Titles   *titles.Service
-	State    *userstate.Service
+	Cfg     *config.Config
+	Pool    *pgxpool.Pool
+	Q       *store.Queries
+	KV      valkey.Client
+	Clients *clients.Set
+	Cache   *cache.Cache
+	Titles  *titles.Service
+	State   *userstate.Service
+	// Arr adds requests to Radarr and Sonarr and reads how far titles are
+	// (its Map is the one State reads for every card).
+	Arr      *arr.Service
 	Settings *settings.Service
 	Log      *slog.Logger
 	API      *api.API
@@ -82,12 +88,12 @@ type Deps struct {
 
 	// Services more than one area uses, built once.
 	Status   *status.Service   // what Movie Night did by itself (syncs, catalog), for Profile
-	Players  *players.Service  // player settings (/me/players and the Play sheet)
+	SubPrefs *subprefs.Service // subtitle language and mode (/me/subtitles; every player reads them)
 	History  *history.Service  // watches, however they are recorded
 	JFSync   *jfsync.Service   // Jellyfin syncs, the webhook queue, Jellyfin marks
 	Scrobble *scrobble.Service // watches other apps report
-	Playback *playback.Service // Play, "Finished it?" and the in-browser player
-	Tickets  *stream.Signer    // the in-browser player's stream tickets (the proxy checks them too)
+	Playback *playback.Service // Movie Night's own players (website, phone app, TV)
+	Tickets  *ticket.Signer    // the in-browser player's stream tickets (the proxy checks them too)
 	AIRows   *airows.Service   // "Picked for you": served here, built by the worker
 	Digests  *digest.Service   // digest emails asked for by a person (the schedule's are the worker's)
 	// Libraries are Movie Night's own media libraries (off without MEDIA_URL).
@@ -95,6 +101,10 @@ type Deps struct {
 	// Subtitles is the player's "Search online". server.go gives it the
 	// stream proxy (UseFiles) for the file's name and moviehash.
 	Subtitles *subtitles.Service
+	// Profiles are an account's profiles (internal/profiles). server.go
+	// builds it (it needs the sessions and devices) before the routes are
+	// registered.
+	Profiles *profiles.Service
 
 	limits []limit
 }
@@ -104,30 +114,55 @@ type Deps struct {
 func NewDeps(cfg *config.Config, pool *pgxpool.Pool, kv valkey.Client, cl *clients.Set, keys *crypto.Keys, a *api.API,
 	log *slog.Logger) *Deps {
 	q := store.New(pool)
+	t := titles.New(q, func() titles.Fetcher { return cl.TMDB }, cfg.WatchRegion, log)
+	c := cache.New(kv, log)
+	arrMap := arr.NewMap(kv, cl, log)
 	d := &Deps{
 		Cfg: cfg, Pool: pool, Q: q, KV: kv, Clients: cl, Log: log, API: a, Keys: keys,
-		Cache:    cache.New(kv, log),
-		Titles:   titles.New(q, func() titles.Fetcher { return cl.TMDB }, log),
-		State:    userstate.New(q, cfg, userstate.NewSeerrMap(kv, func() *clients.Seerr { return cl.Seerr }, log), log),
+		Cache:    c,
+		Titles:   t,
+		State:    userstate.New(q, cfg, arrMap, t, log),
+		Arr:      arr.New(arrMap, cl, c, tvdbOf(c, cl), log),
 		Settings: settings.New(q),
 	}
 	d.Status = status.New(d.Settings, func() *clients.MDBList { return cl.MDBList }, log)
-	d.Players = players.New(d.Settings)
+	d.SubPrefs = subprefs.New(d.Settings)
 	d.History = history.New(q, d.Settings)
 	d.JFSync = jfsync.New(pool, kv, cl, d.Status, d.Cache, cfg.JellyfinUserID, log)
 	d.Scrobble = scrobble.New(pool, cl, d.Titles, d.Cache, d.JFSync, log)
 	if keys != nil {
-		d.Tickets = stream.NewSigner(keys.StreamMAC, nil)
+		// Library tickets are signed with the media key when the browser
+		// takes them to the media service itself (MEDIA_PUBLIC_URL), and
+		// the media key checks them whenever libraries are on.
+		tk := ticket.Keys{API: keys.StreamMAC, SignLibraryWithMedia: cfg.Media.Direct()}
+		if cfg.Media.Enabled() {
+			tk.Media = ticket.MediaMAC(cfg.Media.Secret)
+		}
+		d.Tickets = ticket.NewSigner(tk, nil)
 	}
 	d.Libraries = NewLibraries(cfg, pool, kv, cl, d.Titles, log)
-	d.Playback = playback.New(cfg, pool, cl, keys, playback.Deps{Titles: d.Titles, Cache: d.Cache, Players: d.Players,
-		History: d.History, Tickets: d.Tickets, Library: d.Libraries,
+	d.Subtitles = subtitles.New(cfg, q, kv, d.Cache,
+		subtitles.Sources(cfg.Subtitles, cl.Upstream(), api.Title+" v"+api.Version, kv), log)
+	d.Playback = playback.New(cfg, pool, cl, keys, playback.Deps{Titles: d.Titles, Cache: d.Cache, SubPrefs: d.SubPrefs,
+		History: d.History, Tickets: d.Tickets, Library: d.Libraries, Online: d.Subtitles,
 		JFPlay: jfplay.New(cl.Upstream(), cfg.JellyfinBaseURL, cfg.JellyfinAPIKey, cfg.DryRun)}, log)
 	d.AIRows = airows.New(cfg, pool, kv, cl, d.Titles, log)
 	d.Digests = digest.New(cfg, pool, cl, mail.New(cfg), log)
-	d.Subtitles = subtitles.New(cfg, q, kv, d.Cache,
-		subtitles.Sources(cfg.Subtitles, cl.Upstream(), api.Title+" v"+api.Version, kv), log)
 	return d
+}
+
+// tvdbOf reads a show's TheTVDB id from TMDB's details (cached: the title
+// page read them a moment before the Request was tapped), for Sonarr.
+func tvdbOf(c *cache.Cache, cl *clients.Set) arr.TVDBFunc {
+	return func(ctx context.Context, tmdbID int) (int, error) {
+		d, err := tmdbcache.Details(ctx, c, cl.TMDB, "tv", tmdbID)
+		if err != nil {
+			return 0, fmt.Errorf("TMDB details for the show's TheTVDB id: %w", err)
+		}
+		ids, _ := d["external_ids"].(map[string]any)
+		id, _ := ids["tvdb_id"].(float64)
+		return int(id), nil
+	}
 }
 
 // NewLibraries builds the media libraries service the API and the worker

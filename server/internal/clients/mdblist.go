@@ -1,9 +1,11 @@
 package clients
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
 	"net/http"
@@ -19,19 +21,20 @@ import (
 // MDBListAPI is MDBList's address.
 const MDBListAPI = "https://api.mdblist.com"
 
-// MDBListDownFor: MDBList is left alone this long after a failure or a
-// refusal (10 minutes, as in the Python).
+// MDBListDownFor: MDBList is left alone this long after a failure, and
+// after a refusal that names no later time (refusedUntil).
 const MDBListDownFor = 10 * time.Minute
 
 // MDBListRefusedText is what callers say when MDBList refuses, in plain words.
 const MDBListRefusedText = "MDBList refused Movie Night's requests just now (its own limit for this install's key)"
 
 // MDBList is curated lists, outside scores and a search fallback.
-// Movie Night sets no allowance of its own; when
-// MDBList refuses (its own limit for the key) or fails, it is left alone for
-// MDBListDownFor, shared across replicas (Breaker), and admins see the
-// refusal (Refusal). Nothing depends on MDBList answering: callers keep
-// what they have.
+// Movie Night sets no allowance of its own on these calls (the scores fill,
+// internal/scores, keeps to a share of MDBList's own); when MDBList refuses
+// (its own limit for the key) or fails, it is left alone for a while
+// (MDBListDownFor, or until the time a refusal names), shared across
+// replicas (Breaker), and admins see the refusal (Refusal). Nothing depends
+// on MDBList answering: callers keep what they have.
 type MDBList struct {
 	http    *http.Client
 	base    string
@@ -49,8 +52,14 @@ type MDBListError struct {
 
 func (e *MDBListError) Error() string { return "MDBList: " + e.Msg }
 
-// MDBListRefused is MDBList saying no (HTTP 429, or a 4xx naming a limit).
-type MDBListRefused struct{ MDBListError }
+// MDBListRefused is MDBList saying no (HTTP 429, or a 4xx naming a limit),
+// with the allowance it stated (when it did) and until when it is left
+// alone.
+type MDBListRefused struct {
+	MDBListError
+	Allowance Allowance
+	Until     time.Time
+}
 
 // refusedKey holds the last refusal for admins: {"at", "why"}. Kept a week
 // at most; cleared by the next good answer (the Python kept it in memory).
@@ -77,8 +86,8 @@ func (m *MDBList) Refusal(ctx context.Context) (map[string]string, error) {
 	return out, json.Unmarshal([]byte(raw), &out)
 }
 
-func (m *MDBList) markRefused(ctx context.Context, why string) {
-	m.breaker.Open(ctx, "refused: "+why, MDBListDownFor)
+func (m *MDBList) markRefused(ctx context.Context, why string, until time.Time) {
+	m.breaker.Open(ctx, "refused: "+why, time.Until(until))
 	raw, _ := json.Marshal(map[string]string{"at": time.Now().UTC().Format(time.RFC3339), "why": why})
 	if err := m.kv.Do(ctx, m.kv.B().Set().Key(refusedKey).Value(string(raw)).Ex(7*24*time.Hour).Build()).Error(); err != nil {
 		m.log.WarnContext(ctx, "could not record MDBList's refusal", "err", err)
@@ -91,13 +100,17 @@ func (m *MDBList) answered(ctx context.Context) {
 	}
 }
 
-func (m *MDBList) request(ctx context.Context, path string, params url.Values, wait time.Duration) (any, http.Header, error) {
+// request makes one call: GET with params, or, with body, a POST of body
+// as JSON. MDBList's allowance headers come back with every answer that
+// has them, refusals included (Allowance), so a caller that spends the
+// allowance on purpose (the scores fill) can keep count.
+func (m *MDBList) request(ctx context.Context, path string, params url.Values, body any, wait time.Duration) (any, http.Header, error) {
 	if !m.Enabled() {
 		return nil, nil, &MDBListError{Status: http.StatusServiceUnavailable, Msg: "MDBList is not configured"}
 	}
 	if open, why := m.breaker.IsOpen(ctx); open {
 		if strings.HasPrefix(why, "refused") {
-			return nil, nil, &MDBListRefused{MDBListError{Status: http.StatusTooManyRequests, Msg: MDBListRefusedText + "; it is asked again in a few minutes"}}
+			return nil, nil, &MDBListRefused{MDBListError: MDBListError{Status: http.StatusTooManyRequests, Msg: MDBListRefusedText + "; it is asked again later"}}
 		}
 		return nil, nil, &MDBListError{Status: http.StatusServiceUnavailable, Msg: "MDBList isn't answering; asked again later"}
 	}
@@ -105,8 +118,19 @@ func (m *MDBList) request(ctx context.Context, path string, params url.Values, w
 	for k, v := range params {
 		q[k] = v
 	}
-	req, _ := http.NewRequest(http.MethodGet, m.base+path+"?"+q.Encode(), nil)
+	method, payload := http.MethodGet, io.Reader(nil)
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return nil, nil, err
+		}
+		method, payload = http.MethodPost, bytes.NewReader(raw)
+	}
+	req, _ := http.NewRequest(method, m.base+path+"?"+q.Encode(), payload)
 	req.Header.Set("User-Agent", "MovieNight/2.0")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	resp, err := do(ctx, m.http, req, wait, maxBody)
 	if err != nil {
 		m.breaker.Open(ctx, "no answer", MDBListDownFor)
@@ -119,22 +143,105 @@ func (m *MDBList) request(ctx context.Context, path string, params url.Values, w
 	// MDBList's own limit for this key: a 429, or a 4xx whose answer says
 	// a limit was reached.
 	if resp.Status == http.StatusTooManyRequests || (resp.Status >= 400 && resp.Status < 500 && strings.Contains(strings.ToLower(string(resp.Body)), "limit")) {
-		m.markRefused(ctx, fmt.Sprintf("HTTP %d", resp.Status))
-		return nil, nil, &MDBListRefused{MDBListError{Status: http.StatusTooManyRequests, Msg: MDBListRefusedText}}
+		until := refusedUntil(resp.Header, time.Now())
+		m.markRefused(ctx, fmt.Sprintf("HTTP %d", resp.Status), until)
+		return nil, resp.Header, &MDBListRefused{MDBListError: MDBListError{Status: http.StatusTooManyRequests, Msg: MDBListRefusedText},
+			Allowance: AllowanceOf(resp.Header), Until: until}
 	}
 	if resp.Status >= 500 {
 		m.breaker.Open(ctx, fmt.Sprintf("HTTP %d", resp.Status), MDBListDownFor)
 	}
 	if resp.Status >= 400 {
-		return nil, nil, &MDBListError{Status: resp.Status, Msg: clip(resp.Body, 200)}
+		return nil, resp.Header, &MDBListError{Status: resp.Status, Msg: clip(resp.Body, 200)}
 	}
 	var out any
 	if err := decode(resp.Body, &out); err != nil {
 		m.breaker.Open(ctx, "an answer that isn't JSON", MDBListDownFor)
-		return nil, nil, &MDBListError{Status: http.StatusBadGateway, Msg: "MDBList's answer wasn't JSON"}
+		return nil, resp.Header, &MDBListError{Status: http.StatusBadGateway, Msg: "MDBList's answer wasn't JSON"}
 	}
 	m.answered(ctx)
 	return out, resp.Header, nil
+}
+
+// MaxRefusedFor caps how long a refusal leaves MDBList alone: its allowance
+// is daily, so a longer wait than a day is a bad header, not a plan.
+const MaxRefusedFor = 24 * time.Hour
+
+// refusedUntil is how long a refusal leaves MDBList alone: until the time
+// MDBList itself names (Retry-After in seconds, else X-RateLimit-Reset),
+// when that is later than MDBListDownFor from now; else MDBListDownFor.
+// Before, every refusal meant ten minutes, so once the daily allowance was
+// spent every replica asked again six times an hour until midnight UTC, each
+// ask refused.
+func refusedUntil(h http.Header, now time.Time) time.Time {
+	until := now.Add(MDBListDownFor)
+	var named time.Time
+	if secs, err := strconv.Atoi(strings.TrimSpace(h.Get("Retry-After"))); err == nil && secs > 0 {
+		named = now.Add(time.Duration(secs) * time.Second)
+	} else if a := AllowanceOf(h); a.Known() && !a.Reset.IsZero() {
+		named = a.Reset
+	}
+	if named.After(until) {
+		until = named
+		if latest := now.Add(MaxRefusedFor); until.After(latest) {
+			until = latest
+		}
+	}
+	return until
+}
+
+// Allowance is MDBList's daily allowance for the key, as it last said:
+// requests allowed a day, those left, and when the count starts again
+// (midnight UTC). Limit 0: MDBList said nothing.
+type Allowance struct {
+	Limit     int
+	Remaining int
+	Reset     time.Time
+}
+
+// Known reports whether MDBList said what the allowance is.
+func (a Allowance) Known() bool { return a.Limit > 0 }
+
+// AllowanceOf reads MDBList's allowance headers (X-RateLimit-Limit,
+// -Remaining and -Reset, a Unix time), which its documentation says every
+// answer carries. Missing or unreadable: the zero Allowance (not Known).
+func AllowanceOf(h http.Header) Allowance {
+	if h == nil {
+		return Allowance{}
+	}
+	limit, err1 := strconv.Atoi(strings.TrimSpace(h.Get("X-RateLimit-Limit")))
+	left, err2 := strconv.Atoi(strings.TrimSpace(h.Get("X-RateLimit-Remaining")))
+	if err1 != nil || err2 != nil || limit <= 0 {
+		return Allowance{}
+	}
+	a := Allowance{Limit: limit, Remaining: max(left, 0)}
+	if reset, err := strconv.ParseInt(strings.TrimSpace(h.Get("X-RateLimit-Reset")), 10, 64); err == nil && reset > 0 {
+		a.Reset = time.Unix(reset, 0).UTC()
+	}
+	return a
+}
+
+// UserAllowance is the allowance as MDBList's /user page states it
+// (rate_limit, rate_limit_remaining, rate_limit_reset): what the scores
+// fill reads when it has no count of today's yet, and when an answer came
+// without the headers.
+func (m *MDBList) UserAllowance(ctx context.Context) (Allowance, error) {
+	data, _, err := m.request(ctx, "/user", nil, nil, 10*time.Second)
+	if err != nil {
+		return Allowance{}, err
+	}
+	obj, _ := data.(JSON)
+	limit, _ := num(obj, "rate_limit")
+	left, _ := num(obj, "rate_limit_remaining")
+	reset, _ := num(obj, "rate_limit_reset")
+	if limit <= 0 {
+		return Allowance{}, &MDBListError{Status: http.StatusBadGateway, Msg: "MDBList's /user page did not state the key's daily allowance"}
+	}
+	a := Allowance{Limit: int(limit), Remaining: max(int(left), 0)}
+	if reset > 0 {
+		a.Reset = time.Unix(int64(reset), 0).UTC()
+	}
+	return a, nil
 }
 
 // ListRef names an MDBList list: by id, or by user and slug.
@@ -194,12 +301,12 @@ func ListSummary(o JSON) JSON {
 
 // TopLists and SearchLists are the list explorer's.
 func (m *MDBList) TopLists(ctx context.Context) ([]JSON, error) {
-	data, _, err := m.request(ctx, "/lists/top", nil, 10*time.Second)
+	data, _, err := m.request(ctx, "/lists/top", nil, nil, 10*time.Second)
 	return summaries(data), err
 }
 
 func (m *MDBList) SearchLists(ctx context.Context, query string) ([]JSON, error) {
-	data, _, err := m.request(ctx, "/lists/search", url.Values{"query": {query}}, 10*time.Second)
+	data, _, err := m.request(ctx, "/lists/search", url.Values{"query": {query}}, nil, 10*time.Second)
 	return summaries(data), err
 }
 
@@ -218,7 +325,7 @@ func (m *MDBList) GetList(ctx context.Context, ref ListRef) (JSON, error) {
 	if ref.ID != "" {
 		path = "/lists/" + url.PathEscape(ref.ID)
 	}
-	data, _, err := m.request(ctx, path, nil, 10*time.Second)
+	data, _, err := m.request(ctx, path, nil, nil, 10*time.Second)
 	if err != nil {
 		return nil, err
 	}
@@ -260,7 +367,7 @@ func (m *MDBList) ListItems(ctx context.Context, listID string) ([]ListItem, int
 		} else {
 			q.Set("offset", strconv.Itoa(offset))
 		}
-		data, hdr, err := m.request(ctx, "/lists/"+url.PathEscape(listID)+"/items", q, 30*time.Second)
+		data, hdr, err := m.request(ctx, "/lists/"+url.PathEscape(listID)+"/items", q, nil, 30*time.Second)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -298,9 +405,44 @@ func (m *MDBList) MediaInfo(ctx context.Context, media string, tmdbID int) (JSON
 	if media == "tv" {
 		kind = "show"
 	}
-	data, _, err := m.request(ctx, fmt.Sprintf("/tmdb/%s/%d", kind, tmdbID), nil, 10*time.Second)
+	data, _, err := m.request(ctx, fmt.Sprintf("/tmdb/%s/%d", kind, tmdbID), nil, nil, 10*time.Second)
 	obj, _ := data.(JSON)
 	return obj, err
+}
+
+// MaxBatch is the most titles MDBList takes in one batch request (its
+// documentation: "up to 200 media items").
+const MaxBatch = 200
+
+// MediaInfoBatch is MDBList's info for many titles of one kind ("movie" or
+// "tv") in one request (POST /tmdb/movie or /tmdb/show), by TMDB id; a title
+// MDBList has no entry for is left out of the map. The allowance is the one
+// the answer stated (not Known when it stated none).
+func (m *MDBList) MediaInfoBatch(ctx context.Context, media string, tmdbIDs []int) (map[int]JSON, Allowance, error) {
+	if len(tmdbIDs) == 0 || len(tmdbIDs) > MaxBatch {
+		return nil, Allowance{}, fmt.Errorf("MDBList takes 1 to %d titles a batch, not %d", MaxBatch, len(tmdbIDs))
+	}
+	kind := "movie"
+	if media == "tv" {
+		kind = "show"
+	}
+	ids := make([]string, len(tmdbIDs))
+	for i, id := range tmdbIDs {
+		ids[i] = strconv.Itoa(id)
+	}
+	// 30 s: up to 200 titles' info is a larger answer than one title's.
+	data, hdr, err := m.request(ctx, "/tmdb/"+kind, nil, JSON{"ids": ids}, 30*time.Second)
+	if err != nil {
+		return nil, AllowanceOf(hdr), err
+	}
+	out := map[int]JSON{}
+	for _, it := range list(data) {
+		ids, _ := it["ids"].(JSON)
+		if tmdb, ok := num(ids, "tmdb"); ok && tmdb > 0 {
+			out[int(tmdb)] = it
+		}
+	}
+	return out, AllowanceOf(hdr), nil
 }
 
 // SearchHit is one title MDBList's search found.
@@ -313,7 +455,7 @@ type SearchHit struct {
 
 // Search is the search fallback for titles TMDB's search misses (6 s).
 func (m *MDBList) Search(ctx context.Context, query string, limit int) ([]SearchHit, error) {
-	data, _, err := m.request(ctx, "/search/any", url.Values{"query": {query}, "limit": {strconv.Itoa(limit)}, "sort_by_score": {"true"}}, 6*time.Second)
+	data, _, err := m.request(ctx, "/search/any", url.Values{"query": {query}, "limit": {strconv.Itoa(limit)}, "sort_by_score": {"true"}}, nil, 6*time.Second)
 	if err != nil {
 		return nil, err
 	}

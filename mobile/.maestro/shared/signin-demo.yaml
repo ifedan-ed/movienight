@@ -1,0 +1,19 @@
+# Signed in to the made-up catalog (mobile/store-demo, served at
+# https://movienight.example.com/store-demo), not to a real account: the App
+# Store screenshots show only invented titles and artwork (guideline 4.1(a)).
+# The demo server is static and ignores the token. Needs a test build (e2e
+# profile) with the e2e-signin `server` parameter.
+appId: com.example.movienight
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "Sign in|Discover(, tab.*)?"
+    timeout: 60000
+- runFlow:
+    file: open.yaml
+    env:
+      LINK: "movienight://e2e-signin?token=store-demo&server=https%3A%2F%2Fmovienight.example.com%2Fstore-demo"
+- extendedWaitUntil:
+    visible: "Discover(, tab.*)?"
+    timeout: 60000

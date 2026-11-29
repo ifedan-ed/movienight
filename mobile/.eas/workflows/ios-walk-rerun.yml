@@ -1,0 +1,50 @@
+# A walkthrough flow of the native iPhone app (.maestro/ios/<flow>.yaml) on
+# an iPhone simulator, on a build made earlier (an ios-native-sim build),
+# without building again, against the live server, in light or dark
+# appearance. flow=walk signs in as the screenshot user; scripts/e2e.sh puts
+# that user's device token in the EAS secret MAESTRO_E2E_ACCESS for the run:
+#   T=$(mktemp); scripts/test-session.sh > "$T"
+#   scripts/e2e.sh "$T" .eas/workflows/ios-walk-rerun.yml -F build_id=<id> -F flow=walk -F appearance=dark
+#   scripts/test-session.sh --end; rm "$T"
+# The screenshots are the job's artifacts.
+name: ios-walk-rerun
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_id:
+        type: string
+        required: true
+        description: An ios-native-sim build
+      flow:
+        type: string
+        required: true
+        description: The flow's name in .maestro/ios (walk, profiles)
+      appearance:
+        type: string
+        required: false
+        default: light
+        description: light or dark
+      device:
+        type: string
+        required: false
+        default: iPhone 16 Pro
+        description: The simulator
+
+jobs:
+  iphone:
+    name: iPhone walkthrough (${{ inputs.appearance }})
+    type: maestro
+    environment: development
+    params:
+      build_id: ${{ inputs.build_id }}
+      flow_path: ['.maestro/ios/${{ inputs.flow }}.yaml']
+      device_identifier: ${{ inputs.device }}
+    hooks:
+      before_maestro_tests:
+        - run: xcrun simctl ui booted appearance ${{ inputs.appearance }} || true
+      after_maestro_tests:
+        - run: |
+            mkdir -p ~/.maestro/tests/shots
+            cp -f *.png .maestro/ios/*.png ~/.maestro/tests/shots/ 2>/dev/null || true
+            xcrun simctl spawn booted log show --last 15m --predicate 'process == "MovieNight"' --style compact > ~/.maestro/tests/shots/app-log.txt 2>/dev/null || true

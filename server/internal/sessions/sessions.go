@@ -47,7 +47,12 @@ func New(q *store.Queries, lifetime time.Duration, secure bool) *Store {
 // Session is a resolved, valid session.
 type Session struct {
 	IDHash string
-	User   store.User
+	// User is the profile the session is on (the account's own row until a
+	// profile is picked), AccountID the account signed in to, and
+	// AccountUsername its username (admin rights follow it).
+	User            store.User
+	AccountID       int32
+	AccountUsername string
 }
 
 // Create starts a session for u and sets its cookie on w. Expired sessions
@@ -89,7 +94,9 @@ func (s *Store) Resolve(ctx context.Context, r *http.Request) (*Session, error) 
 	if err != nil {
 		return nil, err
 	}
-	if row.WebSession.Epoch != row.User.SessionEpoch {
+	// The account's epoch: a password change ends every session of the
+	// account, whichever profile each is on.
+	if row.WebSession.Epoch != row.AccountEpoch {
 		return nil, s.q.DeleteWebSession(ctx, hash)
 	}
 	if s.now().Sub(row.WebSession.LastSeenAt) > touchEvery {
@@ -97,7 +104,13 @@ func (s *Store) Resolve(ctx context.Context, r *http.Request) (*Session, error) 
 			return nil, err
 		}
 	}
-	return &Session{IDHash: hash, User: row.User}, nil
+	return &Session{IDHash: hash, User: row.User, AccountID: row.WebSession.UserID, AccountUsername: row.AccountUsername}, nil
+}
+
+// SetProfile puts this browser on a profile (nil: the account's own). The
+// caller (internal/profiles) has checked the profile and its PIN.
+func (s *Store) SetProfile(ctx context.Context, idHash string, profileID *int32) error {
+	return s.q.SetWebSessionProfile(ctx, store.SetWebSessionProfileParams{IDHash: idHash, ProfileID: profileID})
 }
 
 // End deletes a session and clears its cookie.

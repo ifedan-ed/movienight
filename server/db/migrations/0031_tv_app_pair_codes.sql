@@ -1,0 +1,24 @@
+-- 0031: the Android TV app signs in with a code, as Jellyfin's Quick Connect
+-- does (internal/devices, "TVs").
+--
+-- Typing an address, a username and a password with a remote is slow, and
+-- the TV's on-screen keyboard covers half the screen. So the TV app shows a
+-- short code (and a QR code to the website's /link page); someone already
+-- signed in on a phone or the website enters it; the TV's next poll gets its
+-- own device token.
+--
+-- Kodi has worked this way since the start, with pair_codes. The TV app's
+-- codes go in the same table, told apart by scope, because everything else
+-- is the same: a code shown on a TV, a polling secret, a confirmation by a
+-- signed-in person, one hand-over. What differs is the token handed over:
+--
+--   scope 'scrobble'  Kodi: a mn_kodi_ token that may only report watches.
+--   scope 'app'       the TV app: a mn_app_ token that opens the whole API,
+--                     the same as a phone's.
+--
+-- The scope is written when the code is made, by the route the TV called
+-- (/api/v1/scrobble/pair or /api/v1/app/pair), and each poll route collects
+-- only its own scope's codes, so a Kodi's polling secret can never come
+-- back with a full app token.
+ALTER TABLE pair_codes ADD COLUMN scope text NOT NULL DEFAULT 'scrobble'
+    CHECK (scope IN ('scrobble', 'app'));

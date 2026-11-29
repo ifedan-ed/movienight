@@ -10,45 +10,121 @@ import (
 	"time"
 )
 
-const collectPairCode = `-- name: CollectPairCode :one
-DELETE FROM pair_codes
-WHERE poll_hash = $1 AND user_id IS NOT NULL AND expires_at > now()
-RETURNING user_id, device
+const appTokenUser = `-- name: AppTokenUser :one
+SELECT app_tokens.id, app_tokens.user_id, app_tokens.name, app_tokens.token_hash, app_tokens.created_at, app_tokens.last_used_at, app_tokens.scope, app_tokens.profile_id, users.id, users.username, users.email, users.display_name, users.is_admin, users.created_at, users.last_seen_at, users.jellyfin_user_id, users.jellyfin_user_name, users.jellyfin_token_enc, users.jellyfin_linked_at, users.scrobble_token_hash, users.oidc_sub, users.password_hash, users.session_epoch, users.time_zone, users.time_zone_manual, users.account_id, users.avatar, users.colour, users.is_kid, users.max_age, users.kid_requests, users.pin_hash, acct.username AS account_username
+FROM app_tokens
+JOIN users acct ON acct.id = app_tokens.user_id
+JOIN users ON users.id = COALESCE(app_tokens.profile_id, app_tokens.user_id)
+          AND (app_tokens.profile_id IS NULL OR users.account_id = app_tokens.user_id)
+WHERE app_tokens.token_hash = $1
 `
 
+type AppTokenUserRow struct {
+	AppToken        AppToken
+	User            User
+	AccountUsername string
+}
+
+// AppTokenUser is the one query a device token costs: the token, the
+// profile it is on (users: the account's own row while profile_id is NULL)
+// and the account's username (admin rights follow it). The join re-checks
+// that the profile belongs to the token's account. (Before profiles this
+// was two queries: the token, then its person.)
+func (q *Queries) AppTokenUser(ctx context.Context, tokenHash string) (AppTokenUserRow, error) {
+	row := q.db.QueryRow(ctx, appTokenUser, tokenHash)
+	var i AppTokenUserRow
+	err := row.Scan(
+		&i.AppToken.ID,
+		&i.AppToken.UserID,
+		&i.AppToken.Name,
+		&i.AppToken.TokenHash,
+		&i.AppToken.CreatedAt,
+		&i.AppToken.LastUsedAt,
+		&i.AppToken.Scope,
+		&i.AppToken.ProfileID,
+		&i.User.ID,
+		&i.User.Username,
+		&i.User.Email,
+		&i.User.DisplayName,
+		&i.User.IsAdmin,
+		&i.User.CreatedAt,
+		&i.User.LastSeenAt,
+		&i.User.JellyfinUserID,
+		&i.User.JellyfinUserName,
+		&i.User.JellyfinTokenEnc,
+		&i.User.JellyfinLinkedAt,
+		&i.User.ScrobbleTokenHash,
+		&i.User.OidcSub,
+		&i.User.PasswordHash,
+		&i.User.SessionEpoch,
+		&i.User.TimeZone,
+		&i.User.TimeZoneManual,
+		&i.User.AccountID,
+		&i.User.Avatar,
+		&i.User.Colour,
+		&i.User.IsKid,
+		&i.User.MaxAge,
+		&i.User.KidRequests,
+		&i.User.PinHash,
+		&i.AccountUsername,
+	)
+	return i, err
+}
+
+const collectPairCode = `-- name: CollectPairCode :one
+DELETE FROM pair_codes
+WHERE poll_hash = $1 AND scope = $2 AND user_id IS NOT NULL AND expires_at > now()
+RETURNING user_id, device, profile_id
+`
+
+type CollectPairCodeParams struct {
+	PollHash string
+	Scope    string
+}
+
 type CollectPairCodeRow struct {
-	UserID *int32
-	Device string
+	UserID    *int32
+	Device    string
+	ProfileID *int32
 }
 
 // CollectPairCode hands a confirmed code over exactly once: the row goes in
-// the same statement that reads it.
-func (q *Queries) CollectPairCode(ctx context.Context, pollHash string) (CollectPairCodeRow, error) {
-	row := q.db.QueryRow(ctx, collectPairCode, pollHash)
+// the same statement that reads it. Only a code of the poll route's own
+// scope is collected (0031), so a Kodi's secret never yields an app token.
+func (q *Queries) CollectPairCode(ctx context.Context, arg CollectPairCodeParams) (CollectPairCodeRow, error) {
+	row := q.db.QueryRow(ctx, collectPairCode, arg.PollHash, arg.Scope)
 	var i CollectPairCodeRow
-	err := row.Scan(&i.UserID, &i.Device)
+	err := row.Scan(&i.UserID, &i.Device, &i.ProfileID)
 	return i, err
 }
 
 const confirmPairCode = `-- name: ConfirmPairCode :one
-UPDATE pair_codes SET user_id = $2
+UPDATE pair_codes SET user_id = $2, profile_id = $3
 WHERE code_hash = $1 AND user_id IS NULL AND expires_at > now()
-RETURNING device
+RETURNING device, scope
 `
 
 type ConfirmPairCodeParams struct {
-	CodeHash string
-	UserID   *int32
+	CodeHash  string
+	UserID    *int32
+	ProfileID *int32
+}
+
+type ConfirmPairCodeRow struct {
+	Device string
+	Scope  string
 }
 
 // ConfirmPairCode claims a TV's code for a person in one statement (only an
 // unclaimed, unexpired code), so two people confirming the same code at once
 // cannot both win.
-func (q *Queries) ConfirmPairCode(ctx context.Context, arg ConfirmPairCodeParams) (string, error) {
-	row := q.db.QueryRow(ctx, confirmPairCode, arg.CodeHash, arg.UserID)
-	var device string
-	err := row.Scan(&device)
-	return device, err
+// profile_id: the profile the person confirming is on; the TV reports
+// that profile's watches.
+func (q *Queries) ConfirmPairCode(ctx context.Context, arg ConfirmPairCodeParams) (ConfirmPairCodeRow, error) {
+	row := q.db.QueryRow(ctx, confirmPairCode, arg.CodeHash, arg.UserID, arg.ProfileID)
+	var i ConfirmPairCodeRow
+	err := row.Scan(&i.Device, &i.Scope)
+	return i, err
 }
 
 const countPairCodes = `-- name: CountPairCodes :one
@@ -63,8 +139,8 @@ func (q *Queries) CountPairCodes(ctx context.Context) (int64, error) {
 }
 
 const createAppCode = `-- name: CreateAppCode :exec
-INSERT INTO app_codes (code_hash, user_id, challenge, device, expires_at)
-VALUES ($1, $2, $3, $4, $5)
+INSERT INTO app_codes (code_hash, user_id, challenge, device, expires_at, profile_id)
+VALUES ($1, $2, $3, $4, $5, $6)
 `
 
 type CreateAppCodeParams struct {
@@ -73,8 +149,11 @@ type CreateAppCodeParams struct {
 	Challenge string
 	Device    string
 	ExpiresAt time.Time
+	ProfileID *int32
 }
 
+// profile_id: the profile the browser that made the code was on; the phone
+// starts there (NULL: the account's own).
 func (q *Queries) CreateAppCode(ctx context.Context, arg CreateAppCodeParams) error {
 	_, err := q.db.Exec(ctx, createAppCode,
 		arg.CodeHash,
@@ -82,14 +161,15 @@ func (q *Queries) CreateAppCode(ctx context.Context, arg CreateAppCodeParams) er
 		arg.Challenge,
 		arg.Device,
 		arg.ExpiresAt,
+		arg.ProfileID,
 	)
 	return err
 }
 
 const createAppToken = `-- name: CreateAppToken :one
-INSERT INTO app_tokens (user_id, name, token_hash, scope, created_at)
-VALUES ($1, $2, $3, $4, now())
-RETURNING id, user_id, name, token_hash, created_at, last_used_at, scope
+INSERT INTO app_tokens (user_id, name, token_hash, scope, created_at, profile_id)
+VALUES ($1, $2, $3, $4, now(), $5)
+RETURNING id, user_id, name, token_hash, created_at, last_used_at, scope, profile_id
 `
 
 type CreateAppTokenParams struct {
@@ -97,6 +177,7 @@ type CreateAppTokenParams struct {
 	Name      string
 	TokenHash string
 	Scope     string
+	ProfileID *int32
 }
 
 func (q *Queries) CreateAppToken(ctx context.Context, arg CreateAppTokenParams) (AppToken, error) {
@@ -105,6 +186,7 @@ func (q *Queries) CreateAppToken(ctx context.Context, arg CreateAppTokenParams) 
 		arg.Name,
 		arg.TokenHash,
 		arg.Scope,
+		arg.ProfileID,
 	)
 	var i AppToken
 	err := row.Scan(
@@ -115,13 +197,14 @@ func (q *Queries) CreateAppToken(ctx context.Context, arg CreateAppTokenParams) 
 		&i.CreatedAt,
 		&i.LastUsedAt,
 		&i.Scope,
+		&i.ProfileID,
 	)
 	return i, err
 }
 
 const createPairCode = `-- name: CreatePairCode :exec
-INSERT INTO pair_codes (code_hash, poll_hash, device, expires_at)
-VALUES ($1, $2, $3, $4)
+INSERT INTO pair_codes (code_hash, poll_hash, device, expires_at, scope)
+VALUES ($1, $2, $3, $4, $5)
 `
 
 type CreatePairCodeParams struct {
@@ -129,14 +212,17 @@ type CreatePairCodeParams struct {
 	PollHash  string
 	Device    string
 	ExpiresAt time.Time
+	Scope     string
 }
 
+// scope: 'scrobble' for Kodi, 'app' for the TV app (migration 0031).
 func (q *Queries) CreatePairCode(ctx context.Context, arg CreatePairCodeParams) error {
 	_, err := q.db.Exec(ctx, createPairCode,
 		arg.CodeHash,
 		arg.PollHash,
 		arg.Device,
 		arg.ExpiresAt,
+		arg.Scope,
 	)
 	return err
 }
@@ -224,7 +310,7 @@ func (q *Queries) DropExpiredAppTokens(ctx context.Context, arg DropExpiredAppTo
 }
 
 const getAppCode = `-- name: GetAppCode :one
-SELECT code_hash, user_id, challenge, device, expires_at FROM app_codes WHERE code_hash = $1
+SELECT code_hash, user_id, challenge, device, expires_at, profile_id FROM app_codes WHERE code_hash = $1
 `
 
 func (q *Queries) GetAppCode(ctx context.Context, codeHash string) (AppCode, error) {
@@ -236,31 +322,13 @@ func (q *Queries) GetAppCode(ctx context.Context, codeHash string) (AppCode, err
 		&i.Challenge,
 		&i.Device,
 		&i.ExpiresAt,
-	)
-	return i, err
-}
-
-const getAppTokenByHash = `-- name: GetAppTokenByHash :one
-SELECT id, user_id, name, token_hash, created_at, last_used_at, scope FROM app_tokens WHERE token_hash = $1
-`
-
-func (q *Queries) GetAppTokenByHash(ctx context.Context, tokenHash string) (AppToken, error) {
-	row := q.db.QueryRow(ctx, getAppTokenByHash, tokenHash)
-	var i AppToken
-	err := row.Scan(
-		&i.ID,
-		&i.UserID,
-		&i.Name,
-		&i.TokenHash,
-		&i.CreatedAt,
-		&i.LastUsedAt,
-		&i.Scope,
+		&i.ProfileID,
 	)
 	return i, err
 }
 
 const getPairCode = `-- name: GetPairCode :one
-SELECT code_hash, poll_hash, device, user_id, token_enc, expires_at FROM pair_codes WHERE code_hash = $1
+SELECT code_hash, poll_hash, device, user_id, token_enc, expires_at, profile_id, scope FROM pair_codes WHERE code_hash = $1
 `
 
 func (q *Queries) GetPairCode(ctx context.Context, codeHash string) (PairCode, error) {
@@ -273,16 +341,23 @@ func (q *Queries) GetPairCode(ctx context.Context, codeHash string) (PairCode, e
 		&i.UserID,
 		&i.TokenEnc,
 		&i.ExpiresAt,
+		&i.ProfileID,
+		&i.Scope,
 	)
 	return i, err
 }
 
 const getPairCodeByPoll = `-- name: GetPairCodeByPoll :one
-SELECT code_hash, poll_hash, device, user_id, token_enc, expires_at FROM pair_codes WHERE poll_hash = $1
+SELECT code_hash, poll_hash, device, user_id, token_enc, expires_at, profile_id, scope FROM pair_codes WHERE poll_hash = $1 AND scope = $2
 `
 
-func (q *Queries) GetPairCodeByPoll(ctx context.Context, pollHash string) (PairCode, error) {
-	row := q.db.QueryRow(ctx, getPairCodeByPoll, pollHash)
+type GetPairCodeByPollParams struct {
+	PollHash string
+	Scope    string
+}
+
+func (q *Queries) GetPairCodeByPoll(ctx context.Context, arg GetPairCodeByPollParams) (PairCode, error) {
+	row := q.db.QueryRow(ctx, getPairCodeByPoll, arg.PollHash, arg.Scope)
 	var i PairCode
 	err := row.Scan(
 		&i.CodeHash,
@@ -291,12 +366,14 @@ func (q *Queries) GetPairCodeByPoll(ctx context.Context, pollHash string) (PairC
 		&i.UserID,
 		&i.TokenEnc,
 		&i.ExpiresAt,
+		&i.ProfileID,
+		&i.Scope,
 	)
 	return i, err
 }
 
 const listUserAppTokens = `-- name: ListUserAppTokens :many
-SELECT id, user_id, name, token_hash, created_at, last_used_at, scope FROM app_tokens WHERE user_id = $1 ORDER BY created_at DESC, id DESC
+SELECT id, user_id, name, token_hash, created_at, last_used_at, scope, profile_id FROM app_tokens WHERE user_id = $1 ORDER BY created_at DESC, id DESC
 `
 
 func (q *Queries) ListUserAppTokens(ctx context.Context, userID int32) ([]AppToken, error) {
@@ -316,6 +393,7 @@ func (q *Queries) ListUserAppTokens(ctx context.Context, userID int32) ([]AppTok
 			&i.CreatedAt,
 			&i.LastUsedAt,
 			&i.Scope,
+			&i.ProfileID,
 		); err != nil {
 			return nil, err
 		}
@@ -327,10 +405,26 @@ func (q *Queries) ListUserAppTokens(ctx context.Context, userID int32) ([]AppTok
 	return items, nil
 }
 
+const setAppTokenProfile = `-- name: SetAppTokenProfile :exec
+UPDATE app_tokens SET profile_id = $1 WHERE id = $2
+`
+
+type SetAppTokenProfileParams struct {
+	ProfileID *int32
+	ID        int32
+}
+
+// SetAppTokenProfile puts a phone or TV on a profile (NULL: the account's
+// own row). internal/profiles checks the profile and its PIN first.
+func (q *Queries) SetAppTokenProfile(ctx context.Context, arg SetAppTokenProfileParams) error {
+	_, err := q.db.Exec(ctx, setAppTokenProfile, arg.ProfileID, arg.ID)
+	return err
+}
+
 const takeAppCode = `-- name: TakeAppCode :one
 DELETE FROM app_codes
 WHERE code_hash = $1 AND challenge = $2 AND expires_at > now()
-RETURNING user_id, device
+RETURNING user_id, device, profile_id
 `
 
 type TakeAppCodeParams struct {
@@ -339,8 +433,9 @@ type TakeAppCodeParams struct {
 }
 
 type TakeAppCodeRow struct {
-	UserID int32
-	Device string
+	UserID    int32
+	Device    string
+	ProfileID *int32
 }
 
 // TakeAppCode redeems a code in one statement: it is deleted only when it is
@@ -350,7 +445,7 @@ type TakeAppCodeRow struct {
 func (q *Queries) TakeAppCode(ctx context.Context, arg TakeAppCodeParams) (TakeAppCodeRow, error) {
 	row := q.db.QueryRow(ctx, takeAppCode, arg.CodeHash, arg.Challenge)
 	var i TakeAppCodeRow
-	err := row.Scan(&i.UserID, &i.Device)
+	err := row.Scan(&i.UserID, &i.Device, &i.ProfileID)
 	return i, err
 }
 

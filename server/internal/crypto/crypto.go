@@ -59,6 +59,7 @@ type Keys struct {
 	connect []byte
 	form    []byte
 	stream  []byte
+	known   []byte
 }
 
 // NewKeys derives the keys. secret must not be empty (config refuses that
@@ -79,6 +80,11 @@ func NewKeys(secret string) (*Keys, error) {
 		// The in-browser player's stream tickets (internal/stream): signed
 		// links to one item's media, checked without a database read.
 		stream: []byte("movienight:stream:" + secret),
+		// The known-device cards (internal/knowndevice): proof that a
+		// browser or phone signed in to an account before, for the
+		// sign-in lockout's gentler count. Its own label, so a card can
+		// never be passed off as a form token or a stream ticket.
+		known: []byte("movienight:known-device:" + secret),
 	}, nil
 }
 
@@ -106,6 +112,13 @@ func (k *Keys) FormToken(binder string) string {
 // in here; package stream only ever sees MACs.
 func (k *Keys) StreamMAC(msg []byte) []byte {
 	m := hmac.New(sha256.New, k.stream)
+	m.Write(msg)
+	return m.Sum(nil)
+}
+
+// KnownDeviceMAC is the HMAC-SHA256 of a known-device card's message.
+func (k *Keys) KnownDeviceMAC(msg []byte) []byte {
+	m := hmac.New(sha256.New, k.known)
 	m.Write(msg)
 	return m.Sum(nil)
 }

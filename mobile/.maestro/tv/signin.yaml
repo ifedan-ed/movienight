@@ -1,0 +1,85 @@
+# The Android TV sign-in, on an Android TV emulator at 1920 x 1080
+# (.eas/workflows/tv-signin.yml): every text field with the TV's keyboard up
+# (it must not cover the field being typed into), the keyboard's Next and
+# Done, then the sign-in by code as Jellyfin's Quick Connect: the flow reads
+# the code off the screen and enters it itself, as a phone would, through
+# the API as a test account (MAESTRO_TV_USER and MAESTRO_TV_PASSWORD, EAS
+# secrets set only for the run). That account has profiles, so "Who's
+# watching?" follows, with a PIN pad for the one with a PIN (1234).
+# Screenshots are the job's artifacts.
+appId: com.example.movienight
+---
+- launchApp:
+    clearState: true
+# A new TV has no Movie Night address yet: the address step first.
+- extendedWaitUntil:
+    visible: "Movie Night address"
+    timeout: 60000
+- takeScreenshot: tv-signin-01-address
+- tapOn:
+    id: "tv-address"
+- eraseText: 60
+- inputText: "movienight.example.com"
+- takeScreenshot: tv-signin-02-address-keyboard
+# The keyboard's Go goes on, and closes the keyboard. (No hideKeyboard
+# anywhere here: on a TV it presses Back, and Back on the sign-in screen
+# leaves the app.)
+- pressKey: Enter
+- extendedWaitUntil:
+    visible: "Sign in with a code"
+    timeout: 30000
+- takeScreenshot: tv-signin-03-code
+# Password, for someone with no phone at hand: username, Next, password.
+- tapOn:
+    id: "account-password"
+- tapOn:
+    id: "tv-username"
+- inputText: ${MAESTRO_TV_USER}
+- takeScreenshot: tv-signin-04-username-keyboard
+- pressKey: Enter
+- inputText: "not the password"
+- takeScreenshot: tv-signin-05-password-keyboard
+# Done signs in: a wrong password says so, under the fields.
+- pressKey: Enter
+- extendedWaitUntil:
+    visible: "That username and password don't match."
+    timeout: 20000
+- takeScreenshot: tv-signin-06-wrong-password
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "Sign in with a code"
+    timeout: 10000
+# The code, entered as a phone would: sign in as the test account, then
+# POST /api/v1/me/devices/pair with the code on screen.
+- copyTextFrom:
+    id: "tv-code"
+- runScript:
+    file: approve-code.js
+    env:
+      CODE: ${maestro.copiedText}
+- extendedWaitUntil:
+    visible: "Who's watching?"
+    timeout: 30000
+- takeScreenshot: tv-signin-07-who
+- tapOn:
+    text: "Grown-up.*"
+- extendedWaitUntil:
+    visible: "Grown-up"
+    timeout: 10000
+- takeScreenshot: tv-signin-08-pin
+- tapOn:
+    id: "pin-1"
+- tapOn:
+    id: "pin-2"
+- tapOn:
+    id: "pin-3"
+- tapOn:
+    id: "pin-4"
+- extendedWaitUntil:
+    visible: "Discover(, tab.*)?"
+    timeout: 30000
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 6000
+    optional: true
+- takeScreenshot: tv-signin-09-home

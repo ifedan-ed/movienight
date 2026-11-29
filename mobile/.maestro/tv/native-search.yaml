@@ -1,0 +1,246 @@
+# Search the TV way (tv-android/app/src/main/java/.../ui/Search.kt), by
+# remote only, signed in. Run at the end of native-return.yaml and by
+# search.yaml on its own.
+#
+# The words are typed on the on-screen keyboard with the D-pad, the results
+# come without a Search key, and the remote moves between the two freely:
+# Right at the keyboard's edge into the results, Left at a row's first card
+# and Up on the first row back to the key last used. A result opened, Back
+# lands on it; Back from the results goes to the keyboard. A hardware
+# keyboard types too. The keyboard key opens the TV's own keyboard on the
+# words; Back hides it and Right reaches the results. Then the app is ended
+# in the background and opened again: the words, the results and the card
+# are back. Back to the keys, Back to the drawer, Back out of the app.
+appId: com.example.movienight
+---
+- openLink: "movienight://search"
+- extendedWaitUntil:
+    visible:
+      id: "key-a"
+      focused: true
+    timeout: 20000
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 1500
+    optional: true
+- takeScreenshot: search-01-keyboard
+- runFlow: search-martian.yaml
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 3000
+    optional: true
+- takeScreenshot: search-02-typed
+# From "n", right along the row to "r", and once more: into the results.
+- repeat:
+    times: 5
+    commands:
+      - pressKey: Remote Dpad Right
+- extendedWaitUntil:
+    visible:
+      id: "result-lib-0"
+      focused: true
+    timeout: 4000
+- takeScreenshot: search-03-in-results
+# Left at the first card: back on "r", the key last used.
+- pressKey: Remote Dpad Left
+- extendedWaitUntil:
+    visible:
+      id: "key-r"
+      focused: true
+    timeout: 3000
+- takeScreenshot: search-04-back-on-key
+# Right again: the same card. Down to the second row, Up to the first, Up
+# again out to the keys.
+- pressKey: Remote Dpad Right
+- extendedWaitUntil:
+    visible:
+      id: "result-lib-0"
+      focused: true
+    timeout: 3000
+- pressKey: Remote Dpad Down
+- extendedWaitUntil:
+    visible:
+      id: "result-tmdb-.*"
+      focused: true
+    timeout: 3000
+- pressKey: Remote Dpad Up
+- extendedWaitUntil:
+    visible:
+      id: "result-lib-.*"
+      focused: true
+    timeout: 3000
+- pressKey: Remote Dpad Up
+- extendedWaitUntil:
+    visible:
+      id: "key-r"
+      focused: true
+    timeout: 3000
+# Into the results, down a row and one card right, and open it.
+- pressKey: Remote Dpad Right
+- pressKey: Remote Dpad Down
+- pressKey: Remote Dpad Right
+- extendedWaitUntil:
+    visible:
+      id: "result-tmdb-1"
+      focused: true
+    timeout: 3000
+- takeScreenshot: search-05-second-row
+- pressKey: Remote Dpad Center
+- extendedWaitUntil:
+    visible:
+      id: "title-name"
+    timeout: 15000
+- copyTextFrom:
+    id: "title-name"
+- evalScript: ${output.found = maestro.copiedText}
+- takeScreenshot: search-06-title
+# Back: the same words and the same card.
+- pressKey: Back
+- extendedWaitUntil:
+    visible:
+      id: "result-tmdb-1"
+      focused: true
+    timeout: 10000
+- assertVisible:
+    id: "search-words"
+    text: "martian"
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 1500
+    optional: true
+- takeScreenshot: search-07-back-same-card
+# Back from the results: the keyboard, on the key last used.
+- pressKey: Back
+- extendedWaitUntil:
+    visible:
+      id: "key-r"
+      focused: true
+    timeout: 3000
+- takeScreenshot: search-08-back-to-keys
+# A hardware keyboard types too (adb's text input is one), and its delete.
+- inputText: "x"
+- extendedWaitUntil:
+    visible:
+      id: "search-words"
+      text: "martianx"
+    timeout: 3000
+- pressKey: Backspace
+- extendedWaitUntil:
+    visible:
+      id: "search-words"
+      text: "martian"
+    timeout: 3000
+# The keyboard key, at the right end of the action row (up from "r").
+- repeat:
+    times: 3
+    commands:
+      - pressKey: Remote Dpad Up
+- extendedWaitUntil:
+    visible:
+      id: "key-keyboard"
+      focused: true
+    timeout: 3000
+- takeScreenshot: search-09-keyboard-key
+# The mic key, when the emulator has a speech recognizer, sits left of it.
+- runFlow:
+    when:
+      visible:
+        id: "key-voice"
+    commands:
+      - takeScreenshot: search-09b-mic-key
+- pressKey: Remote Dpad Center
+- extendedWaitUntil:
+    visible:
+      id: "search-words"
+      focused: true
+    timeout: 5000
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 2500
+    optional: true
+- takeScreenshot: search-10-system-keyboard
+# Back puts the TV's keyboard away (the words box keeps the focus), and
+# Right goes to the results: the first card (the words were typed again
+# since the last card, which starts the results afresh).
+- pressKey: Back
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 2000
+    optional: true
+- assertVisible:
+    id: "search-words"
+    focused: true
+- takeScreenshot: search-11-system-keyboard-hidden
+- pressKey: Remote Dpad Right
+- extendedWaitUntil:
+    visible:
+      id: "result-lib-0"
+      focused: true
+    timeout: 3000
+- takeScreenshot: search-12-results-from-box
+# Down a row and one card right: the card opened before.
+- pressKey: Remote Dpad Down
+- pressKey: Remote Dpad Right
+- extendedWaitUntil:
+    visible:
+      id: "result-tmdb-1"
+      focused: true
+    timeout: 3000
+# The TV's home, and the app's process ended as Android ends one in the
+# background; opened again: Search, the words, the same card.
+- pressKey: Home
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 3000
+    optional: true
+- killApp
+- launchApp:
+    stopApp: false
+- extendedWaitUntil:
+    visible:
+      id: "result-tmdb-1"
+      focused: true
+    timeout: 30000
+- assertVisible:
+    id: "search-words"
+    text: "martian"
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 1500
+    optional: true
+- takeScreenshot: search-13-after-kill
+# The same title opens from it.
+- pressKey: Remote Dpad Center
+- extendedWaitUntil:
+    visible:
+      id: "title-name"
+    timeout: 15000
+- copyTextFrom:
+    id: "title-name"
+- assertTrue: ${maestro.copiedText == output.found}
+- pressKey: Back
+- extendedWaitUntil:
+    visible:
+      id: "result-tmdb-1"
+      focused: true
+    timeout: 10000
+# Back: the keys, on the keyboard key (the key last used, kept through the restart).
+- pressKey: Back
+- extendedWaitUntil:
+    visible:
+      id: "key-keyboard"
+      focused: true
+    timeout: 3000
+- takeScreenshot: search-14-keys-after-kill
+# Back: the drawer. Back: out of the app.
+- pressKey: Back
+- extendedWaitUntil:
+    visible: "My lists"
+    timeout: 5000
+- takeScreenshot: search-15-drawer
+- pressKey: Back
+- extendedWaitUntil:
+    notVisible:
+      id: "search-words"
+    timeout: 5000
+- takeScreenshot: search-16-out

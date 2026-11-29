@@ -7,7 +7,9 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 )
 
-// UpNextItem is a Jellyfin "continue watching" or "next up" entry.
+// UpNextItem is one Up next card: something in progress, or a show's next
+// episode (from a library, Jellyfin's Next up, or TMDB through the worker's
+// up_next_episodes, internal/upnext).
 type UpNextItem struct {
 	Key        *string    `json:"key" required:"false" nullable:"true"`
 	MediaType  *MediaType `json:"media_type" required:"false" nullable:"true" enum:"movie,tv"`
@@ -23,6 +25,21 @@ type UpNextItem struct {
 	Episode    *int       `json:"episode" required:"false" nullable:"true"`
 	Backdrop   *string    `json:"backdrop" required:"false" nullable:"true"`
 	Poster     *string    `json:"poster" required:"false" nullable:"true"`
+	// Playable: in a library here (Movie Night's own or Jellyfin), so the
+	// card plays it. false: a next episode nobody has yet; the card offers
+	// to request it, with Request telling how far that is.
+	Playable bool `json:"playable" required:"false" default:"true"`
+	// Request is how far Sonarr is with the card's season, on a card that
+	// is not playable: null (it can be requested), "pending" (requested),
+	// "processing" (downloading, with Download) or "available" (Sonarr has
+	// it; the library will show it).
+	Request  *string   `json:"request" required:"false" nullable:"true" enum:"pending,processing,available"`
+	Download *Progress `json:"download" required:"false"`
+	// New: an episode out since the person last watched the show.
+	New bool `json:"new" required:"false" default:"false"`
+	// AirDate and Still are TMDB's, for a next episode the worker found.
+	AirDate *string `json:"air_date" required:"false" nullable:"true"`
+	Still   *string `json:"still" required:"false" nullable:"true"`
 }
 
 // RowMore is where a row's "See all" goes.

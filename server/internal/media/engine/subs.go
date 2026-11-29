@@ -18,6 +18,7 @@ import (
 
 	"movienight/server/internal/media/plan"
 	"movienight/server/internal/media/probe"
+	"movienight/server/internal/media/protocol"
 	"movienight/server/internal/media/sidecar"
 )
 
@@ -148,7 +149,14 @@ func (e *Engine) External(ctx context.Context, video, name, format string) ([]by
 	if !utf8.Valid(raw) {
 		args = append(args, "-sub_charenc", "WINDOWS-1252")
 	}
-	args = append(args, "-i", path, "-f", "webvtt", "-")
+	// The input format is named, not guessed: a file called .srt is read
+	// as SubRip and nothing else (a guessing ffmpeg could take a crafted
+	// one for a playlist that opens other files).
+	in := map[string]string{"subrip": "srt", "ass": "ass", "ssa": "ass"}[f.Codec]
+	if in == "" {
+		return nil, ErrNotFound
+	}
+	args = append(args, "-f", in, "-i", path, "-f", "webvtt", "-")
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	var out, errOut bytes.Buffer
@@ -203,7 +211,10 @@ var videoExts = []string{".mkv", ".mp4", ".m4v", ".mov", ".avi", ".webm", ".ts",
 
 func isVideoName(n string) bool { return slices.Contains(videoExts, strings.ToLower(filepath.Ext(n))) }
 
-// Attachment is the path of an attached file (a font) of the video.
+// Attachment is the path of an attached font of the video and the
+// Content-Type to serve it with. Only fonts: an attachment's own mimetype
+// tag is the file maker's, and an HTML or script attachment served under
+// the site's address would run there (protocol.FontType).
 func (e *Engine) Attachment(ctx context.Context, file string, index int) (string, string, error) {
 	p, err := e.Probe(ctx, file)
 	if err != nil {
@@ -213,16 +224,16 @@ func (e *Engine) Attachment(ctx context.Context, file string, index int) (string
 	if !ok || s.Type != "attachment" {
 		return "", "", ErrNotFound
 	}
+	mime, font := protocol.FontType(s.MimeType, s.FileName)
+	if !font {
+		return "", "", ErrNotFound
+	}
 	key, err := fileKey(file)
 	if err != nil {
 		return "", "", err
 	}
 	dir := filepath.Join(e.cfg.CacheDir, fontsDir, key)
 	out := filepath.Join(dir, strconv.Itoa(index))
-	mime := s.MimeType
-	if mime == "" {
-		mime = "application/octet-stream"
-	}
 	if exists(out) {
 		touch(dir)
 		return out, mime, nil

@@ -80,6 +80,15 @@ func (s *Service) GetOrCreate(ctx context.Context, username, email, name string)
 	if err != nil {
 		return u, err
 	}
+	if u.AccountID != nil {
+		// A profile named directly (the dev sign-in only: no real sign-in
+		// leads to a profile row): its admin rights follow its account.
+		acct, err := s.q.GetUserByID(ctx, *u.AccountID)
+		if err != nil {
+			return u, err
+		}
+		return s.SeenProfile(ctx, u, acct.Username)
+	}
 	return s.Seen(ctx, u, email, name)
 }
 
@@ -89,8 +98,30 @@ func (s *Service) GetOrCreate(ctx context.Context, username, email, name string)
 // next request) and last_seen_at (at most every SeenEvery). It writes only
 // when something changed.
 func (s *Service) Seen(ctx context.Context, u store.User, email, name string) (store.User, error) {
+	return s.seen(ctx, u, email, name, s.cfg.IsAdmin(u.Username))
+}
+
+// SeenProfile is Seen for a profile row (users.account_id set), whose admin
+// rights are its account's (ADMIN_USERS and OWNER_USERNAME name accounts),
+// except a kid's: a kid profile is never an admin, whoever's it is. A
+// profile has no sign-in of its own, so there is no email or name to bring
+// up to date.
+func (s *Service) SeenProfile(ctx context.Context, u store.User, accountUsername string) (store.User, error) {
+	return s.seen(ctx, u, "", "", !u.IsKid && s.cfg.IsAdmin(accountUsername))
+}
+
+// Visit is Seen or SeenProfile, whichever the row is: what each signed-in
+// request calls.
+func (s *Service) Visit(ctx context.Context, u store.User, accountUsername string) (store.User, error) {
+	if u.AccountID != nil {
+		return s.SeenProfile(ctx, u, accountUsername)
+	}
+	return s.Seen(ctx, u, "", "")
+}
+
+func (s *Service) seen(ctx context.Context, u store.User, email, name string, admin bool) (store.User, error) {
 	now := s.now()
-	newEmail, newName, admin := u.Email, u.DisplayName, s.cfg.IsAdmin(u.Username)
+	newEmail, newName := u.Email, u.DisplayName
 	changed := false
 	if email != "" && (u.Email == nil || *u.Email != email) {
 		newEmail, changed = &email, true
@@ -169,7 +200,10 @@ func (s *Service) SignInOIDC(ctx context.Context, c OIDCClaims) (store.User, err
 	case err != nil:
 		return existing, err
 	}
-	if existing.OidcSub != nil { // linked to another subject: never re-link
+	// Linked to another subject: never re-link. A profile (account_id set)
+	// is never linked at all: it belongs to its account, and a provider
+	// letting someone pick its username must not hand them that profile.
+	if existing.OidcSub != nil || existing.AccountID != nil {
 		return store.User{}, ErrOIDCAccountTaken
 	}
 	u, err = s.q.LinkOIDCSub(ctx, store.LinkOIDCSubParams{

@@ -8,11 +8,13 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
-	"movienight/server/internal/apierr"
+	"movienight/server/internal/arr"
+	"movienight/server/internal/asked"
 	"movienight/server/internal/auth"
 	"movienight/server/internal/episodes"
 	"movienight/server/internal/history"
 	"movienight/server/internal/rw"
+	"movienight/server/internal/rw/family"
 	"movienight/server/internal/rw/schema"
 	"movienight/server/internal/store"
 	"movienight/server/internal/titles"
@@ -23,9 +25,6 @@ import (
 // Page is history, ratings and requests rows per page, every page
 // reachable (docs/limits.md).
 const Page = 40
-
-// requestStatus is Seerr's request status, as the requests page names it.
-var requestStatus = map[int]string{1: "pending", 2: "approved", 3: "declined", 4: "failed", 5: "completed"}
 
 type me struct {
 	*account
@@ -44,7 +43,7 @@ func (m *me) register() {
 			if err != nil {
 				return nil, err
 			}
-			out, err := m.me(ctx, id.User.ID)
+			out, err := m.me(ctx, id)
 			if err != nil {
 				return nil, d.Fail(ctx, err)
 			}
@@ -117,7 +116,7 @@ func (m *me) register() {
 		})
 
 	huma.Register(h, rw.Op("get_requests_api_v1_requests_get", http.MethodGet, "/api/v1/requests", "Get Requests", "profile",
-		"Seerr requests, newest first (everyone's, or yours), with live status\nand download progress: 40 a page, every page reachable (\"more\"), and\nhow many in all."),
+		"Requests made here (and those imported from before), newest first:\neveryone's, or this profile's. Each with Radarr's or Sonarr's status and\ndownload progress: 40 a page, every page reachable (\"more\"), and how\nmany in all."),
 		func(ctx context.Context, in *struct {
 			Mine bool `query:"mine" default:"false"`
 			Page int  `query:"page" default:"1" minimum:"1"`
@@ -177,9 +176,13 @@ func (m *me) register() {
 // me is GET /me. The person row is read again: the identity was resolved
 // at the start of the request, and /me is what the apps read after a
 // change (a new scrobble token, a Jellyfin link).
-func (m *me) me(ctx context.Context, uid int32) (schema.MeOut, error) {
+func (m *me) me(ctx context.Context, id *auth.Identity) (schema.MeOut, error) {
 	d := m.d
-	u, err := d.Q.GetUserByID(ctx, uid)
+	u, err := d.Q.GetUserByID(ctx, id.User.ID)
+	if err != nil {
+		return schema.MeOut{}, err
+	}
+	all, err := d.Profiles.List(ctx, id.AccountID)
 	if err != nil {
 		return schema.MeOut{}, err
 	}
@@ -201,7 +204,7 @@ func (m *me) me(ctx context.Context, uid int32) (schema.MeOut, error) {
 	c := d.Cfg
 	return schema.MeOut{
 		User: u.Username, DisplayName: u.DisplayName, Email: u.Email, IsAdmin: u.IsAdmin, Stats: stats, Jellyfin: link,
-		Features: schema.Features{Requests: d.Clients.Seerr.Enabled() || c.DryRun, MDBList: c.MDBListEnabled(),
+		Features: schema.Features{Requests: c.RequestsEnabled(), MDBList: c.MDBListEnabled(),
 			AI: c.AIEnabled(), Email: c.EmailEnabled(), DryRun: c.DryRun, Jellyfin: c.JellyfinEnabled(),
 			Libraries: c.Media.Enabled()},
 		ScrobbleTokenSet: u.ScrobbleTokenHash != nil && *u.ScrobbleTokenHash != "",
@@ -210,6 +213,8 @@ func (m *me) me(ctx context.Context, uid int32) (schema.MeOut, error) {
 		AdminNotices: notices,
 		TimeZone:     u.TimeZone,
 		TimeZoneMode: zoneMode(u),
+		Profile:      family.Out(u),
+		ProfileCount: len(all),
 	}, nil
 }
 
@@ -299,60 +304,58 @@ func episodeOf(w schema.Watch) ([3]int, bool) {
 	return [3]int{show, *w.Season, *w.Episode}, ok
 }
 
-// requests is a page of Seerr's requests as cards. A request Seerr has no
-// TMDB id for, or that TMDB doesn't know, can't be a card: not_shown says
-// how many, rather than hiding them. Seerr off: an empty page.
+// requestMediaStatus is how far a request is, as the Requests page shows
+// it. A film or season request is its title's status in Radarr or Sonarr.
+// An episode request is its own: available once every asked episode can be
+// played here (done, set by the arr-imports job) or Sonarr has the files of
+// every season it is in (a season is available when every episode Sonarr
+// wants of it has its file, and the asked ones are wanted); else
+// downloading while one of those seasons is in Sonarr's queue; else
+// requested.
+// The show's status would mislead: it is "available" for a show whose
+// other seasons are here.
+func requestMediaStatus(md arr.Media, known bool, eps [][2]int, done bool) string {
+	if len(eps) == 0 {
+		if known {
+			return md.Status
+		}
+		return ""
+	}
+	if done {
+		return arr.Available
+	}
+	all := true
+	for _, e := range eps {
+		if md.Season(e[0]) == arr.Downloading {
+			return arr.Downloading
+		}
+		all = all && md.Season(e[0]) == arr.Available
+	}
+	if all {
+		return arr.Available
+	}
+	return arr.Requested
+}
+
+// requests is a page of the requests kept here (rw.Deps.Request), each
+// as its title's card with Radarr's or Sonarr's status. A title TMDB
+// doesn't know, or beyond a kid profile's age limit, can't be a card:
+// not_shown says how many, rather than hiding them.
 func (m *me) requests(ctx context.Context, id *auth.Identity, mine bool, page int) (schema.RequestsOut, error) {
 	d := m.d
 	out := schema.RequestsOut{Items: []schema.Card{}, Page: page}
-	s := d.Clients.Seerr
-	if !s.Enabled() {
-		return out, nil
-	}
 	skip := (page - 1) * Page
-	by := 0
-	if mine {
-		var err error
-		if by, err = d.SeerrUser(ctx, id.User); err != nil {
-			d.Log.WarnContext(ctx, "Seerr user lookup failed", "err", err)
-			return out, apierr.New(http.StatusBadGateway, "Couldn't reach Seerr")
-		}
-		if by == 0 && !id.User.IsAdmin {
-			return out, nil // no Jellyfin account, so no Seerr user: nothing of theirs
-		}
-	}
-	got, err := s.RequestsPage(ctx, Page, skip, "all", by)
+	rows, err := d.Q.RequestsPage(ctx, store.RequestsPageParams{Mine: mine, UserID: id.User.ID, Lim: Page, Off: int32(skip)})
 	if err != nil {
-		d.Log.WarnContext(ctx, "Seerr requests failed", "err", err)
-		return out, apierr.New(http.StatusBadGateway, "Couldn't reach Seerr")
+		return out, d.Fail(ctx, err)
 	}
-	results, _ := got["results"].([]any)
-	info, _ := got["pageInfo"].(map[string]any)
-	total := skip + len(results)
-	if t, ok := info["results"].(float64); ok && t > 0 {
-		total = int(t)
+	total, err := d.Q.RequestsCount(ctx, store.RequestsCountParams{Mine: mine, UserID: id.User.ID})
+	if err != nil {
+		return out, d.Fail(ctx, err)
 	}
-	type entry struct {
-		key string
-		r   map[string]any
-		m   map[string]any
-	}
-	var entries []entry
-	var keys []string
-	for _, x := range results {
-		r, _ := x.(map[string]any)
-		media, _ := r["media"].(map[string]any)
-		tid, _ := media["tmdbId"].(float64)
-		if tid <= 0 {
-			continue
-		}
-		kind := "movie"
-		if media["mediaType"] == "tv" {
-			kind = "tv"
-		}
-		k := titles.Key(kind, int(tid))
-		entries = append(entries, entry{k, r, media})
-		keys = append(keys, k)
+	keys := make([]string, len(rows))
+	for i, r := range rows {
+		keys[i] = titles.Key(r.MediaType, int(r.TmdbID))
 	}
 	metas, err := d.Titles.Ensure(ctx, keys, Page)
 	if err != nil {
@@ -362,32 +365,33 @@ func (m *me) requests(ctx context.Context, id *auth.Identity, mine bool, page in
 	if err != nil {
 		return out, d.Fail(ctx, err)
 	}
-	for _, e := range entries {
-		meta := metas[e.key]
-		if meta == nil {
+	for i, r := range rows {
+		meta := metas[keys[i]]
+		// A bare row (no title) is one TMDB says doesn't exist.
+		if meta == nil || meta.Title == "" || !st.Allowed(meta.MediaType, meta.TMDBID) {
 			continue // counted in not_shown
 		}
 		c := st.Card(meta)
-		if at, ok := e.r["createdAt"].(string); ok {
-			c.RequestedAt = &at
+		at := rw.ISOTime(r.CreatedAt)
+		status, by := r.Status, r.RequestedBy
+		c.RequestedAt, c.RequestStatus, c.RequestedBy = &at, &status, &by
+		for _, n := range r.Seasons {
+			c.RequestSeasons = append(c.RequestSeasons, int(n))
 		}
-		if rs, ok := e.r["status"].(float64); ok {
-			if label, ok := requestStatus[int(rs)]; ok {
-				c.RequestStatus = &label
-			}
+		eps := asked.Decode(r.Episodes)
+		for _, e := range eps {
+			c.RequestEpisodes = append(c.RequestEpisodes, schema.EpisodeMark{Season: e[0], Episode: e[1]})
 		}
-		ms, _ := e.m["status"].(float64)
-		c.MediaStatus = userstate.StatusLabel(int(ms))
-		c.Progress = userstate.DownloadProgress(e.m["downloadStatus"])
-		if by, ok := e.r["requestedBy"].(map[string]any); ok {
-			if n, ok := by["displayName"].(string); ok {
-				c.RequestedBy = &n
-			}
+		// The title's own status, even once it is in the library (the
+		// card's request is then null), so the page can say "available".
+		md, known := st.Arr[userstate.Key{Media: meta.MediaType, ID: meta.TMDBID}]
+		if ms := requestMediaStatus(md, known, eps, r.DoneAt != nil); ms != "" {
+			c.MediaStatus = &ms
 		}
 		out.Items = append(out.Items, c)
 	}
-	out.More = skip+len(results) < total
-	out.Total = total
-	out.NotShown = len(results) - len(out.Items)
+	out.Total = int(total)
+	out.More = skip+len(rows) < out.Total
+	out.NotShown = len(rows) - len(out.Items)
 	return out, nil
 }

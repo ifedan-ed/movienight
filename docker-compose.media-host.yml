@@ -1,11 +1,23 @@
 # The media service alone, on the machine that holds the films and shows,
-# for a Movie Night that runs elsewhere (docs/self-hosting.md). Its .env
-# (next to this file) needs only:
+# for a Movie Night that runs elsewhere (public/docs/self-hosting.md). Its
+# .env (next to this file) needs only:
 #
 #   MEDIA_SECRET=...          the same value as Movie Night's
 #   MEDIA_FOLDER=/srv/media   the folder with the films and shows
 #   MEDIA_BIND=100.64.0.7     the address to listen on: a private one, such
 #                             as this machine's Tailscale address
+#
+# and, for browsers to fetch the videos straight from this machine rather
+# than through Movie Night's:
+#
+#   MEDIA_ALLOWED_ORIGIN=https://movies.example.com
+#                             Movie Night's PUBLIC_URL: the one site whose
+#                             pages may read the videos. Set, the service
+#                             also answers /stream/<ticket>/..., checked by
+#                             the ticket Movie Night signed; a reverse proxy
+#                             here (with TLS) passes on /stream/ and nothing
+#                             else, and Movie Night's MEDIA_PUBLIC_URL is
+#                             that proxy's address.
 #
 #   docker compose -f docker-compose.media-host.yml up -d
 #
@@ -31,11 +43,16 @@ services:
       MEDIA_CACHE_DIR: /cache
       MEDIA_MAX_TRANSCODES: ${MEDIA_MAX_TRANSCODES:-2}
       MEDIA_HWACCEL: ${MEDIA_HWACCEL:-none}
+      # Empty (the default): no public route; every byte goes through
+      # Movie Night's own stream proxy.
+      MEDIA_ALLOWED_ORIGIN: ${MEDIA_ALLOWED_ORIGIN:-}
     volumes:
       - ${MEDIA_FOLDER:?set MEDIA_FOLDER in .env to the folder that holds your films and shows}:/media:ro
       - movienight-media-cache:/cache
     # Only on the private address: the secret guards every call, but the
-    # traffic is plain HTTP.
+    # traffic is plain HTTP. With MEDIA_ALLOWED_ORIGIN, a reverse proxy on
+    # this machine reaches it here and is the public side (TLS, /stream/
+    # only).
     ports:
       - "${MEDIA_BIND:?set MEDIA_BIND in .env to this machine's private address, e.g. its Tailscale one}:8100:8100"
     stop_grace_period: 15s

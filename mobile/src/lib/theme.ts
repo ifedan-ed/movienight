@@ -1,6 +1,8 @@
 // The web app's palette and type scale, so the two look like one product.
 import { Platform } from "react-native";
 
+import { serverUrl } from "./api";
+
 export const colors = {
   bg: "#0d0f14",
   bg2: "#12151c",
@@ -34,8 +36,17 @@ export const caret = Platform.select({
 export const gutter = 16;
 export const radius = 14;
 
-export const TMDB_IMG = "https://image.tmdb.org/t/p/";
-
+// TMDB's pictures come from the Movie Night server's own store
+// (/img/{size}/{file}), not image.tmdb.org: path is TMDB's ("/abc.jpg"),
+// size one the server serves (w92 ... w1280, h632). Builds from before the
+// store load TMDB's addresses themselves, and those keep working.
+//
+// Test builds only (EXPO_PUBLIC_E2E=1, inlined, so other builds drop it): a
+// full address is used as it is. The store screenshots' made-up catalogue
+// (store-demo, a static server) gives its own pictures that way.
+const E2E = process.env.EXPO_PUBLIC_E2E === "1";
 export function img(path?: string | null, size = "w342"): string | undefined {
-  return path ? `${TMDB_IMG}${size}${path}` : undefined;
+  if (!path) return undefined;
+  if (E2E && /^https?:\/\//.test(path)) return path;
+  return `${serverUrl()}/img/${size}${path}`;
 }

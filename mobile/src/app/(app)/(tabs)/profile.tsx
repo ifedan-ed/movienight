@@ -1,26 +1,31 @@
 // Profile: your numbers, recently watched (an episode opens that episode),
-// connections (Jellyfin, players, emails, signed-in devices), the time zone
-// and signing this phone out.
+// switching profile, connections (Jellyfin, emails, signed-in
+// devices, signing in a TV), the time zone and signing this phone out. A
+// kid's profile has no settings (the server refuses them), so it sees only
+// its numbers, Switch profile and Sign out.
 import { useState } from "react";
 import { Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { router } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { Avatar } from "@/components/Avatar";
 import { PosterCard, usePosterWidth } from "@/components/cards";
 import { Icon, type IconName } from "@/components/Icon";
 import { TimeZoneSheet, timeZoneSummary } from "@/components/TimeZoneSheet";
 import { Button, ErrorBox, Loading, SectionTitle } from "@/components/ui";
 import { api } from "@/lib/api";
 import { flush, waiting } from "@/lib/outbox";
+import { openPicker } from "@/lib/profiles";
 import { usePullRefresh } from "@/lib/pullRefresh";
 import { useSession } from "@/lib/session";
 import { colors, gutter } from "@/lib/theme";
+import { focusRing, isTV } from "@/lib/tv";
 import type { HistoryOut, MeOut } from "@/lib/types";
 
 function Row({ icon, title, sub, onPress }: { icon: IconName; title: string; sub?: string; onPress: () => void }) {
   return (
-    <Pressable onPress={onPress} style={st.row}>
+    <Pressable onPress={onPress} style={({ focused }) => [st.row, focused && focusRing]}>
       <View style={st.ic}><Icon name={icon} color={colors.accent} /></View>
       <View style={{ flex: 1 }}>
         <Text style={st.rowTitle}>{title}</Text>
@@ -50,6 +55,8 @@ export default function Profile() {
   const w = usePosterWidth();
   const m = me.data;
   const s = m?.stats;
+  const many = (m?.profile_count ?? 1) > 1;
+  const kid = !!m?.profile.kid;
   const stat = (n: number | undefined, label: string) => (
     <View style={st.stat}><Text style={st.statNum}>{(n || 0).toLocaleString()}</Text><Text style={st.statLabel}>{label}</Text></View>
   );
@@ -59,13 +66,15 @@ export default function Profile() {
         {me.isLoading ? <Loading /> : me.error ? <ErrorBox message={(me.error as Error).message} onRetry={() => me.refetch()} /> : m && s ? (
           <>
             <View style={st.head}>
-              <View style={st.avatar}><Text style={st.avatarText}>{(m.display_name || m.user).slice(0, 1).toUpperCase()}</Text></View>
+              {/* With profiles, the profile in use, as on the website. */}
+              {many ? <Avatar name={m.profile.name} avatar={m.profile.avatar} colour={m.profile.colour} size={64} />
+                : <View style={st.avatar}><Text style={st.avatarText}>{(m.display_name || m.user).slice(0, 1).toUpperCase()}</Text></View>}
               <View style={{ flex: 1 }}>
-                <Text style={st.h1} numberOfLines={1}>{m.display_name || m.user}</Text>
-                <Text style={st.sub} numberOfLines={1}>{server.replace(/^https?:\/\//, "")}</Text>
+                <Text style={st.h1} numberOfLines={1}>{many ? m.profile.name : m.display_name || m.user}</Text>
+                <Text style={st.sub} numberOfLines={1}>{many ? m.display_name || m.user : server.replace(/^https?:\/\//, "")}</Text>
               </View>
             </View>
-            {!m.jellyfin.can_play ? (
+            {!kid && !m.jellyfin.can_play ? (
               <Pressable onPress={() => router.push("/settings/jellyfin")} style={st.cta}>
                 <Icon name="plug" color={colors.accent} />
                 <Text style={st.ctaText}><Text style={{ color: colors.accent, fontWeight: "800" }}>Connect Jellyfin</Text> so Play opens VLC or Infuse with subtitles.</Text>
@@ -101,20 +110,29 @@ export default function Profile() {
                 </ScrollView>
               </>
             ) : null}
+            {many ? (
+              <View style={{ paddingHorizontal: gutter, marginTop: 8 }}>
+                <Row icon="user" title="Switch profile" onPress={openPicker} />
+              </View>
+            ) : null}
+            {kid ? null : (<>
             <SectionTitle title="Connections" />
             <View style={{ paddingHorizontal: gutter }}>
-              <Row icon="plug" title="Jellyfin" sub={m.jellyfin.can_play ? `Connected${m.jellyfin.user_name ? ` as ${m.jellyfin.user_name}` : ""}` : m.jellyfin.linked ? "Plays come in · sign in to play" : "Not connected"} onPress={() => router.push("/settings/jellyfin")} />
-              <Row icon="play" title="Players and subtitles" sub="VLC, Infuse, Outplayer or your own" onPress={() => router.push("/settings/players")} />
+              <Row icon="plug" title="Jellyfin" sub={m.jellyfin.can_play ? `Connected${m.jellyfin.user_name ? ` as ${m.jellyfin.user_name}` : ""}` : m.jellyfin.linked ? "Plays come in" : "Not connected"} onPress={() => router.push("/settings/jellyfin")} />
               <Row icon="mail" title="Emails" sub="Weekly digest, month and year in review: on or off" onPress={() => router.push("/settings/emails")} />
               <Row icon="phone" title="Signed-in devices" sub="Phones and tablets using this account" onPress={() => router.push("/settings/devices")} />
+              {/* A TV signs in with the code it shows (lib/quickConnect). */}
+              {isTV ? null : <Row icon="tv" title="Sign in a TV" sub="Enter the code the TV shows" onPress={() => router.push("/link")} />}
             </View>
             <SectionTitle title="Settings" />
             <View style={{ paddingHorizontal: gutter }}>
               <Row icon="globe" title="Time zone" sub={timeZoneSummary(m)} onPress={() => setZoneOpen(true)} />
+              <Row icon="subtitles" title="Subtitles" sub="Language and when they show" onPress={() => router.push("/settings/subtitles")} />
             </View>
+            </>)}
             {zoneOpen ? <TimeZoneSheet me={m} onClose={() => setZoneOpen(false)} /> : null}
             <View style={{ padding: gutter, gap: 10 }}>
-              <Button kind="danger" label="Sign out of this phone" onPress={askSignOut} />
+              <Button kind="danger" label={isTV ? "Sign out of this TV" : "Sign out of this phone"} onPress={askSignOut} />
             </View>
           </>
         ) : null}

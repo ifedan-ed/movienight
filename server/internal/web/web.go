@@ -25,6 +25,7 @@ import (
 	"movienight/server/internal/crypto"
 	"movienight/server/internal/devices"
 	"movienight/server/internal/httpx"
+	"movienight/server/internal/lockout"
 	"movienight/server/internal/oidc"
 	"movienight/server/internal/passwords"
 	"movienight/server/internal/sessions"
@@ -88,7 +89,7 @@ func New(d Deps) (*Web, error) {
 	if err != nil {
 		return nil, err
 	}
-	shell, err := LoadShell(d.Config.WebDir, d.Config.JellyfinPublicURL, d.Config.ErrorReports.WebDSN != "")
+	shell, err := LoadShell(d.Config.WebDir, d.Config.JellyfinPublicURL, d.Config.Media.PublicOrigin(), d.Config.ErrorReports.WebDSN != "")
 	if err != nil {
 		return nil, err
 	}
@@ -370,12 +371,19 @@ func (w *Web) signin(rw http.ResponseWriter, r *http.Request) {
 		w.signinPageWith(rw, r, http.StatusUnauthorized, target, "That username and password don't match.", "")
 		return
 	}
-	caller := w.Callers.Addr(r).String()
-	u, err := w.Passwords.Authenticate(r.Context(), username, password, caller)
+	// The network as the flood ceiling counts it (an IPv6 /64 is one) and
+	// this browser's known-device card, if it has one: a card for this
+	// account puts the try in this browser's own, gentler count.
+	at := passwords.Attempt{Network: w.Callers.Bucket(r), Card: w.Passwords.Jar().FromRequest(r)}
+	u, err := w.Passwords.Authenticate(r.Context(), username, password, at)
+	var many *lockout.TooMany
 	switch {
-	case errors.Is(err, passwords.ErrTooManyTries):
+	case errors.As(err, &many):
+		w.signinPageWith(rw, r, http.StatusTooManyRequests, target, many.Text(), username)
+		return
+	case errors.Is(err, passwords.ErrNetworkBusy):
 		w.signinPageWith(rw, r, http.StatusTooManyRequests,
-			target, "Too many wrong passwords for this username. Wait 15 minutes and try again.", username)
+			target, "Too many sign-ins from here right now. Try again in a few minutes.", username)
 		return
 	case err != nil:
 		// Fail closed: with the lockout's store down, no password is checked.
@@ -403,8 +411,16 @@ func (w *Web) startSession(rw http.ResponseWriter, r *http.Request, u userRow) e
 			return err
 		}
 	}
-	_, err := w.Sessions.Create(r.Context(), rw, u)
-	return err
+	if _, err := w.Sessions.Create(r.Context(), rw, u); err != nil {
+		return err
+	}
+	// A right sign-in (password or OIDC) makes this browser a known device
+	// for the account: from now on its wrong passwords for it count apart
+	// from a stranger's (internal/knowndevice). The same device id is kept
+	// when the browser had a card already.
+	jar := w.Passwords.Jar()
+	jar.SetCookie(rw, jar.Remember(jar.FromRequest(r), u.ID))
+	return nil
 }
 
 func (w *Web) signout(rw http.ResponseWriter, r *http.Request) {
@@ -510,23 +526,44 @@ func (w *Web) accountData(rw http.ResponseWriter, r *http.Request, u userRow) ac
 		Password: w.Config.PasswordSignin, HasPassword: u.PasswordHash != nil}
 }
 
-func (w *Web) accountPage(rw http.ResponseWriter, r *http.Request) {
+// requireAccount is requireUser for the account page: the account's own
+// row (its password is the account's, whichever profile is active), and
+// never from a kid profile, which goes back to Home.
+func (w *Web) requireAccount(rw http.ResponseWriter, r *http.Request) (*auth.Identity, userRow, bool) {
 	id := w.requireUser(rw, r)
 	if id == nil {
+		return nil, userRow{}, false
+	}
+	if id.User.IsKid {
+		http.Redirect(rw, r, "/", http.StatusSeeOther)
+		return nil, userRow{}, false
+	}
+	acct, err := w.Auth.Account(r.Context(), id)
+	if err != nil {
+		w.Log.ErrorContext(r.Context(), "reading the account failed", "err", err)
+		apierr.Write(rw, apierr.Internal())
+		return nil, userRow{}, false
+	}
+	return id, acct, true
+}
+
+func (w *Web) accountPage(rw http.ResponseWriter, r *http.Request) {
+	_, acct, ok := w.requireAccount(rw, r)
+	if !ok {
 		return
 	}
-	d := w.accountData(rw, r, id.User)
+	d := w.accountData(rw, r, acct)
 	d.Done = r.URL.Query().Get("done") != ""
 	w.render(rw, r, "account.html", signinCSP, http.StatusOK, d)
 }
 
 func (w *Web) changePassword(rw http.ResponseWriter, r *http.Request) {
-	id := w.requireUser(rw, r)
-	if id == nil {
+	id, acct, ok := w.requireAccount(rw, r)
+	if !ok {
 		return
 	}
 	fail := func(status int, msg string) {
-		d := w.accountData(rw, r, id.User)
+		d := w.accountData(rw, r, acct)
 		d.Error = msg
 		w.render(rw, r, "account.html", signinCSP, status, d)
 	}
@@ -549,8 +586,13 @@ func (w *Web) changePassword(rw http.ResponseWriter, r *http.Request) {
 		fail(http.StatusBadRequest, "Use at most 200 characters.")
 		return
 	}
-	if id.User.PasswordHash != nil {
-		ok, err := w.Passwords.Matches(r.Context(), id.User, current)
+	if acct.PasswordHash != nil {
+		ok, err := w.Passwords.Matches(r.Context(), acct, current)
+		var many *lockout.TooMany
+		if errors.As(err, &many) {
+			fail(http.StatusTooManyRequests, many.Text())
+			return
+		}
 		if err != nil {
 			w.Log.ErrorContext(r.Context(), "checking a password failed", "err", err)
 			fail(http.StatusServiceUnavailable, "That didn't work just now. Try again in a minute.")
@@ -565,7 +607,7 @@ func (w *Web) changePassword(rw http.ResponseWriter, r *http.Request) {
 		fail(http.StatusBadRequest, "The two new passwords aren't the same.")
 		return
 	}
-	u, err := w.Passwords.Set(r.Context(), id.User, next)
+	u, err := w.Passwords.Set(r.Context(), acct, next)
 	var pe *passwords.Error
 	if errors.As(err, &pe) {
 		fail(http.StatusBadRequest, pe.Msg)
@@ -650,7 +692,8 @@ func (w *Web) connect(rw http.ResponseWriter, r *http.Request) {
 		w.connectError(rw, r, e.Status, e.Detail)
 		return
 	}
-	code, err := w.Devices.MakeCode(r.Context(), id.User.ID, challenge, device)
+	// The phone is the account's, on the profile this browser is on.
+	code, err := w.Devices.MakeCode(r.Context(), id.AccountID, id.ProfileID(), challenge, device)
 	if err != nil {
 		w.Log.ErrorContext(r.Context(), "making a sign-in code failed", "err", err)
 		w.connectError(rw, r, http.StatusServiceUnavailable, "That didn't work just now. Try again in a minute.")

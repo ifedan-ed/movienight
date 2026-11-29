@@ -1,5 +1,5 @@
 // Package cache keeps outside services' answers (TMDB pages and details,
-// Seerr's live status, MDBList answers, the search AI's guesses) in Valkey,
+// Radarr's and Sonarr's live status, MDBList answers, the search AI's guesses) in Valkey,
 // shared by every API replica, with a time to live on every key.
 //
 // What it does better than the Python's in-process dict:
@@ -188,7 +188,7 @@ func (c *Cache) read(ctx context.Context, key string) ([]byte, bool, error) {
 	return e.V, c.now().UnixMilli() < e.Until, nil
 }
 
-// Forget drops keys (a request made here makes Seerr's status stale at
+// Forget drops keys (a request made here makes its live status stale at
 // once; a ticked episode makes Up next stale).
 func (c *Cache) Forget(ctx context.Context, keys ...string) {
 	if len(keys) == 0 {
@@ -245,5 +245,5 @@ func ContinueKey(userID int32) string {
 }
 
 // Valkey is the client, for packages that keep their own structures next
-// to the cache (the Seerr status hash in package userstate).
+// to the cache (the Radarr/Sonarr status hashes in package arr).
 func (c *Cache) Valkey() valkey.Client { return c.kv }

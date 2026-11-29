@@ -36,6 +36,48 @@ func (q *Queries) SyncLibraryDeleteMissing(ctx context.Context, keep []string) (
 	return result.RowsAffected(), nil
 }
 
+const syncLibraryMarkShows = `-- name: SyncLibraryMarkShows :exec
+WITH listed AS (
+    SELECT z.jellyfin_id, nullif(z.tmdb_id, 0) AS tmdb_id, nullif(z.sig, '') AS sig
+    FROM (SELECT unnest($1::text[]) AS jellyfin_id, unnest($2::integer[]) AS tmdb_id,
+                 unnest($3::text[]) AS sig) z
+), changed AS (
+    SELECT l.tmdb_id FROM listed l
+    LEFT JOIN library_items li ON li.jellyfin_id = l.jellyfin_id
+    WHERE li.jellyfin_id IS NULL OR li.tmdb_id IS DISTINCT FROM l.tmdb_id
+       OR (li.episodes_sig IS NOT NULL AND li.episodes_sig IS DISTINCT FROM l.sig)
+    UNION
+    SELECT li.tmdb_id FROM library_items li
+    LEFT JOIN listed l ON l.jellyfin_id = li.jellyfin_id
+    WHERE li.media_type = 'tv' AND (l.jellyfin_id IS NULL OR l.tmdb_id IS DISTINCT FROM li.tmdb_id)
+)
+INSERT INTO up_next_stale_shows (tmdb_id, seq)
+SELECT c.tmdb_id, nextval('up_next_stale_seq')
+FROM (SELECT DISTINCT tmdb_id FROM changed WHERE tmdb_id IS NOT NULL) c
+ON CONFLICT (tmdb_id) DO UPDATE SET seq = excluded.seq
+`
+
+type SyncLibraryMarkShowsParams struct {
+	Ids     []string
+	TmdbIds []int32
+	Sigs    []string
+}
+
+// SyncLibraryMarkShows marks stale, for Up next (up_next_stale_shows,
+// migration 0029), every show whose episodes in the library changed in a
+// complete read: run in the sync's transaction before the read is written,
+// so the rows still hold the last read to compare with. A show is marked
+// when its series is new to the library, its episodes_sig differs (one
+// never recorded, NULL, is not a change: the first read after the
+// migration only records them), it is matched to another show, or it is
+// gone. The read's series are zipped arrays, @tmdb_ids 0 for a series with
+// no TMDB id (nothing to mark) and @sigs ” for one Jellyfin gave neither
+// field for.
+func (q *Queries) SyncLibraryMarkShows(ctx context.Context, arg SyncLibraryMarkShowsParams) error {
+	_, err := q.db.Exec(ctx, syncLibraryMarkShows, arg.Ids, arg.TmdbIds, arg.Sigs)
+	return err
+}
+
 const syncLibraryTMDBForItem = `-- name: SyncLibraryTMDBForItem :one
 SELECT tmdb_id FROM library_items WHERE jellyfin_id = $1 AND tmdb_id IS NOT NULL
 `
@@ -179,7 +221,7 @@ func (q *Queries) SyncUnclaimed(ctx context.Context, arg SyncUnclaimedParams) ([
 }
 
 const syncUserByJellyfinID = `-- name: SyncUserByJellyfinID :one
-SELECT id, username, email, display_name, is_admin, created_at, last_seen_at, jellyfin_user_id, jellyfin_user_name, jellyfin_token_enc, jellyfin_linked_at, seerr_user_id, scrobble_token_hash, oidc_sub, password_hash, session_epoch, time_zone, time_zone_manual FROM users WHERE jellyfin_user_id = $1 ORDER BY id LIMIT 1
+SELECT id, username, email, display_name, is_admin, created_at, last_seen_at, jellyfin_user_id, jellyfin_user_name, jellyfin_token_enc, jellyfin_linked_at, scrobble_token_hash, oidc_sub, password_hash, session_epoch, time_zone, time_zone_manual, account_id, avatar, colour, is_kid, max_age, kid_requests, pin_hash FROM users WHERE jellyfin_user_id = $1 ORDER BY id LIMIT 1
 `
 
 // SyncUserByJellyfinID: the person linked to a Jellyfin account (ids are
@@ -199,13 +241,19 @@ func (q *Queries) SyncUserByJellyfinID(ctx context.Context, jellyfinUserID *stri
 		&i.JellyfinUserName,
 		&i.JellyfinTokenEnc,
 		&i.JellyfinLinkedAt,
-		&i.SeerrUserID,
 		&i.ScrobbleTokenHash,
 		&i.OidcSub,
 		&i.PasswordHash,
 		&i.SessionEpoch,
 		&i.TimeZone,
 		&i.TimeZoneManual,
+		&i.AccountID,
+		&i.Avatar,
+		&i.Colour,
+		&i.IsKid,
+		&i.MaxAge,
+		&i.KidRequests,
+		&i.PinHash,
 	)
 	return i, err
 }

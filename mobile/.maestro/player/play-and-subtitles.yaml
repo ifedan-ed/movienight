@@ -1,0 +1,63 @@
+# After the hand-off was removed (2026-11-28): Play on a title page opens
+# the app's own player at once, with no sheet of outside players, and
+# Profile → Subtitles saves a change (Always, French; the walk's caller
+# checks the server's copy and puts the old values back).
+appId: com.example.movienight
+env:
+  TITLE: "5683"
+  SERVER: "https://movienight.example.com"
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "Sign in|Discover(, tab.*)?"
+    timeout: 60000
+- runFlow:
+    file: ../shared/open.yaml
+    env:
+      LINK: "movienight://e2e-signin?token=${MAESTRO_E2E_ACCESS}&server=${SERVER}"
+- extendedWaitUntil:
+    visible: "Discover(, tab.*)?"
+    timeout: 60000
+- runFlow:
+    file: ../shared/open.yaml
+    env:
+      LINK: "movienight://title/movie/${TITLE}"
+- extendedWaitUntil:
+    visible: "Play"
+    timeout: 30000
+- takeScreenshot: 10-title-page
+- tapOn: "Play"
+- extendedWaitUntil:
+    visible: "Start over|Show controls|Hide controls"
+    timeout: 60000
+- assertNotVisible: "Infuse"
+- assertNotVisible: "Jellyfin"
+- takeScreenshot: 11-play-opened-the-player
+- runFlow:
+    file: ../shared/open.yaml
+    env:
+      LINK: "movienight://settings/subtitles"
+- extendedWaitUntil:
+    visible:
+      id: "subtitles-always"
+    timeout: 30000
+- takeScreenshot: 12-subtitles-before
+- tapOn:
+    id: "subtitles-always"
+- extendedWaitUntil:
+    visible:
+      id: "subtitles-always"
+      checked: true
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: "subtitles-fre"
+- tapOn:
+    id: "subtitles-fre"
+- extendedWaitUntil:
+    visible:
+      id: "subtitles-fre"
+      checked: true
+    timeout: 10000
+- takeScreenshot: 13-subtitles-saved

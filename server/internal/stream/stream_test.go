@@ -3,10 +3,9 @@ package stream
 import (
 	"crypto/hmac"
 	"crypto/sha256"
-	"encoding/json"
-	"errors"
 	"io"
 	"log/slog"
+	"movienight/server/internal/ticket"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -14,112 +13,6 @@ import (
 	"testing"
 	"time"
 )
-
-func testMAC(key string) func([]byte) []byte {
-	return func(b []byte) []byte {
-		m := hmac.New(sha256.New, []byte(key))
-		m.Write(b)
-		return m.Sum(nil)
-	}
-}
-
-type clock struct{ t time.Time }
-
-func (c *clock) now() time.Time { return c.t }
-
-func claims() Claims {
-	return Claims{Member: 7, Item: strings.Repeat("a", 32), Source: "src1", PlaySession: "ps1", Device: "movienight-7",
-		Play: "play1", Runtime: 6000, Credits: 5700}
-}
-
-func TestTicketRoundTrip(t *testing.T) {
-	c := &clock{t: time.Unix(1_800_000_000, 0)}
-	s := NewSigner(testMAC("k"), c.now)
-	tk := s.Sign(claims())
-	if strings.ContainsAny(tk, "/?#+= ") {
-		t.Fatalf("ticket is not path-safe: %q", tk)
-	}
-	got, err := s.Verify(tk)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := claims()
-	want.Expires = c.t.Add(TicketLife).Unix()
-	if got != want {
-		t.Fatalf("claims %+v, want %+v", got, want)
-	}
-}
-
-func TestTicketExpiry(t *testing.T) {
-	c := &clock{t: time.Unix(1_800_000_000, 0)}
-	s := NewSigner(testMAC("k"), c.now)
-	tk := s.Sign(claims())
-	c.t = c.t.Add(TicketLife - time.Second)
-	if _, err := s.Verify(tk); err != nil {
-		t.Fatalf("a second before expiry: %v", err)
-	}
-	c.t = c.t.Add(time.Second)
-	if _, err := s.Verify(tk); !errors.Is(err, ErrExpired) {
-		t.Fatalf("at expiry: %v, want ErrExpired", err)
-	}
-	// The person's own reports still name their play for a while...
-	if _, err := s.Owned(tk, 7); err != nil {
-		t.Fatalf("Owned within the grace: %v", err)
-	}
-	// ...but not for ever.
-	c.t = c.t.Add(ReportGrace)
-	if _, err := s.Owned(tk, 7); !errors.Is(err, ErrExpired) {
-		t.Fatalf("Owned after the grace: %v, want ErrExpired", err)
-	}
-}
-
-func TestTicketTamper(t *testing.T) {
-	s := NewSigner(testMAC("k"), nil)
-	tk := s.Sign(claims())
-	payload, sig, _ := strings.Cut(tk, ".")
-
-	// Another item in the claims, the old signature.
-	raw, _ := b64.DecodeString(payload)
-	var c Claims
-	_ = json.Unmarshal(raw, &c)
-	c.Item = strings.Repeat("b", 32)
-	forged, _ := json.Marshal(c)
-	cases := map[string]string{
-		"changed claims":  b64.EncodeToString(forged) + "." + sig,
-		"flipped sig":     payload + "." + flip(sig),
-		"no signature":    payload + ".",
-		"no dot":          payload,
-		"empty":           "",
-		"other key":       NewSigner(testMAC("other"), nil).Sign(claims()),
-		"garbage payload": "!!!." + sig,
-	}
-	for name, bad := range cases {
-		if _, err := s.Verify(bad); !errors.Is(err, ErrInvalid) {
-			t.Errorf("%s: %v, want ErrInvalid", name, err)
-		}
-	}
-}
-
-func flip(s string) string {
-	b := []byte(s)
-	if b[0] == 'A' {
-		b[0] = 'B'
-	} else {
-		b[0] = 'A'
-	}
-	return string(b)
-}
-
-func TestTicketWrongMember(t *testing.T) {
-	s := NewSigner(testMAC("k"), nil)
-	tk := s.Sign(claims())
-	if _, err := s.Owned(tk, 8); !errors.Is(err, ErrMember) {
-		t.Fatalf("someone else's ticket: %v, want ErrMember", err)
-	}
-	if _, err := s.Owned(tk, 7); err != nil {
-		t.Fatalf("own ticket: %v", err)
-	}
-}
 
 func TestRewritePlaylist(t *testing.T) {
 	item := strings.Repeat("a", 32)
@@ -187,6 +80,13 @@ func newFake(t *testing.T, item string, file []byte) *fakeJellyfin {
 			_, _ = io.WriteString(w, "#EXTM3U\nhls1/main/0.ts?ApiKey=SECRET&x=1\n")
 		case r.URL.Path == "/videos/"+item+"/hls1/main/0.ts":
 			_, _ = io.WriteString(w, "SEGMENT")
+		case r.URL.Path == "/Videos/"+item+"/src1/Attachments/3":
+			// An attachment whose tag says it is a page.
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = io.WriteString(w, "<script>alert(1)</script>")
+		case r.URL.Path == "/Videos/"+item+"/src1/Attachments/4":
+			w.Header().Set("Content-Type", "application/x-truetype-font")
+			_, _ = io.WriteString(w, "FONT")
 		default:
 			http.NotFound(w, r)
 		}
@@ -195,8 +95,21 @@ func newFake(t *testing.T, item string, file []byte) *fakeJellyfin {
 	return f
 }
 
-func proxyFor(t *testing.T, f *fakeJellyfin) (*Proxy, *Signer, *httptest.Server) {
-	s := NewSigner(testMAC("k"), nil)
+func testMAC(key string) func([]byte) []byte {
+	return func(b []byte) []byte {
+		m := hmac.New(sha256.New, []byte(key))
+		m.Write(b)
+		return m.Sum(nil)
+	}
+}
+
+func claims() ticket.Claims {
+	return ticket.Claims{Member: 7, Item: strings.Repeat("a", 32), Source: "src1", PlaySession: "ps1", Device: "movienight-7",
+		Play: "play1", Runtime: 6000, Credits: 5700}
+}
+
+func proxyFor(t *testing.T, f *fakeJellyfin) (*Proxy, *ticket.Signer, *httptest.Server) {
+	s := ticket.NewSigner(ticket.Keys{API: testMAC("k")}, nil)
 	p, err := NewProxy(s, NewClient(), f.URL, "SERVERKEY", nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
@@ -230,7 +143,7 @@ func TestProxyRange(t *testing.T) {
 	_, s, srv := proxyFor(t, f)
 	tk := s.Sign(claims())
 
-	resp, body := get(t, srv.URL+FileURL(tk, "mp4"), "Range", "bytes=5-9")
+	resp, body := get(t, srv.URL+FileURL(Prefix, tk, "mp4"), "Range", "bytes=5-9")
 	if resp.StatusCode != http.StatusPartialContent || body != "56789" {
 		t.Fatalf("range: %d %q", resp.StatusCode, body)
 	}
@@ -250,7 +163,7 @@ func TestProxyRange(t *testing.T) {
 		t.Fatalf("upstream query %v", q)
 	}
 
-	resp, body = get(t, srv.URL+FileURL(tk, "mp4"))
+	resp, body = get(t, srv.URL+FileURL(Prefix, tk, "mp4"))
 	if resp.StatusCode != http.StatusOK || body != string(file) {
 		t.Fatalf("whole file: %d %q", resp.StatusCode, body)
 	}
@@ -311,5 +224,26 @@ func TestHLSURL(t *testing.T) {
 	}
 	if _, err := HLSURL("T", "/Items/"+item+"/PlaybackInfo", item); err == nil {
 		t.Fatal("a non-playlist address was accepted")
+	}
+}
+
+// An attachment's type comes from the file's maker: only a font type is
+// passed on, a page goes out as bytes, and every media answer is
+// sandboxed, so a crafted file can't put a page on the site.
+func TestProxyAttachmentTypes(t *testing.T) {
+	item := strings.Repeat("a", 32)
+	f := newFake(t, item, nil)
+	_, s, srv := proxyFor(t, f)
+	tk := s.Sign(claims())
+	resp, _ := get(t, srv.URL+Prefix+tk+"/attachments/3")
+	if ct := resp.Header.Get("Content-Type"); ct != "application/octet-stream" {
+		t.Fatalf("HTML attachment served as %q", ct)
+	}
+	if resp.Header.Get("Content-Security-Policy") != "sandbox" || resp.Header.Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("headers %v", resp.Header)
+	}
+	resp, body := get(t, srv.URL+Prefix+tk+"/attachments/4")
+	if resp.Header.Get("Content-Type") != "font/ttf" || body != "FONT" {
+		t.Fatalf("font: %q %q", resp.Header.Get("Content-Type"), body)
 	}
 }

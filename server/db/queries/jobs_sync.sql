@@ -6,11 +6,42 @@ SELECT count(*) FROM library_items;
 -- SyncLibraryUpsert writes one title of a complete library read (a batch:
 -- one round trip for the whole library, inside the sync's transaction).
 -- name: SyncLibraryUpsert :batchexec
-INSERT INTO library_items (jellyfin_id, media_type, tmdb_id, title, year, date_added, synced_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO library_items (jellyfin_id, media_type, tmdb_id, title, year, date_added, synced_at, episodes_sig)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 ON CONFLICT (jellyfin_id) DO UPDATE SET
     media_type = EXCLUDED.media_type, tmdb_id = EXCLUDED.tmdb_id, title = EXCLUDED.title,
-    year = EXCLUDED.year, date_added = EXCLUDED.date_added, synced_at = EXCLUDED.synced_at;
+    year = EXCLUDED.year, date_added = EXCLUDED.date_added, synced_at = EXCLUDED.synced_at,
+    episodes_sig = EXCLUDED.episodes_sig;
+
+-- SyncLibraryMarkShows marks stale, for Up next (up_next_stale_shows,
+-- migration 0029), every show whose episodes in the library changed in a
+-- complete read: run in the sync's transaction before the read is written,
+-- so the rows still hold the last read to compare with. A show is marked
+-- when its series is new to the library, its episodes_sig differs (one
+-- never recorded, NULL, is not a change: the first read after the
+-- migration only records them), it is matched to another show, or it is
+-- gone. The read's series are zipped arrays, @tmdb_ids 0 for a series with
+-- no TMDB id (nothing to mark) and @sigs '' for one Jellyfin gave neither
+-- field for.
+-- name: SyncLibraryMarkShows :exec
+WITH listed AS (
+    SELECT z.jellyfin_id, nullif(z.tmdb_id, 0) AS tmdb_id, nullif(z.sig, '') AS sig
+    FROM (SELECT unnest(@ids::text[]) AS jellyfin_id, unnest(@tmdb_ids::integer[]) AS tmdb_id,
+                 unnest(@sigs::text[]) AS sig) z
+), changed AS (
+    SELECT l.tmdb_id FROM listed l
+    LEFT JOIN library_items li ON li.jellyfin_id = l.jellyfin_id
+    WHERE li.jellyfin_id IS NULL OR li.tmdb_id IS DISTINCT FROM l.tmdb_id
+       OR (li.episodes_sig IS NOT NULL AND li.episodes_sig IS DISTINCT FROM l.sig)
+    UNION
+    SELECT li.tmdb_id FROM library_items li
+    LEFT JOIN listed l ON l.jellyfin_id = li.jellyfin_id
+    WHERE li.media_type = 'tv' AND (l.jellyfin_id IS NULL OR l.tmdb_id IS DISTINCT FROM li.tmdb_id)
+)
+INSERT INTO up_next_stale_shows (tmdb_id, seq)
+SELECT c.tmdb_id, nextval('up_next_stale_seq')
+FROM (SELECT DISTINCT tmdb_id FROM changed WHERE tmdb_id IS NOT NULL) c
+ON CONFLICT (tmdb_id) DO UPDATE SET seq = excluded.seq;
 
 -- SyncLibraryDeleteMissing removes what a complete read no longer lists.
 -- name: SyncLibraryDeleteMissing :execrows

@@ -7,6 +7,7 @@ import (
 
 	"movienight/server/internal/media/plan"
 	"movienight/server/internal/media/probe"
+	"movienight/server/internal/media/quality"
 )
 
 // HW is the hardware encoder a transcode uses (MEDIA_HWACCEL).
@@ -20,16 +21,39 @@ var HWKinds = []string{"none", "vaapi", "qsv", "nvenc"}
 
 // Transcode settings. veryfast is the CPU preset that keeps a 1080p
 // encode well ahead of playback on a few cores; CRF 23 is x264's own
-// default quality. maxrate caps a burst so a home upload keeps up.
+// default quality. maxRate caps a burst so a home upload keeps up; a
+// Quality preset lowers it to its own bitrate.
 const (
 	x264Preset = "veryfast"
 	x264CRF    = "23"
-	maxRate    = "10M"
-	bufSize    = "20M"
-	// maxHeight: a 4K source is scaled to 1080p when transcoded. Encoding
-	// 4K on a CPU is several times slower than playback.
-	maxHeight = 1080
+	maxRate    = 10_000_000
+	// maxWidth x maxHeight: a 4K source is scaled to fit 1080p when
+	// transcoded. Encoding 4K on a CPU is several times slower than
+	// playback.
+	maxWidth, maxHeight = 1920, 1080
+	// Uncapped AAC: stereo and 5.1.
+	stereoRate, surroundRate = 160_000, quality.SurroundBitrate
 )
+
+// target is what a transcode makes: the picture's box and its bitrate
+// ceiling, and the AAC sound's bitrates. Original's is the defaults above;
+// a Quality preset's is its own row (plan.Parse took only a known id).
+type target struct {
+	boxW, boxH       int
+	videoRate        int
+	stereo, surround int
+}
+
+func targetOf(p plan.Plan) target {
+	t := target{boxW: maxWidth, boxH: maxHeight, videoRate: maxRate, stereo: stereoRate, surround: surroundRate}
+	if q, ok := quality.Lookup(p.Quality); ok && q.Capped() {
+		t.boxW, t.boxH, t.videoRate, t.stereo = q.Width, q.Height, q.VideoBitrate, q.AudioBitrate
+	}
+	return t
+}
+
+// rate is a bitrate as ffmpeg writes it ("4000k").
+func rate(bps int) string { return strconv.Itoa(bps/1000) + "k" }
 
 // hlsArgs are ffmpeg's arguments for one HLS run of p, starting at
 // segment start, writing fragmented MP4 segments into dir.
@@ -56,9 +80,10 @@ func hlsArgs(file string, pr *probe.Probe, p plan.Plan, start int, dir string, h
 	args = append(args, "-copyts", "-start_at_zero", "-i", file)
 
 	v, _ := pr.Video()
+	t := targetOf(p)
 	if transcode {
-		args = append(args, "-filter_complex", videoFilter(v, p, hw)+"[v]", "-map", "[v]")
-		args = append(args, videoEncoder(hw)...)
+		args = append(args, "-filter_complex", videoFilter(v, p, t, hw)+"[v]", "-map", "[v]")
+		args = append(args, videoEncoder(hw, t, p.Quality != "")...)
 		// A keyframe at every segment boundary (t counts from the run's
 		// start, which is itself on a boundary).
 		args = append(args, "-force_key_frames", fmt.Sprintf("expr:gte(t,n_forced*%d)", plan.SegmentSeconds))
@@ -75,11 +100,11 @@ func hlsArgs(file string, pr *probe.Probe, p plan.Plan, start int, dir string, h
 		if p.AudioCopy {
 			args = append(args, "-c:a", "copy")
 		} else {
-			bitrate := "160k"
+			bitrate := t.stereo
 			if p.Channels >= 6 {
-				bitrate = "384k"
+				bitrate = t.surround
 			}
-			args = append(args, "-c:a", "aac", "-ac", strconv.Itoa(p.Channels), "-b:a", bitrate)
+			args = append(args, "-c:a", "aac", "-ac", strconv.Itoa(p.Channels), "-b:a", rate(bitrate))
 		}
 	} else {
 		args = append(args, "-an")
@@ -88,6 +113,13 @@ func hlsArgs(file string, pr *probe.Probe, p plan.Plan, start int, dir string, h
 		// Sparse streams (a subtitle being burnt in) must not stall the muxer.
 		"-max_muxing_queue_size", "4096",
 		"-f", "hls", "-hls_time", strconv.Itoa(plan.SegmentSeconds), "-hls_segment_type", "fmp4",
+		// frag_discont: each fragment's decode time (tfdt) is the file's own
+		// time. Without it a run started at a later segment writes its
+		// fragments from zero and puts the start in the init segment's edit
+		// list as an empty edit; Safari applies that edit on top of the
+		// player's own placement, so a resume at 19:08 buffers from 38:10
+		// and never starts. hls.js ignores the edit, which hid it in Chrome.
+		"-hls_segment_options", "movflags=+frag_discont",
 		"-hls_fmp4_init_filename", "init.mp4", "-start_number", strconv.Itoa(start),
 		// A segment appears under its name only once it is complete.
 		"-hls_flags", "temp_file+independent_segments", "-hls_list_size", "0",
@@ -96,9 +128,9 @@ func hlsArgs(file string, pr *probe.Probe, p plan.Plan, start int, dir string, h
 }
 
 // videoFilter is the transcode's filter graph up to the encoder: the
-// burnt-in subtitle, tone mapping, the size, and the pixel format the
-// encoder takes (uploaded to the GPU for VAAPI and QSV).
-func videoFilter(v probe.Stream, p plan.Plan, hw HW) string {
+// burnt-in subtitle, tone mapping, the size (fitted into t's box), and the
+// pixel format the encoder takes (uploaded to the GPU for VAAPI and QSV).
+func videoFilter(v probe.Stream, p plan.Plan, t target, hw HW) string {
 	var b strings.Builder
 	if p.Burn >= 0 {
 		// The subtitle drawn over the picture; eof_action=pass keeps the
@@ -112,8 +144,14 @@ func videoFilter(v probe.Stream, p plan.Plan, hw HW) string {
 		b.WriteString(",zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0," +
 			"zscale=t=bt709:m=bt709:r=tv")
 	}
-	if v.Height > maxHeight {
-		fmt.Fprintf(&b, ",scale=-2:%d", maxHeight)
+	// The size is worked out here rather than by ffmpeg's expressions, so
+	// it is one exact number a test can read. scale keeps the picture's
+	// shape on screen: it adjusts the sample aspect ratio to match.
+	if w, h := quality.Fit(v.Width, v.Height, t.boxW, t.boxH); w != v.Width || h != v.Height {
+		fmt.Fprintf(&b, ",scale=%d:%d", w, h)
+	} else if v.Width <= 0 && v.Height > t.boxH {
+		// ffprobe gave a height but no width: scale by the height alone.
+		fmt.Fprintf(&b, ",scale=-2:%d", t.boxH)
 	}
 	switch hw.Kind {
 	case "vaapi":
@@ -139,17 +177,31 @@ func hwInit(hw HW) []string {
 	return nil
 }
 
-func videoEncoder(hw HW) []string {
+// videoEncoder is the encoder and its rate control. Each keeps a constant
+// quality under t's ceiling (-maxrate, with a two-second buffer), so a
+// quiet scene costs less than the cap. VAAPI and QSV run at a constant
+// quality with no ceiling for Original, as before; a Quality preset
+// (capped) needs one, so they switch to VBR at its bitrate there.
+func videoEncoder(hw HW, t target, capped bool) []string {
+	maxrate, bufsize := rate(t.videoRate), rate(2*t.videoRate)
 	switch hw.Kind {
 	case "vaapi":
+		if capped {
+			return []string{"-c:v", "h264_vaapi", "-rc_mode", "VBR", "-b:v", maxrate, "-maxrate", maxrate, "-bufsize", bufsize,
+				"-profile:v", "high"}
+		}
 		return []string{"-c:v", "h264_vaapi", "-rc_mode", "CQP", "-qp", "23", "-profile:v", "high"}
 	case "qsv":
+		if capped {
+			return []string{"-c:v", "h264_qsv", "-preset", "veryfast", "-b:v", maxrate, "-maxrate", maxrate, "-bufsize", bufsize,
+				"-profile:v", "high"}
+		}
 		return []string{"-c:v", "h264_qsv", "-preset", "veryfast", "-global_quality", "23", "-profile:v", "high"}
 	case "nvenc":
 		return []string{"-c:v", "h264_nvenc", "-preset", "p4", "-rc", "vbr", "-cq", "23", "-b:v", "0",
-			"-maxrate", maxRate, "-bufsize", bufSize, "-profile:v", "high", "-forced-idr", "1"}
+			"-maxrate", maxrate, "-bufsize", bufsize, "-profile:v", "high", "-forced-idr", "1"}
 	}
-	return []string{"-c:v", "libx264", "-preset", x264Preset, "-crf", x264CRF, "-maxrate", maxRate, "-bufsize", bufSize,
+	return []string{"-c:v", "libx264", "-preset", x264Preset, "-crf", x264CRF, "-maxrate", maxrate, "-bufsize", bufsize,
 		"-profile:v", "high", "-sc_threshold", "0"}
 }
 

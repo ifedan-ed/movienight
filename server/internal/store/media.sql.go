@@ -352,6 +352,32 @@ func (q *Queries) MediaLibraryIDs(ctx context.Context) ([]int32, error) {
 	return items, nil
 }
 
+const mediaLibraryIDsOfKind = `-- name: MediaLibraryIDsOfKind :many
+SELECT id FROM media_libraries WHERE kind = $1 ORDER BY id
+`
+
+// MediaLibraryIDsOfKind is the libraries of one kind (movies or shows): a
+// file Radarr imported is scanned for in the film libraries only.
+func (q *Queries) MediaLibraryIDsOfKind(ctx context.Context, kind string) ([]int32, error) {
+	rows, err := q.db.Query(ctx, mediaLibraryIDsOfKind, kind)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int32
+	for rows.Next() {
+		var id int32
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const mediaLibraryScanned = `-- name: MediaLibraryScanned :exec
 UPDATE media_libraries SET
     scanned_at = CASE WHEN $1::text IS NULL THEN now() ELSE scanned_at END,

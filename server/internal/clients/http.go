@@ -1,5 +1,6 @@
 // Package clients talks to the services outside Movie Night: TMDB, Jellyfin,
-// Seerr, MDBList, Meilisearch and the AI model (through LiteLLM only).
+// Radarr, Sonarr, MDBList, Meilisearch and the AI model (through LiteLLM
+// only).
 //
 // What every client shares:
 //
@@ -9,8 +10,9 @@
 //     longer: Jellyfin's library pages 120 s, the AI 180 s, Meilisearch
 //     uploads 120 s; docs/limits.md). The Python shared one httpx client the
 //     same way.
-//   - A separate pool for the Jellyfin image proxy (Images), so a page of
-//     posters loading cannot use up the connections API calls need.
+//   - A separate pool for pictures (Images): the Jellyfin image proxy and
+//     TMDB's pictures for the picture store, so a page of posters loading
+//     cannot use up the connections API calls need.
 //   - Bodies are read up to a cap (maxBody), so a broken upstream cannot
 //     make one call hold unbounded memory.
 //   - Errors are returned, never swallowed into an empty answer. A "not
@@ -40,7 +42,7 @@ const DefaultTimeout = 25 * time.Second
 // and Meilisearch's document fetches, a few MB each.
 const maxBody = 64 << 20
 
-// maxImage caps one proxied Jellyfin image.
+// maxImage caps one picture (a proxied Jellyfin image, a TMDB picture).
 const maxImage = 15 << 20
 
 // Upstream is the shared client for API calls to outside services.
@@ -48,7 +50,7 @@ func Upstream() *http.Client {
 	return &http.Client{Transport: transport(40, 20)}
 }
 
-// Images is the separate client for the Jellyfin image proxy.
+// Images is the separate client for pictures (Jellyfin's, TMDB's).
 func Images() *http.Client {
 	return &http.Client{Transport: transport(16, 16)}
 }

@@ -1,0 +1,27 @@
+# The Android TV sign-in walkthrough again on an android-tv-e2e build made
+# earlier, without building (tv-signin.yml has the details). Start with
+#   echo '{"build_id":"<id>"}' | npx eas-cli@latest workflow:run .eas/workflows/tv-signin-rerun.yml --non-interactive
+name: tv-signin-rerun
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_id:
+        type: string
+        required: true
+        description: An android-tv-e2e build of the app
+
+jobs:
+  tv:
+    name: Sign-in walkthrough (Android TV 1080p)
+    type: maestro
+    environment: development
+    runs_on: linux-medium-nested-virtualization
+    params:
+      build_id: ${{ inputs.build_id }}
+      flow_path: ['.maestro/tv/signin.yaml']
+      android_system_image_package: 'system-images;android-34;android-tv;x86'
+      device_identifier: 'tv_1080p'
+    hooks:
+      after_maestro_tests:
+        - run: mkdir -p ~/.maestro/tests/shots && cp -f *.png .maestro/tv/*.png ~/.maestro/tests/shots/ 2>/dev/null || true

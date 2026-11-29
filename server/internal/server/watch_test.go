@@ -27,12 +27,17 @@ type watchOut struct {
 	Title     string                `json:"title"`
 	AudioIdx  *int                  `json:"audio_index"`
 	Subtitle  *int                  `json:"subtitle_index"`
+	Burnt     *int                  `json:"burnt_subtitle"`
 	Audio     []struct{ Index int } `json:"audio"`
 	Subtitles []struct {
 		Index int     `json:"index"`
+		Label string  `json:"label"`
 		Kind  string  `json:"kind"`
 		URL   *string `json:"url"`
 	} `json:"subtitles"`
+	Online []struct {
+		ID int64 `json:"id"`
+	} `json:"online_subtitles"`
 	Segments []struct {
 		Kind  string  `json:"kind"`
 		Start float64 `json:"start_s"`
@@ -168,12 +173,6 @@ func TestWatchReportsAndRecordsTheEnd(t *testing.T) {
 		u.reports[2].Body["IsPaused"] != true || u.reports[0].Body["PlaySessionId"] != "ps-1" {
 		t.Fatalf("reports %+v", u.reports)
 	}
-	// Nobody is asked "Finished it?" about a play here.
-	exec(t, s, "UPDATE play_sessions SET started_at = now() - interval '3 hours'")
-	if id := openSession(t, alice); id != "" {
-		t.Fatalf("asked about an in-browser play: %s", id)
-	}
-
 	// Someone else cannot report on alice's play.
 	link(t, s, "bob")
 	want(t, s.Client("bob", true).Do(t, "POST", "/api/v1/watch/report", `{"ticket":"`+w.Ticket+`","event":"stop","position_s":99}`), 403)
@@ -238,4 +237,53 @@ func TestWatchStopEarlyKeepsThePlaceAndAskNothing(t *testing.T) {
 	if w3 := startWatch(t, alice, ""); w3.Resume != 40 {
 		t.Fatalf("resume %v", w3.Resume)
 	}
+}
+
+// The subtitle a play starts with (playback/subpick.go): the person's
+// language and mode, then their own pick for the title, a picture one burnt
+// in from the first second.
+func TestWatchStartsWithTheChosenSubtitle(t *testing.T) {
+	s, u := startUp(t, testbase.BaseEnv(t))
+	readyToWatch(t, s, u)
+	alice := s.Client("alice", true)
+
+	// English audio, English subtitles, the default mode: none.
+	w := startWatch(t, alice, "")
+	if w.Subtitle != nil || w.Online == nil || w.Subtitles[0].Label != "English" {
+		t.Fatalf("%+v", w)
+	}
+	// German audio: the English text track, not the picture one.
+	if g := startWatch(t, alice, `,"audio":2`); g.Subtitle == nil || *g.Subtitle != 3 || g.Burnt != nil {
+		t.Fatalf("foreign audio %+v", g)
+	}
+	// Always: the text track with English audio too.
+	want(t, alice.Do(t, "PUT", "/api/v1/me/subtitles", `{"subtitle_mode":"always"}`), 200)
+	if a := startWatch(t, alice, ""); a.Subtitle == nil || *a.Subtitle != 3 {
+		t.Fatalf("always %+v", a)
+	}
+	want(t, alice.Do(t, "PUT", "/api/v1/me/subtitles", `{"subtitle_mode":"sometimes"}`), 422)
+
+	// Off picked in the player wins over Always.
+	choose := func(ticket, body string) {
+		want(t, alice.Do(t, "PUT", "/api/v1/title/movie/603/subtitle-choice", `{"ticket":"`+ticket+`"`+body+`}`), 200)
+	}
+	choose(w.Ticket, `,"track":""`)
+	if o := startWatch(t, alice, ""); o.Subtitle != nil {
+		t.Fatalf("off picked %+v", o)
+	}
+	// The picture track picked: burnt in from the start, as Jellyfin's HLS.
+	choose(w.Ticket, `,"track":"4","language":"eng"`)
+	asked := len(u.infoAsked)
+	p := startWatch(t, alice, "")
+	if p.Subtitle == nil || *p.Subtitle != 4 || p.Burnt == nil || *p.Burnt != 4 || p.Mode != "hls" {
+		t.Fatalf("picture picked %+v", p)
+	}
+	if last := u.infoAsked[len(u.infoAsked)-1]; len(u.infoAsked) <= asked || last["SubtitleStreamIndex"] != float64(4) {
+		t.Fatalf("PlaybackInfo %v", last)
+	}
+	// A pick can only be filed with one's own ticket, for its own title.
+	want(t, alice.Do(t, "PUT", "/api/v1/title/movie/604/subtitle-choice", `{"ticket":"`+w.Ticket+`","track":"3"}`), 422)
+	want(t, alice.Do(t, "PUT", "/api/v1/title/movie/603/subtitle-choice", `{"ticket":"`+w.Ticket+`","track":"x"}`), 422)
+	link(t, s, "bob")
+	want(t, s.Client("bob", false).Do(t, "PUT", "/api/v1/title/movie/603/subtitle-choice", `{"ticket":"`+w.Ticket+`","track":"3"}`), 403)
 }

@@ -6,10 +6,12 @@
 package server
 
 import (
+	"fmt"
 	"log/slog"
 
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -25,8 +27,13 @@ import (
 	"movienight/server/internal/devices"
 	"movienight/server/internal/errreports"
 	"movienight/server/internal/httpx"
+	"movienight/server/internal/images"
+	"movienight/server/internal/knowndevice"
+	"movienight/server/internal/lockout"
 	"movienight/server/internal/oidc"
 	"movienight/server/internal/passwords"
+	"movienight/server/internal/profiles"
+	"movienight/server/internal/push"
 	"movienight/server/internal/ratelimit"
 	"movienight/server/internal/rw"
 	"movienight/server/internal/rw/routes"
@@ -52,6 +59,8 @@ type App struct {
 	// Relays forward the clients' error reports; cmd/api waits for the
 	// ones under way on shutdown.
 	Relays *errreports.Relays
+	// Images is TMDB's pictures kept on this server (/img/).
+	Images *images.Store
 }
 
 // New builds the app on open connections.
@@ -63,11 +72,16 @@ func New(cfg *config.Config, pool *pgxpool.Pool, kv valkey.Client, log *slog.Log
 	q := store.New(pool)
 	cl := clients.NewSet(cfg, kv, log)
 	people := users.New(q, cfg)
-	devs := devices.New(pool, cfg, keys)
+	// One counter for every wrong password, PIN and TV code (internal/lockout).
+	tries := lockout.New(kv)
+	devs := devices.New(pool, cfg, keys, tries)
 	sess := sessions.New(q, cfg.SessionLifetime(), cfg.SecureCookies())
 	authn := auth.New(cfg, q, people, devs, sess)
-	pw := passwords.NewService(passwords.NewHasher(), people,
-		ratelimit.New(kv, "signin-fail", passwords.FailLimit, passwords.FailWindow), cfg.PasswordMinLength)
+	// One hasher for passwords and profile PINs: one bounded scrypt pool.
+	hasher := passwords.NewHasher()
+	pw := passwords.NewService(hasher, people, tries,
+		knowndevice.New(keys.KnownDeviceMAC, cfg.SecureCookies()),
+		ratelimit.New(kv, "signin-checks", cfg.SigninChecksPerMinute, time.Minute), cfg.PasswordMinLength)
 	callers := httpx.NewCallers(cfg.TrustedProxies)
 	relays, err := newRelays(cfg, callers, kv, log)
 	if err != nil {
@@ -88,13 +102,36 @@ func New(cfg *config.Config, pool *pgxpool.Pool, kv valkey.Client, log *slog.Log
 		return nil, err
 	}
 
+	// TMDB's pictures, served from this server's own store (/img/). The
+	// TMDB client is read at each fetch, so the tests can swap it.
+	pics := images.New(cfg.Images.Dir, cfg.Images.MaxBytes, func() images.Fetcher { return cl.TMDBImages }, log)
+	if err := pics.Prepare(); err != nil {
+		return nil, err
+	}
+
+	// Notifications to the iPhone app: the API itself sends one kind (a TV
+	// asking to sign in, at once); the worker sends the rest.
+	var notifier *push.Notifier
+	if cfg.Push.On() {
+		apns, err := push.NewAPNs(cfg.Push.KeyPEM, cfg.Push.KeyID, cfg.Push.TeamID, cfg.Push.Topic)
+		if err != nil {
+			return nil, fmt.Errorf("APNS_KEY_BASE64: %w", err)
+		}
+		notifier = push.NewNotifier(q, apns, kv, log)
+	}
+
 	mux := http.NewServeMux()
 	// Sign-in and the shared plumbing (package api), then every other route
 	// (internal/rw/...) on the same Huma API, so one description holds all.
-	a := api.New(mux, api.Deps{Config: cfg, Auth: authn, Devices: devs, Passwords: pw, Web: pages, Callers: callers, KV: kv, Log: log, Relays: relays})
+	a := api.New(mux, api.Deps{Config: cfg, Auth: authn, Devices: devs, Passwords: pw, Web: pages, Callers: callers, KV: kv, Log: log, Relays: relays, Push: notifier})
 	pages.Register(mux)
 	downloads.Register(mux)
+	pics.Register(mux)
 	rwDeps := rw.NewDeps(cfg, pool, kv, cl, keys, a, log)
+	rwDeps.Profiles = profiles.New(q, tries, hasher, sess, devs)
+	// What a kid's profile may not do or open, in front of every operation
+	// (the ones registered above in api.New too).
+	a.UseGuard(profiles.NewGuard(authn, rwDeps.Titles).Middleware)
 	if err := routes.RegisterAll(rwDeps); err != nil {
 		return nil, err
 	}
@@ -125,9 +162,9 @@ func New(cfg *config.Config, pool *pgxpool.Pool, kv valkey.Client, log *slog.Log
 		}
 		inner.ServeHTTP(w, r)
 	})
-	h := httpx.Handler(httpx.KeepRequest(authn.Middleware(routed)), log)
+	h := httpx.Handler(httpx.KeepRequest(authn.Middleware(routed)), httpx.CSP(cfg.Media.PublicOrigin()), log)
 
-	return &App{Handler: h, API: a, Auth: authn, Clients: cl, Users: people, Devices: devs, Passwords: pw, Keys: keys, RW: rwDeps, Relays: relays}, nil
+	return &App{Handler: h, API: a, Auth: authn, Clients: cl, Users: people, Devices: devs, Passwords: pw, Keys: keys, RW: rwDeps, Relays: relays, Images: pics}, nil
 }
 
 // newRelays builds the website's and the app's error-report relays; each is

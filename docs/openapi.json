@@ -60,6 +60,47 @@
     ],
     "type": "object"
    },
+   "AppPairPollOut": {
+    "additionalProperties": false,
+    "properties": {
+     "device_id": {
+      "format": "int32",
+      "type": "integer"
+     },
+     "status": {
+      "enum": [
+       "waiting",
+       "ok"
+      ],
+      "type": "string"
+     },
+     "token": {
+      "type": "string"
+     },
+     "user": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "status"
+    ],
+    "type": "object"
+   },
+   "AppPairStartIn": {
+    "additionalProperties": true,
+    "properties": {
+     "device": {
+      "default": "Movie Night on a TV",
+      "maxLength": 500,
+      "type": "string"
+     },
+     "user": {
+      "maxLength": 200,
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
    "AppTokenIn": {
     "additionalProperties": true,
     "properties": {
@@ -87,6 +128,10 @@
       "format": "int32",
       "type": "integer"
      },
+     "known_device": {
+      "description": "Keep it and send it with the next password sign-in",
+      "type": "string"
+     },
      "ok": {
       "default": true,
       "type": "boolean"
@@ -105,19 +150,93 @@
     ],
     "type": "object"
    },
-   "BackOut": {
+   "Approval": {
     "additionalProperties": false,
     "properties": {
-     "ask": {
-      "type": "boolean"
+     "card": {
+      "$ref": "#/components/schemas/Card"
      },
-     "session": {
-      "$ref": "#/components/schemas/PlaySessionOut"
+     "created_at": {
+      "type": "string"
+     },
+     "episodes": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/EpisodeMark"
+      },
+      "type": "array"
+     },
+     "id": {
+      "format": "int32",
+      "type": "integer"
+     },
+     "profile_id": {
+      "format": "int32",
+      "type": "integer"
+     },
+     "profile_name": {
+      "type": "string"
+     },
+     "seasons": {
+      "items": {
+       "format": "int64",
+       "type": "integer"
+      },
+      "type": "array"
      }
     },
     "required": [
-     "ask",
-     "session"
+     "id",
+     "profile_id",
+     "profile_name",
+     "seasons",
+     "created_at"
+    ],
+    "type": "object"
+   },
+   "ApprovalAnswerIn": {
+    "additionalProperties": true,
+    "properties": {
+     "approve": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "approve"
+    ],
+    "type": "object"
+   },
+   "ApprovalAnswerOut": {
+    "additionalProperties": false,
+    "properties": {
+     "already": {
+      "default": false,
+      "description": "Radarr or Sonarr wanted it already",
+      "type": "boolean"
+     },
+     "dry_run": {
+      "default": false,
+      "type": "boolean"
+     },
+     "ok": {
+      "default": true,
+      "type": "boolean"
+     }
+    },
+    "type": "object"
+   },
+   "ApprovalsOut": {
+    "additionalProperties": false,
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/Approval"
+      },
+      "type": "array"
+     }
+    },
+    "required": [
+     "items"
     ],
     "type": "object"
    },
@@ -172,6 +291,12 @@
       "type": "string"
      },
      "media_status": {
+      "enum": [
+       "pending",
+       "processing",
+       "partial",
+       "available"
+      ],
       "type": [
        "string",
        "null"
@@ -212,14 +337,34 @@
        "processing",
        "partial",
        "available",
-       "dry_run"
+       "dry_run",
+       "approval"
       ],
       "type": [
        "string",
        "null"
       ]
      },
+     "request_episodes": {
+      "items": {
+       "$ref": "#/components/schemas/EpisodeMark"
+      },
+      "type": "array"
+     },
+     "request_seasons": {
+      "items": {
+       "format": "int64",
+       "type": "integer"
+      },
+      "type": "array"
+     },
      "request_status": {
+      "enum": [
+       "requested",
+       "dry_run",
+       "declined",
+       "failed"
+      ],
       "type": [
        "string",
        "null"
@@ -465,26 +610,6 @@
     ],
     "type": "object"
    },
-   "CustomPlayerIn": {
-    "additionalProperties": true,
-    "properties": {
-     "name": {
-      "maxLength": 300,
-      "minLength": 1,
-      "type": "string"
-     },
-     "template": {
-      "maxLength": 5000,
-      "minLength": 4,
-      "type": "string"
-     }
-    },
-    "required": [
-     "name",
-     "template"
-    ],
-    "type": "object"
-   },
    "DeviceOut": {
     "additionalProperties": false,
     "properties": {
@@ -693,6 +818,18 @@
        "null"
       ]
      },
+     "request": {
+      "enum": [
+       "pending",
+       "processing",
+       "available",
+       "approval"
+      ],
+      "type": [
+       "string",
+       "null"
+      ]
+     },
      "runtime": {
       "format": "int64",
       "type": [
@@ -821,6 +958,37 @@
       ]
      }
     },
+    "type": "object"
+   },
+   "EpisodeRequest": {
+    "additionalProperties": false,
+    "properties": {
+     "episode": {
+      "format": "int64",
+      "type": "integer"
+     },
+     "request": {
+      "enum": [
+       "pending",
+       "processing",
+       "available",
+       "dry_run",
+       "approval"
+      ],
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "season": {
+      "format": "int64",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "season",
+     "episode"
+    ],
     "type": "object"
    },
    "EpisodesIn": {
@@ -988,23 +1156,6 @@
       ]
      }
     },
-    "type": "object"
-   },
-   "FinishIn": {
-    "additionalProperties": true,
-    "properties": {
-     "outcome": {
-      "enum": [
-       "watched",
-       "not_finished",
-       "dismissed"
-      ],
-      "type": "string"
-     }
-    },
-    "required": [
-     "outcome"
-    ],
     "type": "object"
    },
    "FolderProblem": {
@@ -2491,6 +2642,13 @@
      "limits": {
       "$ref": "#/components/schemas/TextLimits"
      },
+     "profile": {
+      "$ref": "#/components/schemas/Profile"
+     },
+     "profile_count": {
+      "format": "int64",
+      "type": "integer"
+     },
      "scrobble_token_set": {
       "type": "boolean"
      },
@@ -2521,7 +2679,9 @@
      "jellyfin",
      "features",
      "scrobble_token_set",
-     "time_zone_mode"
+     "time_zone_mode",
+     "profile",
+     "profile_count"
     ],
     "type": "object"
    },
@@ -2646,22 +2806,6 @@
     ],
     "type": "object"
    },
-   "OpenSessionOut": {
-    "properties": {
-     "session": {
-      "anyOf": [
-       {
-        "$ref": "#/components/schemas/PlaySessionOut"
-       },
-       {
-        "type": "null"
-       }
-      ]
-     }
-    },
-    "title": "OpenSessionOut",
-    "type": "object"
-   },
    "PageOut": {
     "additionalProperties": false,
     "properties": {
@@ -2718,13 +2862,21 @@
      "device": {
       "type": "string"
      },
+     "kind": {
+      "enum": [
+       "app",
+       "scrobble"
+      ],
+      "type": "string"
+     },
      "ok": {
       "default": true,
       "type": "boolean"
      }
     },
     "required": [
-     "device"
+     "device",
+     "kind"
     ],
     "type": "object"
    },
@@ -2839,6 +2991,11 @@
       "default": "Movie Night app",
       "description": "Shown in Profile, Signed-in devices",
       "maxLength": 500,
+      "type": "string"
+     },
+     "known_device": {
+      "description": "The known_device a past password sign-in returned",
+      "maxLength": 512,
       "type": "string"
      },
      "password": {
@@ -2967,69 +3124,11 @@
     ],
     "type": "object"
    },
-   "PlayIn": {
-    "additionalProperties": true,
-    "properties": {
-     "episode": {
-      "format": "int64",
-      "maximum": 2147483647,
-      "minimum": 0,
-      "type": [
-       "integer",
-       "null"
-      ]
-     },
-     "player": {
-      "pattern": "^[a-z0-9_]{1,40}$",
-      "type": "string"
-     },
-     "return_to": {
-      "default": "web",
-      "enum": [
-       "web",
-       "app"
-      ],
-      "type": "string"
-     },
-     "season": {
-      "format": "int64",
-      "maximum": 2147483647,
-      "minimum": 0,
-      "type": [
-       "integer",
-       "null"
-      ]
-     },
-     "subtitle": {
-      "format": "int64",
-      "maximum": 2147483647,
-      "minimum": 0,
-      "type": [
-       "integer",
-       "null"
-      ]
-     }
-    },
-    "required": [
-     "player"
-    ],
-    "type": "object"
-   },
    "PlayInfo": {
     "additionalProperties": false,
     "properties": {
      "available": {
       "type": "boolean"
-     },
-     "chosen_subtitle": {
-      "format": "int64",
-      "type": [
-       "integer",
-       "null"
-      ]
-     },
-     "default_player": {
-      "type": "string"
      },
      "episode": {
       "format": "int64",
@@ -3039,32 +3138,19 @@
       ]
      },
      "in_jellyfin": {
-      "description": "Jellyfin has it: the outside players can play it",
+      "description": "always false (app builds before 2026-11-28 then open their own player)",
       "type": "boolean"
      },
      "in_library": {
-      "description": "Movie Night's own library has it: Play here plays that copy",
-      "type": "boolean"
-     },
-     "jellyfin_item_id": {
-      "type": [
-       "string",
-       "null"
-      ]
-     },
-     "linked": {
+      "description": "Movie Night's own library has it (the player plays that copy); otherwise Jellyfin's is played",
       "type": "boolean"
      },
      "players": {
+      "description": "always empty (app builds before 2026-11-28 read it)",
       "items": {
-       "$ref": "#/components/schemas/Player"
+       "type": "string"
       },
       "type": "array"
-     },
-     "resume_seconds": {
-      "default": 0,
-      "format": "int64",
-      "type": "integer"
      },
      "season": {
       "format": "int64",
@@ -3073,26 +3159,14 @@
        "null"
       ]
      },
-     "subtitle_language": {
-      "type": [
-       "string",
-       "null"
-      ]
-     },
      "subtitles": {
-      "default": [],
+      "description": "always empty (app builds before 2026-11-28 read it)",
       "items": {
-       "$ref": "#/components/schemas/SubtitleTrack"
+       "type": "string"
       },
       "type": "array"
      },
      "title": {
-      "type": [
-       "string",
-       "null"
-      ]
-     },
-     "web_url": {
       "type": [
        "string",
        "null"
@@ -3101,195 +3175,9 @@
     },
     "required": [
      "available",
-     "linked",
+     "in_jellyfin",
      "players",
-     "default_player"
-    ],
-    "type": "object"
-   },
-   "PlayOut": {
-    "additionalProperties": false,
-    "properties": {
-     "session_id": {
-      "type": "string"
-     },
-     "url": {
-      "type": "string"
-     },
-     "web_url": {
-      "type": [
-       "string",
-       "null"
-      ]
-     }
-    },
-    "required": [
-     "session_id",
-     "url"
-    ],
-    "type": "object"
-   },
-   "PlaySessionOut": {
-    "additionalProperties": false,
-    "properties": {
-     "episode": {
-      "format": "int32",
-      "type": [
-       "integer",
-       "null"
-      ]
-     },
-     "id": {
-      "type": "string"
-     },
-     "key": {
-      "type": [
-       "string",
-       "null"
-      ]
-     },
-     "media_type": {
-      "type": "string"
-     },
-     "player": {
-      "type": "string"
-     },
-     "poster": {
-      "type": [
-       "string",
-       "null"
-      ]
-     },
-     "season": {
-      "format": "int32",
-      "type": [
-       "integer",
-       "null"
-      ]
-     },
-     "started_at": {
-      "type": "string"
-     },
-     "title": {
-      "type": "string"
-     },
-     "tmdb_id": {
-      "format": "int32",
-      "type": [
-       "integer",
-       "null"
-      ]
-     }
-    },
-    "required": [
-     "id",
-     "media_type",
-     "title",
-     "player",
-     "started_at"
-    ],
-    "type": "object"
-   },
-   "Player": {
-    "additionalProperties": false,
-    "properties": {
-     "builtin": {
-      "type": "boolean"
-     },
-     "enabled": {
-      "default": true,
-      "type": "boolean"
-     },
-     "id": {
-      "type": "string"
-     },
-     "name": {
-      "type": "string"
-     },
-     "template": {
-      "type": [
-       "string",
-       "null"
-      ]
-     }
-    },
-    "required": [
-     "id",
-     "name",
-     "builtin"
-    ],
-    "type": "object"
-   },
-   "PlayerSettingsIn": {
-    "additionalProperties": true,
-    "properties": {
-     "ask_finished": {
-      "type": [
-       "boolean",
-       "null"
-      ]
-     },
-     "custom": {
-      "default": [],
-      "items": {
-       "$ref": "#/components/schemas/CustomPlayerIn"
-      },
-      "maxItems": 20,
-      "type": "array"
-     },
-     "default_player": {
-      "pattern": "^[a-z0-9_]{1,40}$",
-      "type": [
-       "string",
-       "null"
-      ]
-     },
-     "enabled": {
-      "items": {
-       "type": "string"
-      },
-      "maxItems": 30,
-      "type": [
-       "array",
-       "null"
-      ]
-     },
-     "subtitle_language": {
-      "maxLength": 3,
-      "type": [
-       "string",
-       "null"
-      ]
-     }
-    },
-    "type": "object"
-   },
-   "PlayerSettingsOut": {
-    "additionalProperties": false,
-    "properties": {
-     "ask_finished": {
-      "default": true,
-      "type": "boolean"
-     },
-     "default_player": {
-      "type": "string"
-     },
-     "players": {
-      "items": {
-       "$ref": "#/components/schemas/Player"
-      },
-      "type": "array"
-     },
-     "subtitle_language": {
-      "type": [
-       "string",
-       "null"
-      ]
-     }
-    },
-    "required": [
-     "players",
-     "default_player"
+     "subtitles"
     ],
     "type": "object"
    },
@@ -3353,6 +3241,199 @@
      "id",
      "title",
      "items"
+    ],
+    "type": "object"
+   },
+   "Profile": {
+    "additionalProperties": false,
+    "properties": {
+     "active": {
+      "description": "The profile this sign-in is on",
+      "type": "boolean"
+     },
+     "avatar": {
+      "description": "One of ProfilesOut.avatars; \"\" draws the name's first letter",
+      "type": "string"
+     },
+     "colour": {
+      "description": "One of ProfilesOut.colours",
+      "type": "string"
+     },
+     "id": {
+      "format": "int32",
+      "type": "integer"
+     },
+     "kid": {
+      "type": "boolean"
+     },
+     "max_age": {
+      "format": "int64",
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "name": {
+      "type": "string"
+     },
+     "owner": {
+      "description": "The account's own profile (cannot be deleted or made a kid's)",
+      "type": "boolean"
+     },
+     "pin": {
+      "description": "Switching to it asks for its 4-digit PIN",
+      "type": "boolean"
+     },
+     "requests": {
+      "description": "A kid's requests: off, or each waits for a parent",
+      "enum": [
+       "off",
+       "approval"
+      ],
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "avatar",
+     "colour",
+     "kid",
+     "requests",
+     "pin",
+     "owner",
+     "active"
+    ],
+    "type": "object"
+   },
+   "ProfileIn": {
+    "additionalProperties": true,
+    "properties": {
+     "avatar": {
+      "maxLength": 16,
+      "type": "string"
+     },
+     "colour": {
+      "maxLength": 16,
+      "type": "string"
+     },
+     "kid": {
+      "default": false,
+      "type": "boolean"
+     },
+     "max_age": {
+      "description": "A kid's only: one of age_limits",
+      "format": "int64",
+      "maximum": 18,
+      "minimum": 0,
+      "type": "integer"
+     },
+     "name": {
+      "maxLength": 40,
+      "minLength": 1,
+      "type": "string"
+     },
+     "requests": {
+      "default": "off",
+      "description": "A kid's only",
+      "enum": [
+       "off",
+       "approval"
+      ],
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "colour"
+    ],
+    "type": "object"
+   },
+   "ProfilePINIn": {
+    "additionalProperties": true,
+    "properties": {
+     "pin": {
+      "description": "4 digits",
+      "pattern": "^[0-9]{4}$",
+      "type": "string"
+     }
+    },
+    "required": [
+     "pin"
+    ],
+    "type": "object"
+   },
+   "ProfileSelectIn": {
+    "additionalProperties": true,
+    "properties": {
+     "pin": {
+      "maxLength": 4,
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "ProfileSelectOut": {
+    "additionalProperties": false,
+    "properties": {
+     "ok": {
+      "default": true,
+      "type": "boolean"
+     },
+     "profile": {
+      "$ref": "#/components/schemas/Profile"
+     }
+    },
+    "required": [
+     "profile"
+    ],
+    "type": "object"
+   },
+   "ProfilesOut": {
+    "additionalProperties": false,
+    "properties": {
+     "active": {
+      "format": "int32",
+      "type": "integer"
+     },
+     "age_limits": {
+      "description": "The ages a kid's max_age can be",
+      "items": {
+       "format": "int64",
+       "type": "integer"
+      },
+      "type": "array"
+     },
+     "avatars": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "can_manage": {
+      "description": "False on a kid's profile: add, change and delete are refused",
+      "type": "boolean"
+     },
+     "colours": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/Profile"
+      },
+      "type": "array"
+     }
+    },
+    "required": [
+     "items",
+     "active",
+     "can_manage",
+     "avatars",
+     "colours",
+     "age_limits"
     ],
     "type": "object"
    },
@@ -3443,6 +3524,53 @@
     },
     "required": [
      "providers"
+    ],
+    "type": "object"
+   },
+   "PushIn": {
+    "additionalProperties": true,
+    "properties": {
+     "platform": {
+      "enum": [
+       "ios"
+      ],
+      "type": "string"
+     },
+     "sandbox": {
+      "type": "boolean"
+     },
+     "token": {
+      "pattern": "^[0-9a-f]{64,200}$",
+      "type": "string"
+     }
+    },
+    "required": [
+     "token",
+     "platform"
+    ],
+    "type": "object"
+   },
+   "PushPrefs": {
+    "additionalProperties": true,
+    "properties": {
+     "asked": {
+      "type": "boolean"
+     },
+     "episodes": {
+      "type": "boolean"
+     },
+     "ready": {
+      "type": "boolean"
+     },
+     "tv": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "ready",
+     "asked",
+     "episodes",
+     "tv"
     ],
     "type": "object"
    },
@@ -3663,6 +3791,16 @@
    "RequestIn": {
     "additionalProperties": true,
     "properties": {
+     "episodes": {
+      "items": {
+       "$ref": "#/components/schemas/EpisodeMark"
+      },
+      "maxItems": 1000,
+      "type": [
+       "array",
+       "null"
+      ]
+     },
      "seasons": {
       "items": {
        "format": "int64",
@@ -3682,6 +3820,12 @@
     "properties": {
      "already": {
       "type": "boolean"
+     },
+     "episodes": {
+      "items": {
+       "$ref": "#/components/schemas/EpisodeRequest"
+      },
+      "type": "array"
      },
      "ok": {
       "default": true,
@@ -4112,6 +4256,10 @@
       },
       "type": "array"
      },
+     "people_first": {
+      "default": false,
+      "type": "boolean"
+     },
      "tmdb": {
       "items": {
        "$ref": "#/components/schemas/Card"
@@ -4183,6 +4331,10 @@
        "string",
        "null"
       ]
+     },
+     "can_request": {
+      "default": false,
+      "type": "boolean"
      },
      "episodes": {
       "items": {
@@ -4472,6 +4624,37 @@
     ],
     "type": "object"
    },
+   "SubtitleChoiceIn": {
+    "additionalProperties": true,
+    "properties": {
+     "forced": {
+      "type": "boolean"
+     },
+     "hearing_impaired": {
+      "type": "boolean"
+     },
+     "language": {
+      "maxLength": 10,
+      "type": "string"
+     },
+     "ticket": {
+      "description": "the play's stream ticket: which file it was picked on",
+      "maxLength": 2000,
+      "minLength": 1,
+      "type": "string"
+     },
+     "track": {
+      "description": "the file's stream index, o<id> for a stored online subtitle, empty for Off",
+      "pattern": "^([0-9]{1,6}|o[0-9]{1,18})?$",
+      "type": "string"
+     }
+    },
+    "required": [
+     "ticket",
+     "track"
+    ],
+    "type": "object"
+   },
    "SubtitleDelayIn": {
     "additionalProperties": true,
     "properties": {
@@ -4508,7 +4691,7 @@
     "additionalProperties": false,
     "properties": {
      "default": {
-      "description": "the person's subtitle language (Profile → Players), else en",
+      "description": "the person's subtitle language (Profile → Subtitles), else en",
       "type": "string"
      },
      "enabled": {
@@ -4527,6 +4710,53 @@
      "default",
      "languages"
     ],
+    "type": "object"
+   },
+   "SubtitlePrefs": {
+    "additionalProperties": false,
+    "properties": {
+     "subtitle_language": {
+      "description": "ISO 639-2 (eng, ger...); empty for none",
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "subtitle_mode": {
+      "default": "foreign",
+      "description": "when a play starts with subtitles in subtitle_language: off; foreign (forced ones always, the full track when the audio is in another language); always",
+      "enum": [
+       "off",
+       "foreign",
+       "always"
+      ],
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "SubtitlePrefsIn": {
+    "additionalProperties": true,
+    "properties": {
+     "subtitle_language": {
+      "maxLength": 3,
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "subtitle_mode": {
+      "enum": [
+       "off",
+       "foreign",
+       "always"
+      ],
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
     "type": "object"
    },
    "SubtitleResult": {
@@ -4614,41 +4844,6 @@
      "results",
      "hidden",
      "notes"
-    ],
-    "type": "object"
-   },
-   "SubtitleTrack": {
-    "additionalProperties": false,
-    "properties": {
-     "default": {
-      "type": "boolean"
-     },
-     "external": {
-      "type": "boolean"
-     },
-     "index": {
-      "format": "int64",
-      "type": "integer"
-     },
-     "label": {
-      "type": "string"
-     },
-     "language": {
-      "type": [
-       "string",
-       "null"
-      ]
-     },
-     "text": {
-      "type": "boolean"
-     }
-    },
-    "required": [
-     "index",
-     "label",
-     "external",
-     "text",
-     "default"
     ],
     "type": "object"
    },
@@ -5086,7 +5281,8 @@
        "processing",
        "partial",
        "available",
-       "dry_run"
+       "dry_run",
+       "approval"
       ],
       "type": [
        "string",
@@ -5173,11 +5369,20 @@
    "UpNextItem": {
     "additionalProperties": false,
     "properties": {
+     "air_date": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
      "backdrop": {
       "type": [
        "string",
        "null"
       ]
+     },
+     "download": {
+      "$ref": "#/components/schemas/Progress"
      },
      "episode": {
       "format": "int64",
@@ -5214,6 +5419,14 @@
        "null"
       ]
      },
+     "new": {
+      "default": false,
+      "type": "boolean"
+     },
+     "playable": {
+      "default": true,
+      "type": "boolean"
+     },
      "poster": {
       "type": [
        "string",
@@ -5224,6 +5437,17 @@
       "default": 0,
       "format": "int64",
       "type": "integer"
+     },
+     "request": {
+      "enum": [
+       "pending",
+       "processing",
+       "available"
+      ],
+      "type": [
+       "string",
+       "null"
+      ]
      },
      "runtime_min": {
       "format": "int64",
@@ -5240,6 +5464,12 @@
       ]
      },
      "series_item": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "still": {
       "type": [
        "string",
        "null"
@@ -5371,19 +5601,22 @@
         "ac3",
         "eac3",
         "vorbis",
-        "alac"
+        "alac",
+        "dts",
+        "truehd"
        ],
        "type": "string"
       },
-      "maxItems": 10,
+      "maxItems": 12,
       "type": "array"
      },
      "direct_containers": {
-      "description": "containers the video element plays as a file",
+      "description": "containers the player plays as a file (mkv: the phone app's mpv)",
       "items": {
        "enum": [
         "mp4",
-        "webm"
+        "webm",
+        "mkv"
        ],
        "type": "string"
       },
@@ -5414,11 +5647,13 @@
         "ac3",
         "eac3",
         "vorbis",
-        "alac"
+        "alac",
+        "dts",
+        "truehd"
        ],
        "type": "string"
       },
-      "maxItems": 10,
+      "maxItems": 12,
       "type": "array"
      },
      "hls_video": {
@@ -5494,6 +5729,18 @@
       "minimum": 0,
       "type": [
        "integer",
+       "null"
+      ]
+     },
+     "quality": {
+      "description": "a Quality preset the server shrinks the stream to (watch answer's qualities); left out plays the file at its own quality",
+      "enum": [
+       "1080p",
+       "720p",
+       "480p"
+      ],
+      "type": [
+       "string",
        "null"
       ]
      },
@@ -5612,8 +5859,30 @@
       "$ref": "#/components/schemas/WatchNext",
       "description": "the episode after this one; left out at the end"
      },
+     "online_subtitles": {
+      "description": "subtitles found online for this file, the household's",
+      "items": {
+       "$ref": "#/components/schemas/OnlineSubtitle"
+      },
+      "type": "array"
+     },
      "play_id": {
       "type": "string"
+     },
+     "qualities": {
+      "description": "the Quality presets that shrink this file, largest first; empty for a small file",
+      "items": {
+       "$ref": "#/components/schemas/WatchQuality"
+      },
+      "type": "array"
+     },
+     "quality": {
+      "description": "the preset this stream is shrunk to; empty: the file's own quality (also when the asked preset would not shrink it)",
+      "type": "string"
+     },
+     "quality_busy": {
+      "description": "a preset was asked for, every transcode slot was taken, and the film plays at its own quality instead",
+      "type": "boolean"
      },
      "resume_s": {
       "description": "where the person left off; 0 from the start",
@@ -5642,12 +5911,24 @@
       "type": "string"
      },
      "subtitle_index": {
-      "description": "the subtitle to show at the start",
+      "description": "the file's subtitle to start with: the one picked for this title before, else the person's language and subtitle mode; on a restart, the burnt-in one",
       "format": "int64",
       "type": [
        "integer",
        "null"
       ]
+     },
+     "subtitle_online_id": {
+      "description": "the stored online subtitle to start with instead (online_subtitles)",
+      "format": "int64",
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "subtitle_search": {
+      "description": "Search online can find more (a subtitle source is set up)",
+      "type": "boolean"
      },
      "subtitles": {
       "items": {
@@ -5668,6 +5949,10 @@
      },
      "url": {
       "type": "string"
+     },
+     "year": {
+      "format": "int64",
+      "type": "integer"
      }
     },
     "required": [
@@ -5685,9 +5970,43 @@
      "backdrop",
      "audio",
      "subtitles",
+     "online_subtitles",
+     "subtitle_search",
      "chapters",
      "segments",
-     "fonts"
+     "fonts",
+     "qualities",
+     "quality"
+    ],
+    "type": "object"
+   },
+   "WatchQuality": {
+    "additionalProperties": false,
+    "properties": {
+     "bitrate": {
+      "description": "the whole stream's ceiling, bits per second",
+      "format": "int64",
+      "type": "integer"
+     },
+     "height": {
+      "format": "int64",
+      "type": "integer"
+     },
+     "id": {
+      "description": "what the watch request's quality takes",
+      "type": "string"
+     },
+     "width": {
+      "description": "the picture fits in width x height",
+      "format": "int64",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "id",
+     "width",
+     "height",
+     "bitrate"
     ],
     "type": "object"
    },
@@ -5818,6 +6137,10 @@
      "forced": {
       "type": "boolean"
      },
+     "hearing_impaired": {
+      "description": "subtitles: for the hard of hearing (SDH)",
+      "type": "boolean"
+     },
      "index": {
       "format": "int64",
       "type": "integer"
@@ -5915,6 +6238,122 @@
  },
  "openapi": "3.1.0",
  "paths": {
+  "/api/v1/app/pair": {
+   "post": {
+    "description": "A TV app asks for a sign-in code (no sign-in needed). It shows `code` and polls\n/api/v1/app/pair/poll with `poll` every `interval` seconds; the code runs out after\n`expires_in` seconds and is used once.",
+    "operationId": "app_pair_start_api_v1_app_pair_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AppPairStartIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PairStartOut"
+        }
+       }
+      },
+      "description": "OK"
+     },
+     "default": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "Error"
+     }
+    },
+    "summary": "App Pair Start",
+    "tags": [
+     "app"
+    ]
+   }
+  },
+  "/api/v1/app/pair/poll": {
+   "post": {
+    "description": "`waiting` until someone enters the code, then `ok` with the device token, once.\n410 when the code ran out or was collected.",
+    "operationId": "app_pair_poll_api_v1_app_pair_poll_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PairPollIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AppPairPollOut"
+        }
+       }
+      },
+      "description": "OK"
+     },
+     "default": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "Error"
+     }
+    },
+    "summary": "App Pair Poll",
+    "tags": [
+     "app"
+    ]
+   }
+  },
+  "/api/v1/app/sign-out": {
+   "post": {
+    "description": "Signs out the device token this call is made with (any profile, kids' too). 400 for a\nbrowser's sign-in, which signs out at /signout.",
+    "operationId": "app_sign_out_api_v1_app_sign_out_post",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Ok"
+        }
+       }
+      },
+      "description": "OK"
+     },
+     "default": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "Error"
+     }
+    },
+    "summary": "App Sign Out",
+    "tags": [
+     "app"
+    ]
+   }
+  },
   "/api/v1/app/token": {
    "post": {
     "description": "Swap the one-time code from /app/connect for this device's token.",
@@ -5954,6 +6393,92 @@
     "summary": "App Token",
     "tags": [
      "app"
+    ]
+   }
+  },
+  "/api/v1/approvals": {
+   "get": {
+    "description": "Kids' requests waiting for a parent (not from a kid's profile).",
+    "operationId": "approvals_api_v1_approvals_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ApprovalsOut"
+        }
+       }
+      },
+      "description": "OK"
+     },
+     "default": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "Error"
+     }
+    },
+    "summary": "Approvals",
+    "tags": [
+     "profiles"
+    ]
+   }
+  },
+  "/api/v1/approvals/{approval_id}": {
+   "post": {
+    "description": "Approve (the request goes to Radarr or Sonarr, kept as the kid's and approved by you) or\ndecline a kid's request.",
+    "operationId": "approval_answer_api_v1_approvals__approval_id__post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "approval_id",
+      "required": true,
+      "schema": {
+       "exclusiveMinimum": 0,
+       "format": "int32",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ApprovalAnswerIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ApprovalAnswerOut"
+        }
+       }
+      },
+      "description": "OK"
+     },
+     "default": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "Error"
+     }
+    },
+    "summary": "Answer Approval",
+    "tags": [
+     "profiles"
     ]
    }
   },
@@ -6041,7 +6566,7 @@
   },
   "/api/v1/auth/password": {
    "post": {
-    "description": "The phone app's username and password sign-in (PASSWORD_SIGNIN): the same device token\nas /app/token. 404 when password sign-in is off, 401 for a wrong pair, 429 after five wrong\npasswords for one username from one address (for 15 minutes; the sign-in page counts too).",
+    "description": "The phone app's username and password sign-in (PASSWORD_SIGNIN): the same device token\nas /app/token, and a `known_device` card to send with the next one. 404 when password sign-in\nis off, 401 for a wrong pair, 429 \"Too many tries. Wait N minutes.\" once the account's wrong\npasswords earn a wait (counted per account, the sign-in page's too; a phone sending its card\nhas its own gentler count), or past the per-network ceiling.",
     "operationId": "password_sign_in_api_v1_auth_password_post",
     "requestBody": {
      "content": {
@@ -7877,7 +8402,7 @@
   },
   "/api/v1/me/devices/pair": {
    "post": {
-    "description": "Confirm the code Kodi (or another TV app) shows: it can then report\nwhat you watch, and nothing else.",
+    "description": "Confirm the code a TV shows. A Kodi's (`kind` scrobble) can then report what you\nwatch, and nothing else; the Movie Night TV app's (`kind` app) is signed in to your account,\non the profile you are on, as a phone is.",
     "operationId": "pair_device_api_v1_me_devices_pair_post",
     "requestBody": {
      "content": {
@@ -8370,15 +8895,16 @@
     ]
    }
   },
-  "/api/v1/me/players": {
-   "get": {
-    "operationId": "get_players_api_v1_me_players_get",
+  "/api/v1/me/push": {
+   "delete": {
+    "description": "Stop notifications to this phone.",
+    "operationId": "drop_push_api_v1_me_push_delete",
     "responses": {
      "200": {
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/PlayerSettingsOut"
+         "$ref": "#/components/schemas/Ok"
         }
        }
       },
@@ -8395,18 +8921,19 @@
       "description": "Error"
      }
     },
-    "summary": "Get Players",
+    "summary": "Drop Push",
     "tags": [
-     "account"
+     "app"
     ]
    },
    "put": {
-    "operationId": "put_players_api_v1_me_players_put",
+    "description": "Keep this phone's APNs token: it is then told when a request arrives, and, on a\ngrown-up's profile, when a kid asks for a title. Follows the profile the phone is on.",
+    "operationId": "set_push_api_v1_me_push_put",
     "requestBody": {
      "content": {
       "application/json": {
        "schema": {
-        "$ref": "#/components/schemas/PlayerSettingsIn"
+        "$ref": "#/components/schemas/PushIn"
        }
       }
      },
@@ -8417,7 +8944,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/PlayerSettingsOut"
+         "$ref": "#/components/schemas/Ok"
         }
        }
       },
@@ -8434,9 +8961,81 @@
       "description": "Error"
      }
     },
-    "summary": "Put Players",
+    "summary": "Set Push",
     "tags": [
-     "account"
+     "app"
+    ]
+   }
+  },
+  "/api/v1/me/push/settings": {
+   "get": {
+    "description": "Which kinds of notification the profile in use wants (all, until changed).",
+    "operationId": "get_push_prefs_api_v1_me_push_settings_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PushPrefs"
+        }
+       }
+      },
+      "description": "OK"
+     },
+     "default": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "Error"
+     }
+    },
+    "summary": "Get Push Settings",
+    "tags": [
+     "app"
+    ]
+   },
+   "put": {
+    "description": "Switch kinds of notification on or off for the profile in use.",
+    "operationId": "put_push_prefs_api_v1_me_push_settings_put",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PushPrefs"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PushPrefs"
+        }
+       }
+      },
+      "description": "OK"
+     },
+     "default": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "Error"
+     }
+    },
+    "summary": "Put Push Settings",
+    "tags": [
+     "app"
     ]
    }
   },
@@ -8496,6 +9095,77 @@
      }
     },
     "summary": "New Scrobble Token",
+    "tags": [
+     "account"
+    ]
+   }
+  },
+  "/api/v1/me/subtitles": {
+   "get": {
+    "description": "The person's subtitle language and when subtitles show by themselves.",
+    "operationId": "get_subtitles_api_v1_me_subtitles_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SubtitlePrefs"
+        }
+       }
+      },
+      "description": "OK"
+     },
+     "default": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "Error"
+     }
+    },
+    "summary": "Get Subtitle Settings",
+    "tags": [
+     "account"
+    ]
+   },
+   "put": {
+    "operationId": "put_subtitles_api_v1_me_subtitles_put",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SubtitlePrefsIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SubtitlePrefs"
+        }
+       }
+      },
+      "description": "OK"
+     },
+     "default": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "Error"
+     }
+    },
+    "summary": "Put Subtitle Settings",
     "tags": [
      "account"
     ]
@@ -8629,16 +9299,16 @@
     ]
    }
   },
-  "/api/v1/play/open": {
+  "/api/v1/profiles": {
    "get": {
-    "description": "Back in Movie Night: the Play to ask \"Finished it?\" about now, if any.",
-    "operationId": "open_session_api_v1_play_open_get",
+    "description": "The account's profiles, its own first, for the \"Who's watching?\" picker and the manage page,\nwith the avatars, colours and kids' age limits a profile can take.",
+    "operationId": "profiles_api_v1_profiles_get",
     "responses": {
      "200": {
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/OpenSessionOut"
+         "$ref": "#/components/schemas/ProfilesOut"
         }
        }
       },
@@ -8655,23 +9325,65 @@
       "description": "Error"
      }
     },
-    "summary": "Open Session",
+    "summary": "Profiles",
     "tags": [
-     "play"
+     "profiles"
+    ]
+   },
+   "post": {
+    "description": "Add a profile to the account (not from a kid's profile).",
+    "operationId": "profile_create_api_v1_profiles_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ProfileIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Profile"
+        }
+       }
+      },
+      "description": "Created"
+     },
+     "default": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "Error"
+     }
+    },
+    "summary": "Create Profile",
+    "tags": [
+     "profiles"
     ]
    }
   },
-  "/api/v1/play/{session_id}": {
-   "get": {
-    "operationId": "get_session_api_v1_play__session_id__get",
+  "/api/v1/profiles/{profile_id}": {
+   "delete": {
+    "description": "Delete a profile with everything it did, and sign out the devices on it. Not the account's own\nprofile, nor the one in use.",
+    "operationId": "profile_delete_api_v1_profiles__profile_id__delete",
     "parameters": [
      {
       "in": "path",
-      "name": "session_id",
+      "name": "profile_id",
       "required": true,
       "schema": {
-       "pattern": "^[A-Za-z0-9_\\-]{16,40}$",
-       "type": "string"
+       "exclusiveMinimum": 0,
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -8680,7 +9392,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/PlaySessionOut"
+         "$ref": "#/components/schemas/Ok"
         }
        }
       },
@@ -8697,66 +9409,23 @@
       "description": "Error"
      }
     },
-    "summary": "Get Session",
+    "summary": "Delete Profile",
     "tags": [
-     "play"
+     "profiles"
     ]
-   }
-  },
-  "/api/v1/play/{session_id}/back": {
-   "post": {
-    "description": "The player sent the person back from this Play: whether to ask now.",
-    "operationId": "back_api_v1_play__session_id__back_post",
+   },
+   "patch": {
+    "description": "Rename, change the look, or make it a kid's (not from a kid's profile).",
+    "operationId": "profile_update_api_v1_profiles__profile_id__patch",
     "parameters": [
      {
       "in": "path",
-      "name": "session_id",
+      "name": "profile_id",
       "required": true,
       "schema": {
-       "pattern": "^[A-Za-z0-9_\\-]{16,40}$",
-       "type": "string"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/BackOut"
-        }
-       }
-      },
-      "description": "OK"
-     },
-     "default": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/Error"
-        }
-       }
-      },
-      "description": "Error"
-     }
-    },
-    "summary": "Back",
-    "tags": [
-     "play"
-    ]
-   }
-  },
-  "/api/v1/play/{session_id}/finish": {
-   "post": {
-    "operationId": "finish_api_v1_play__session_id__finish_post",
-    "parameters": [
-     {
-      "in": "path",
-      "name": "session_id",
-      "required": true,
-      "schema": {
-       "pattern": "^[A-Za-z0-9_\\-]{16,40}$",
-       "type": "string"
+       "exclusiveMinimum": 0,
+       "format": "int32",
+       "type": "integer"
       }
      }
     ],
@@ -8764,7 +9433,101 @@
      "content": {
       "application/json": {
        "schema": {
-        "$ref": "#/components/schemas/FinishIn"
+        "$ref": "#/components/schemas/ProfileIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Profile"
+        }
+       }
+      },
+      "description": "OK"
+     },
+     "default": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "Error"
+     }
+    },
+    "summary": "Update Profile",
+    "tags": [
+     "profiles"
+    ]
+   }
+  },
+  "/api/v1/profiles/{profile_id}/pin": {
+   "delete": {
+    "operationId": "profile_pin_api_v1_profiles__profile_id__pin_delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "profile_id",
+      "required": true,
+      "schema": {
+       "exclusiveMinimum": 0,
+       "format": "int32",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Ok"
+        }
+       }
+      },
+      "description": "OK"
+     },
+     "default": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "Error"
+     }
+    },
+    "summary": "Clear Profile Pin",
+    "tags": [
+     "profiles"
+    ]
+   },
+   "put": {
+    "operationId": "profile_pin_api_v1_profiles__profile_id__pin_put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "profile_id",
+      "required": true,
+      "schema": {
+       "exclusiveMinimum": 0,
+       "format": "int32",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ProfilePINIn"
        }
       }
      },
@@ -8792,9 +9555,63 @@
       "description": "Error"
      }
     },
-    "summary": "Finish",
+    "summary": "Set Profile Pin",
     "tags": [
-     "play"
+     "profiles"
+    ]
+   }
+  },
+  "/api/v1/profiles/{profile_id}/select": {
+   "post": {
+    "description": "Put this browser or device on a profile: every later request runs as it. A profile with a PIN\nneeds it (403 when wrong, 429 after 5 wrong ones in 15 minutes).",
+    "operationId": "profile_select_api_v1_profiles__profile_id__select_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "profile_id",
+      "required": true,
+      "schema": {
+       "exclusiveMinimum": 0,
+       "format": "int32",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ProfileSelectIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProfileSelectOut"
+        }
+       }
+      },
+      "description": "OK"
+     },
+     "default": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "Error"
+     }
+    },
+    "summary": "Select Profile",
+    "tags": [
+     "profiles"
     ]
    }
   },
@@ -8903,7 +9720,7 @@
   },
   "/api/v1/requests": {
    "get": {
-    "description": "Seerr requests, newest first (everyone's, or yours), with live status\nand download progress: 40 a page, every page reachable (\"more\"), and\nhow many in all.",
+    "description": "Requests made here (and those imported from before), newest first:\neveryone's, or this profile's. Each with Radarr's or Sonarr's status and\ndownload progress: 40 a page, every page reachable (\"more\"), and how\nmany in all.",
     "operationId": "get_requests_api_v1_requests_get",
     "parameters": [
      {
@@ -9344,7 +10161,7 @@
   },
   "/api/v1/subtitles/languages": {
    "get": {
-    "description": "The languages Search online offers, and the person's own (Profile → Players).",
+    "description": "The languages Search online offers, and the person's own (Profile → Subtitles).",
     "operationId": "subtitle_languages_api_v1_subtitles_languages_get",
     "responses": {
      "200": {
@@ -10288,6 +11105,7 @@
   },
   "/api/v1/title/{media}/{tmdb_id}/play": {
    "get": {
+    "description": "Whether the title plays, and the episode a show's Play starts.",
     "operationId": "play_info_api_v1_title__media___tmdb_id__play_get",
     "parameters": [
      {
@@ -10359,70 +11177,6 @@
      }
     },
     "summary": "Play Info",
-    "tags": [
-     "titles"
-    ]
-   },
-   "post": {
-    "operationId": "play_api_v1_title__media___tmdb_id__play_post",
-    "parameters": [
-     {
-      "in": "path",
-      "name": "media",
-      "required": true,
-      "schema": {
-       "enum": [
-        "movie",
-        "tv"
-       ],
-       "type": "string"
-      }
-     },
-     {
-      "in": "path",
-      "name": "tmdb_id",
-      "required": true,
-      "schema": {
-       "exclusiveMinimum": 0,
-       "format": "int64",
-       "maximum": 10000000000,
-       "type": "integer"
-      }
-     }
-    ],
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/PlayIn"
-       }
-      }
-     },
-     "required": true
-    },
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/PlayOut"
-        }
-       }
-      },
-      "description": "OK"
-     },
-     "default": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/Error"
-        }
-       }
-      },
-      "description": "Error"
-     }
-    },
-    "summary": "Play",
     "tags": [
      "titles"
     ]
@@ -10607,7 +11361,7 @@
   },
   "/api/v1/title/{media}/{tmdb_id}/request": {
    "post": {
-    "description": "Send the request to Seerr as this person. A 409 from Seerr (it already\nhas one) is not an error: the button moves to that request's status.\nShows can ask for some seasons only.",
+    "description": "Add the title to Radarr (a film) or Sonarr (a show) and search for it,\nkept as this profile's request. One they want already is not an error\n(already): the button moves to its status. Shows can ask for some\nseasons, some single episodes (season and episode, as the season page\nnumbers them), or both; neither is the whole show. A show Sonarr has\ngets those seasons and episodes added; an episode Sonarr wants or has\nalready is no new request.",
     "operationId": "request_title_api_v1_title__media___tmdb_id__request_post",
     "parameters": [
      {
@@ -10797,7 +11551,7 @@
   },
   "/api/v1/title/{media}/{tmdb_id}/status": {
    "get": {
-    "description": "Fresh request and download state, for the polling request button. Seerr's record is shared\nby every poller for a few seconds (one call per title per window).",
+    "description": "Fresh request and download state, for the polling request button. Radarr's or Sonarr's\nanswer is shared by every poller for a few seconds (one read per title per window).",
     "operationId": "get_status_api_v1_title__media___tmdb_id__status_get",
     "parameters": [
      {
@@ -10849,6 +11603,73 @@
     "summary": "Get Status",
     "tags": [
      "titles"
+    ]
+   }
+  },
+  "/api/v1/title/{media}/{tmdb_id}/subtitle-choice": {
+   "put": {
+    "description": "The person picked a subtitle (or Off) in the player: the next play of the title starts with it, the same track on this file, the one most like it on another file or episode.",
+    "operationId": "subtitle_choice_api_v1_title__media___tmdb_id__subtitle_choice_put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "media",
+      "required": true,
+      "schema": {
+       "enum": [
+        "movie",
+        "tv"
+       ],
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "tmdb_id",
+      "required": true,
+      "schema": {
+       "exclusiveMinimum": 0,
+       "format": "int64",
+       "maximum": 10000000000,
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SubtitleChoiceIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Ok"
+        }
+       }
+      },
+      "description": "OK"
+     },
+     "default": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "Error"
+     }
+    },
+    "summary": "Subtitle Choice",
+    "tags": [
+     "subtitles"
     ]
    }
   },

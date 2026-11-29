@@ -1,0 +1,15 @@
+# Shows the player's controls when they have hidden themselves (a tap on
+# the middle of the picture toggles them).
+appId: com.example.movienight
+---
+- runFlow:
+    when:
+      notVisible:
+        id: "player-toggle"
+    commands:
+      - tapOn:
+          point: "50%,50%"
+      - extendedWaitUntil:
+          visible:
+            id: "player-toggle"
+          timeout: 3000

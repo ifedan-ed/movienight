@@ -44,7 +44,7 @@ The Compose file now names its project `movienight`, so the volumes are `movieni
 What people notice:
 
 - Browsers sign in once more: the Python version kept sessions in signed cookies, the Go server keeps them on the server, so signing out really ends the session. Phones, Kodi and other players keep working: their tokens carry over, and so do Jellyfin links (same `SECRET_KEY`).
-- Each person's dates follow their own time zone, reported by their browser at the next page load or by the phone app: history's days, "this year", Home's morning and evening rows, and the weeks and months of their digest emails. The Python version used one zone for everyone. History now merges watches per title and per day in that zone, so a rewatch on either side of local midnight shows as two entries.
+- Each person's dates follow their own time zone, reported by their browser at the next page load or by an app: history's days, "this year", Home's morning and evening rows, and the weeks and months of their digest emails. The Python version used one zone for everyone. History now merges watches per title and per day in that zone, so a rewatch on either side of local midnight shows as two entries.
 - Times in the API carry the person's offset (`+01:00`) instead of UTC: the same instant.
 - Votes round halves up (7.55 shows as 7.6), and "In your library, not watched yet" has a different daily shuffle.
 - A few routes no client used were dropped: `GET /auth/config`, `GET /auth/oidc/config`, `POST /auth/oidc/logout`, `GET /me/digests`, `GET /ratings`, `POST /history/remove`, and the `POST` form of an episode's rating (`PUT` stays). The website, the phone app, Kodi and the Jellyfin plugin use none of them.
@@ -52,7 +52,7 @@ What people notice:
 
 ## Backups
 
-Everything people did is in the `movienight-pg` Docker volume (Postgres). The Meilisearch and Valkey data need no backup: the library sync and the weekly catalog fill Meilisearch again, and Valkey holds only caches and short queues.
+Everything people did is in the `movienight-pg` Docker volume (Postgres). The Meilisearch and Valkey data need no backup: the library sync and the weekly catalog fill Meilisearch again, and Valkey holds only caches and short queues. Leave the `movienight-images` volume out of your backups too: it holds TMDB's pictures (up to `IMAGE_STORE_MAX_GB`, 50 GB by default), and Movie Night fetches any that are missing again.
 
 Take a copy any time, and from cron every night:
 
@@ -78,11 +78,13 @@ Keep your `.env` too: `SECRET_KEY` decrypts the stored Jellyfin tokens.
 
 | Command | What it does |
 |---|---|
-| `docker compose exec api admin user list` | Lists accounts |
+| `docker compose exec api admin user list` | Lists accounts, and each account's profiles under it (`profile of NAME`, `kid`) |
 | `docker compose exec api admin user add NAME` | Makes an account with a password (`--name`, `--email`, `--stdin`) |
 | `docker compose exec api admin user password NAME` | Sets or resets a password, and signs that person's browsers out |
 | `docker compose exec api admin user nopassword NAME` | Removes a password (OIDC sign-in only) |
-| `docker compose exec api admin devices signout NAME` | Signs out every phone and Kodi of one person |
+| `docker compose exec api admin devices signout NAME` | Signs out every phone and TV of one person |
+| `docker compose exec api admin arr check` | Lists Radarr's and Sonarr's root folders and quality profiles, and checks the settings name real ones ([Requests](requests.md)) |
+| `docker compose exec -T api admin import seerr-requests -url URL < key` | Copies Seerr's request history once, Seerr's API key on standard input (`-map`, `-dry`; see [Requests](requests.md#coming-from-seerr)) |
 | `docker compose run --rm worker -run catalog` | Runs scheduled jobs once now, by name, in order (`plays`, `library`, `imdb`, `mdblist`, `titles`, `catalog`), and exits |
 | `docker compose exec postgres psql -U movienight -c "SELECT max(version) FROM schema_migrations"` | Shows which migration the database is at |
 
@@ -90,7 +92,7 @@ On the website, admins also get Profile → Rescan Jellyfin library and Sync MDB
 
 ## More than one server process
 
-`api` keeps nothing of its own: sessions are in Postgres, caches and limits in Valkey. You can run several (`docker compose up -d --scale api=2` behind a proxy that balances between them; the fixed port in the Compose file then needs changing). Several `worker`s share the work too: one holds the schedule at a time (another takes over within seconds if it stops), each scheduled run is claimed in the database so none runs twice, and the queues are shared.
+`api` keeps nothing of its own: sessions are in Postgres, caches and limits in Valkey, and TMDB's pictures in the `movienight-images` volume, which every `api` and `worker` mounts. You can run several (`docker compose up -d --scale api=2` behind a proxy that balances between them; the fixed port in the Compose file then needs changing). Several `worker`s share the work too: one holds the schedule at a time (another takes over within seconds if it stops), each scheduled run is claimed in the database so none runs twice, and the queues are shared.
 
 ## Deleting someone
 

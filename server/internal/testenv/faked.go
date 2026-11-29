@@ -14,7 +14,8 @@ import (
 // Fakes are the outside services a faked server talks to.
 type Fakes struct {
 	TMDB     *fakes.TMDB
-	Seerr    *fakes.Seerr
+	Radarr   *fakes.Radarr
+	Sonarr   *fakes.Sonarr
 	Meili    *fakes.Meili
 	MDBList  *fakes.MDBList
 	Jellyfin *fakes.Jellyfin
@@ -23,15 +24,15 @@ type Fakes struct {
 }
 
 // StartFaked is Start with every outside service faked (package fakes):
-// Seerr on in DRY_RUN, MDBList
-// with a key. Those settings already in env win (a test may turn MDBList
+// Radarr and Sonarr on in DRY_RUN (a test that sends requests turns
+// DRY_RUN off), MDBList with a key. Those settings already in env win (a test may turn MDBList
 // off).
-// TMDB's and MDBList's addresses are fixed in the clients, so those two
-// clients are swapped for ones pointing at the fakes after the app is
-// built (every route reads its client per call).
+// TMDB's (its API and its pictures) and MDBList's addresses are fixed in
+// the clients, so those clients are swapped for ones pointing at the fakes
+// after the app is built (every route reads its client per call).
 func StartFaked(t testing.TB, env testbase.Env) (*Server, *Fakes) {
 	t.Helper()
-	f := &Fakes{TMDB: fakes.NewTMDB(t), Seerr: fakes.NewSeerr(t), Meili: fakes.NewMeili(t),
+	f := &Fakes{TMDB: fakes.NewTMDB(t), Radarr: fakes.NewRadarr(t), Sonarr: fakes.NewSonarr(t), Meili: fakes.NewMeili(t),
 		MDBList: fakes.NewMDBList(t), Jellyfin: fakes.NewJellyfin(t), Subtitles: fakes.NewSubtitles(t)}
 	set := func(k, v string) {
 		if _, ok := env[k]; !ok {
@@ -45,13 +46,18 @@ func StartFaked(t testing.TB, env testbase.Env) (*Server, *Fakes) {
 		env["JELLYFIN_BASE_URL"] = f.Jellyfin.URL
 	}
 	env["MEILI_BASE_URL"] = f.Meili.URL
-	set("SEERR_BASE_URL", f.Seerr.URL)
-	set("SEERR_API_KEY", "test")
+	for prefix, fake := range map[string]string{"RADARR": f.Radarr.URL, "SONARR": f.Sonarr.URL} {
+		set(prefix+"_URL", fake)
+		set(prefix+"_API_KEY", fakes.ArrKey)
+		set(prefix+"_ROOT_FOLDER", "/data/media/"+map[string]string{"RADARR": "movies", "SONARR": "tv"}[prefix])
+		set(prefix+"_QUALITY_PROFILE", "4")
+	}
 	set("DRY_RUN", "true")
 	set("MDBLIST_API_KEY", "test")
 	s := Start(t, env)
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
 	s.App.Clients.TMDB = clients.NewTMDB(clients.Upstream(), f.TMDB.URL, "test", "en-US", "US", false)
+	s.App.Clients.TMDBImages = clients.NewTMDBImages(clients.Images(), f.TMDB.ImagesURL())
 	s.App.Clients.MDBList = clients.NewMDBList(clients.Upstream(), f.MDBList.URL, env["MDBLIST_API_KEY"], s.KV, quiet)
 	// The subtitle sites' addresses are fixed too: OpenSubtitles (with a
 	// key, no login), Podnapisi and Gestdown, all on the one fake.

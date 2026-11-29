@@ -1,6 +1,7 @@
 package profile_test
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -97,31 +98,59 @@ func TestHistoryPagesWithCardsAndEachEpisodesOwnMarks(t *testing.T) {
 
 func TestRequestsShowAsCardsAndSayWhatCantBeShown(t *testing.T) {
 	s, f := testenv.StartFaked(t, testbase.BaseEnv(t))
-	f.Seerr.Reqs = []fakes.JSON{
-		{"createdAt": "2026-11-01T10:00:00Z", "status": 2, "requestedBy": fakes.JSON{"displayName": "Bob"},
-			"media": fakes.JSON{"tmdbId": 603, "mediaType": "movie", "status": 3,
-				"downloadStatus": []fakes.JSON{{"size": 10, "sizeLeft": 5, "status": "downloading"}}}},
-		{"createdAt": "2026-11-01T09:00:00Z", "status": 1, "media": fakes.JSON{"mediaType": "movie"}},
+	ctx := context.Background()
+	alice := s.Client("alice", true)
+	alice.Do(t, "GET", "/api/v1/me", nil) // alice exists
+	if _, err := s.App.Users.GetOrCreate(ctx, "bob", "", "Bob"); err != nil {
+		t.Fatal(err)
 	}
-	r := s.Client("alice", true).Do(t, "GET", "/api/v1/requests", nil)
-	var got struct {
+	// Bob's film is downloading in Radarr; alice asked for one TMDB
+	// doesn't know (not shown, but counted) and, earlier, one that is here.
+	f.Radarr.Have(603, false, true)
+	f.Radarr.Download(603)
+	f.Radarr.Have(604, true, true)
+	s.Exec(t, `INSERT INTO requests (user_id, media_type, tmdb_id, status, created_at)
+		SELECT id, 'movie', 603, 'requested', '2026-11-01T10:00:00Z' FROM users WHERE username = 'bob'`)
+	s.Exec(t, `INSERT INTO requests (user_id, media_type, tmdb_id, status, created_at)
+		SELECT id, 'movie', $1, 'requested', '2026-11-01T09:00:00Z' FROM users WHERE username = 'alice'`, fakes.NoSuchTitle)
+	s.Exec(t, `INSERT INTO requests (user_id, media_type, tmdb_id, status, created_at)
+		SELECT id, 'movie', 604, 'declined', '2026-10-01T09:00:00Z' FROM users WHERE username = 'alice'`)
+	type page struct {
 		Items []struct {
 			Key           string
 			RequestStatus string `json:"request_status"`
 			MediaStatus   string `json:"media_status"`
 			RequestedBy   string `json:"requested_by"`
-			Progress      struct{ Percent int }
+			RequestedAt   string `json:"requested_at"`
+			Progress      *struct{ Percent int }
 		}
 		Total    int
 		NotShown int `json:"not_shown"`
 	}
+	var got page
+	r := alice.Do(t, "GET", "/api/v1/requests", nil)
 	r.JSON(t, &got)
-	if len(got.Items) != 1 || got.Items[0].RequestStatus != "approved" || got.Items[0].MediaStatus != "processing" ||
-		got.Items[0].RequestedBy != "Bob" || got.Items[0].Progress.Percent != 50 || got.NotShown != 1 || got.Total != 2 {
+	if len(got.Items) != 2 || got.Total != 3 || got.NotShown != 1 {
 		t.Fatal(r.Body)
 	}
-	f.Seerr.Fail("GET /api/v1/request", 500)
-	if r := s.Client("alice", true).Do(t, "GET", "/api/v1/requests", nil); r.StatusCode != 502 || r.Map(t)["detail"] != "Couldn't reach Seerr" {
+	first, second := got.Items[0], got.Items[1]
+	if first.Key != "movie:603" || first.RequestStatus != "requested" || first.MediaStatus != "processing" ||
+		first.RequestedBy != "Bob" || first.Progress == nil || first.Progress.Percent != 40 ||
+		first.RequestedAt != "2026-11-01T10:00:00.000000+00:00" {
+		t.Fatal(r.Body)
+	}
+	if second.Key != "movie:604" || second.RequestStatus != "declined" || second.MediaStatus != "available" || second.RequestedBy != "alice" {
+		t.Fatal(r.Body)
+	}
+	// Hers only.
+	var mine page
+	alice.Do(t, "GET", "/api/v1/requests?mine=true", nil).JSON(t, &mine)
+	if mine.Total != 2 || len(mine.Items) != 1 || mine.Items[0].Key != "movie:604" {
+		t.Fatalf("%+v", mine)
+	}
+	// Radarr down: the page still shows the requests, without a status.
+	f.Radarr.Fail("/api/v3/movie", 500)
+	if r := alice.Do(t, "GET", "/api/v1/requests", nil); r.StatusCode != 200 {
 		t.Fatalf("%d %s", r.StatusCode, r.Body)
 	}
 }

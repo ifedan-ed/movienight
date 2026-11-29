@@ -41,12 +41,25 @@ const MaxBodyBytes = 1 << 20
 
 // CSP is the policy for the app shell and the API. media-src allows blob:
 // for the in-browser player: hls.js feeds the video element through a
-// MediaSource, which the browser addresses as a blob: URL. (The styled
-// subtitles' worker has its own policy: web.WorkerCSP.)
-const CSP = "default-src 'self'; script-src 'self'; style-src 'self'; " +
-	"img-src 'self' data: https://image.tmdb.org; media-src 'self' blob:; connect-src 'self'; font-src 'self'; " +
-	"manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; " +
-	"form-action 'self'; frame-ancestors 'none'"
+// MediaSource, which the browser addresses as a blob: URL. mediaOrigin is
+// the media service's public origin (MEDIA_PUBLIC_URL), "" for none: the
+// player then plays a library file from there (media-src, a file the
+// video element reads itself) and fetches its HLS and subtitles from
+// there (connect-src). (The styled subtitles' worker has its own policy:
+// web.WorkerCSP.) img-src is this site alone: TMDB's pictures come from
+// its own store (/img/, internal/images), never from image.tmdb.org. (The
+// phone app is not a page, so no policy applies to it; app builds from
+// before the store load TMDB's addresses themselves and keep working.)
+func CSP(mediaOrigin string) string {
+	media := ""
+	if mediaOrigin != "" {
+		media = " " + mediaOrigin
+	}
+	return "default-src 'self'; script-src 'self'; style-src 'self'; " +
+		"img-src 'self' data:; media-src 'self' blob:" + media + "; connect-src 'self'" + media + "; font-src 'self'; " +
+		"manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; " +
+		"form-action 'self'; frame-ancestors 'none'"
+}
 
 var securityHeaders = [][2]string{
 	{"X-Content-Type-Options", "nosniff"},
@@ -69,12 +82,14 @@ const (
 	CSRFValue  = "movienight"
 )
 
-// Handler wraps next in every protection above. mux must be the innermost
+// Handler wraps next in every protection above; csp is the
+// Content-Security-Policy a response gets unless it sets its own (CSP).
+// mux must be the innermost
 // handler (the ServeMux), wrapped by any context-adding middleware in
 // between: Route reads the pattern the mux matched from the request the mux
 // itself received.
-func Handler(next http.Handler, log *slog.Logger) http.Handler {
-	return accessLog(log, securityAndLimits(next))
+func Handler(next http.Handler, csp string, log *slog.Logger) http.Handler {
+	return accessLog(log, csp, securityAndLimits(next))
 }
 
 // Route wraps the ServeMux so the access line can name the matched pattern:
@@ -93,6 +108,7 @@ func Route(mux http.Handler) http.Handler {
 // first byte goes out (so a handler's own CSP wins).
 type recorder struct {
 	http.ResponseWriter
+	csp    string
 	status int
 	wrote  bool
 	isDocs bool
@@ -111,7 +127,7 @@ func (r *recorder) WriteHeader(code int) {
 		}
 	}
 	if !r.isDocs && h.Get("Content-Security-Policy") == "" {
-		h.Set("Content-Security-Policy", CSP)
+		h.Set("Content-Security-Policy", r.csp)
 	}
 	r.ResponseWriter.WriteHeader(code)
 }
@@ -126,12 +142,12 @@ func (r *recorder) Write(b []byte) (int, error) {
 // Unwrap lets http.ResponseController reach the real writer (Flush, deadlines).
 func (r *recorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
-func accessLog(log *slog.Logger, next http.Handler) http.Handler {
+func accessLog(log *slog.Logger, csp string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		started := time.Now()
 		ctx, info := logging.WithRequest(r.Context())
 		w.Header().Set("X-Request-ID", info.RID)
-		rec := &recorder{ResponseWriter: w, status: http.StatusOK, isDocs: strings.HasPrefix(r.URL.Path, docsPrefix)}
+		rec := &recorder{ResponseWriter: w, csp: csp, status: http.StatusOK, isDocs: strings.HasPrefix(r.URL.Path, docsPrefix)}
 		req := r.WithContext(ctx)
 		defer func() {
 			if p := recover(); p != nil {

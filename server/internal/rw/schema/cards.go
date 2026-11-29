@@ -29,20 +29,22 @@ type MediaType string
 // routes use too (Huma allows one Go type per component name).
 type Ok = api.Ok
 
-// Progress is a download's progress (Radarr/Sonarr's queue, through Seerr).
+// Progress is a download's progress (Radarr's or Sonarr's queue).
 type Progress struct {
 	Percent int     `json:"percent"`
 	ETA     *string `json:"eta" required:"false" nullable:"true"`
 	Status  *string `json:"status" required:"false" nullable:"true"`
 }
 
-// TitleState is a title's state for one person: in the library, its request
-// in Seerr, and their own watchlist, watches, rating and favourite.
+// TitleState is a title's state for one person: in the library, how far
+// Radarr or Sonarr is with it, and their own watchlist, watches, rating and
+// favourite.
 type TitleState struct {
 	InLibrary   bool    `json:"in_library" required:"false" default:"false"`
 	JellyfinID  *string `json:"jellyfin_id" required:"false" nullable:"true"`
 	JellyfinURL *string `json:"jellyfin_url" required:"false" nullable:"true"`
-	Request     *string `json:"request" required:"false" nullable:"true" enum:"pending,processing,partial,available,dry_run"`
+	// approval: a kid's request waiting for a parent (title page only).
+	Request *string `json:"request" required:"false" nullable:"true" enum:"pending,processing,partial,available,dry_run,approval"`
 	// A struct pointer cannot be marked nullable in Huma (3.1 $ref); it is
 	// still sent as null when there is none.
 	Progress    *Progress `json:"progress" required:"false"`
@@ -68,12 +70,22 @@ type Card struct {
 	Backdrop  *string   `json:"backdrop" required:"false" nullable:"true"`
 	Vote      *float64  `json:"vote" required:"false" nullable:"true"`
 	// Extras on some endpoints.
-	Overview      *string  `json:"overview" required:"false" nullable:"true"`
-	Genres        []string `json:"genres" required:"false" nullable:"true"`
-	HeroLabel     *string  `json:"hero_label" required:"false" nullable:"true"`
-	RequestStatus *string  `json:"request_status" required:"false" nullable:"true"`
-	MediaStatus   *string  `json:"media_status" required:"false" nullable:"true"`
-	RequestedBy   *string  `json:"requested_by" required:"false" nullable:"true"`
+	Overview  *string  `json:"overview" required:"false" nullable:"true"`
+	Genres    []string `json:"genres" required:"false" nullable:"true"`
+	HeroLabel *string  `json:"hero_label" required:"false" nullable:"true"`
+	// The Requests page's: the request kept here (requested; dry_run, not
+	// sent; declined or failed, history from before), the title's status
+	// in Radarr or Sonarr even once it is in the library, and the name of
+	// the profile that asked.
+	RequestStatus *string `json:"request_status" required:"false" nullable:"true" enum:"requested,dry_run,declined,failed"`
+	MediaStatus   *string `json:"media_status" required:"false" nullable:"true" enum:"pending,processing,partial,available"`
+	RequestedBy   *string `json:"requested_by" required:"false" nullable:"true"`
+	// What of a show the request asked for (Requests page only): seasons,
+	// single episodes, or neither (the whole show). For an episode request
+	// media_status is the asked episodes': available once every one of
+	// them can be played here.
+	RequestSeasons  []int         `json:"request_seasons,omitempty" required:"false"`
+	RequestEpisodes []EpisodeMark `json:"request_episodes,omitempty" required:"false"`
 }
 
 // CardsOut is a plain list of cards.

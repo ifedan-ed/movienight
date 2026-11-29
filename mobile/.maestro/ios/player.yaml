@@ -1,0 +1,257 @@
+# The player: The Martian from Movie Night's own library, started over so
+# the checks land on stretches of dialogue.
+appId: com.example.movienight
+---
+- runFlow:
+    file: link.yaml
+    env:
+      LINK: "movienight://title/movie/286217"
+- extendedWaitUntil:
+    visible: "The Martian"
+    timeout: 20000
+- runFlow:
+    when:
+      visible:
+        id: "title-start-over"
+    commands:
+      - tapOn:
+          id: "title-start-over"
+- runFlow:
+    when:
+      visible:
+        id: "title-play"
+    commands:
+      - tapOn:
+          id: "title-play"
+- extendedWaitUntil:
+    visible:
+      id: "player-exact"
+    timeout: 30000
+# Playing: the position moves.
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 8000
+    optional: true
+- copyTextFrom:
+    id: "player-exact"
+- evalScript: ${output.p1 = parseFloat(maestro.copiedText)}
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 4000
+    optional: true
+- copyTextFrom:
+    id: "player-exact"
+- evalScript: ${output.p2 = parseFloat(maestro.copiedText)}
+- assertTrue: ${output.p2 > output.p1 + 2}
+- runFlow: controls.yaml
+- takeScreenshot: ios-30-player-controls
+# Pause, then +10 s and -10 s land 10 s away, exactly.
+- runFlow: controls.yaml
+- tapOn:
+    id: "player-toggle"
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 1500
+    optional: true
+- takeScreenshot: ios-31-player-paused
+- copyTextFrom:
+    id: "player-exact"
+- evalScript: ${output.a = parseFloat(maestro.copiedText)}
+- runFlow: controls.yaml
+- tapOn:
+    id: "player-fwd10"
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 3000
+    optional: true
+- copyTextFrom:
+    id: "player-exact"
+- evalScript: ${output.b = parseFloat(maestro.copiedText)}
+- assertTrue: ${Math.abs(output.b - output.a - 10) < 0.1}
+- runFlow: controls.yaml
+- tapOn:
+    id: "player-back10"
+- runFlow: controls.yaml
+- tapOn:
+    id: "player-back10"
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 3000
+    optional: true
+- copyTextFrom:
+    id: "player-exact"
+- evalScript: ${output.c = parseFloat(maestro.copiedText)}
+- assertTrue: ${Math.abs(output.c - output.a + 10) < 0.1}
+# Subtitles: Download subtitles, the best result shows at once.
+- runFlow: controls.yaml
+- tapOn:
+    id: "player-subs"
+- extendedWaitUntil:
+    visible: "Subtitles"
+    timeout: 5000
+- takeScreenshot: ios-33-subtitle-menu
+- scrollUntilVisible:
+    element:
+      id: "sub-download"
+    direction: DOWN
+    centerElement: true
+- tapOn:
+    id: "sub-download"
+- extendedWaitUntil:
+    visible:
+      id: "sub-result"
+    timeout: 40000
+- takeScreenshot: ios-34-download-subtitles
+- tapOn:
+    id: "sub-result"
+    index: 0
+- extendedWaitUntil:
+    notVisible:
+      id: "sub-result"
+    timeout: 30000
+# Playing on to a line: the line on screen holds through a 30 s pause, and
+# playing again carries on from the same second.
+- runFlow: controls.yaml
+- tapOn:
+    id: "player-toggle"
+# The film's first words come a few minutes in.
+- extendedWaitUntil:
+    visible:
+      id: "player-cue"
+    timeout: 300000
+- runFlow: controls.yaml
+- tapOn:
+    id: "player-toggle"
+- copyTextFrom:
+    id: "player-cue-text"
+- evalScript: ${output.cue1 = maestro.copiedText}
+- copyTextFrom:
+    id: "player-exact"
+- evalScript: ${output.paused1 = parseFloat(maestro.copiedText)}
+- takeScreenshot: ios-35-paused-with-line
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 30000
+    optional: true
+- copyTextFrom:
+    id: "player-cue-text"
+- assertTrue: ${maestro.copiedText == output.cue1}
+- copyTextFrom:
+    id: "player-exact"
+- assertTrue: ${Math.abs(parseFloat(maestro.copiedText) - output.paused1) < 0.05}
+- runFlow: controls.yaml
+- tapOn:
+    id: "player-toggle"
+- copyTextFrom:
+    id: "player-exact"
+- evalScript: ${output.resumed = parseFloat(maestro.copiedText)}
+# On from the same second: never back (a fresh stream's shift), and only as
+# far ahead as the steps in between took.
+- assertTrue: ${output.resumed >= output.paused1 && output.resumed < output.paused1 + 15}
+# The delay: three taps of +0.1 s.
+- runFlow: controls.yaml
+- tapOn:
+    id: "player-subs"
+# The sheet to its full height, so the delay and the rows below it show.
+- swipe:
+    start: "50%,50%"
+    end: "50%,8%"
+    duration: 600
+# From zero: a delay set on this subtitle before (it is kept for the
+# household) goes first.
+- extendedWaitUntil:
+    visible:
+      id: "sub-delay"
+    timeout: 5000
+# The sheet has settled before anything is tapped.
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 1500
+    optional: true
+- tapOn:
+    text: "Reset"
+    optional: true
+- copyTextFrom:
+    id: "sub-delay"
+- evalScript: ${output.d0 = parseFloat(maestro.copiedText.replace('\u2212', '-'))}
+- tapOn:
+    id: "sub-delay-plus"
+- tapOn:
+    id: "sub-delay-plus"
+- tapOn:
+    id: "sub-delay-plus"
+- copyTextFrom:
+    id: "sub-delay"
+- assertTrue: ${Math.abs(parseFloat(maestro.copiedText.replace('\u2212', '-')) - output.d0 - 0.3) < 0.01}
+- takeScreenshot: ios-36-subtitle-delay
+# The subtitle found online goes again (for the household), subtitles off.
+- longPressOn:
+    id: "sub-online-.*"
+- extendedWaitUntil:
+    visible: "Remove for everyone"
+    timeout: 4000
+    optional: true
+# A long press while the list was still moving opens nothing: once more.
+- runFlow:
+    when:
+      notVisible: "Remove for everyone"
+    commands:
+      - longPressOn:
+          id: "sub-online-.*"
+- tapOn: "Remove for everyone"
+- extendedWaitUntil:
+    visible: "Removed"
+    timeout: 10000
+    optional: true
+- takeScreenshot: ios-37-subtitle-removed
+- runFlow:
+    when:
+      visible: "Done"
+    commands:
+      - tapOn: "Done"
+# A drag far along the bar lands there.
+- runFlow: controls.yaml
+# Three quarters along the bar (its place on an iPhone 16 Pro held upright).
+- tapOn:
+    point: "61%,78%"
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 4000
+    optional: true
+- copyTextFrom:
+    id: "player-exact"
+- evalScript: ${output.far = parseFloat(maestro.copiedText)}
+- assertTrue: ${output.far > 4000 && output.far < 8000}
+- takeScreenshot: ios-38-player-after-drag
+- runFlow: controls.yaml
+- tapOn:
+    id: "player-close"
+# Back on the title: Resume offers that second, and resumes there.
+- extendedWaitUntil:
+    visible:
+      id: "title-resume"
+    timeout: 20000
+# The page fetches again once the player's last report is in.
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 5000
+    optional: true
+- takeScreenshot: ios-39-title-resume
+- tapOn:
+    id: "title-resume"
+- extendedWaitUntil:
+    visible:
+      id: "player-exact"
+    timeout: 30000
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 6000
+    optional: true
+- copyTextFrom:
+    id: "player-exact"
+# From where it stopped (the film played on a little after the drag was
+# read, and before this read), never from the start.
+- assertTrue: ${parseFloat(maestro.copiedText) >= output.far && parseFloat(maestro.copiedText) < output.far + 60}
+- runFlow: controls.yaml
+- tapOn:
+    id: "player-close"

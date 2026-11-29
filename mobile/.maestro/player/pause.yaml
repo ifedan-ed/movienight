@@ -1,0 +1,23 @@
+# Pauses the player, so its controls stay up. A Maestro step takes longer
+# than the controls' 3 s, so it is tried until Play shows.
+appId: com.example.movienight
+---
+- repeat:
+    while:
+      notVisible: "Play"
+    times: 6
+    commands:
+      - runFlow:
+          when:
+            visible: "Show controls"
+          file: tap.yaml
+          env:
+            LABEL: "Show controls"
+            POINT: "75%,50%"
+      - runFlow:
+          when:
+            visible: "Pause"
+          file: tap.yaml
+          env:
+            LABEL: "Pause"
+            POINT: "50%,50%"

@@ -19,12 +19,6 @@
           "outplayer",
           "nplayer-https",
           "open-vidhub",
-          "SenPlayer",
-          "vlc-x-callback",
-          "infuse",
-          "outplayer",
-          "nplayer-https",
-          "open-vidhub",
           "SenPlayer"
         ],
         "ITSAppUsesNonExemptEncryption": false
@@ -58,7 +52,14 @@
           "imageWidth": 200
         }
       ],
-      "@sentry/react-native"
+      "@sentry/react-native",
+      [
+        "@react-native-tvos/config-tv",
+        {
+          "androidTVBanner": "./assets/tv-banner.png"
+        }
+      ],
+      "./modules/mpv-player/app.plugin.js"
     ],
     "scheme": "movienight",
     "backgroundColor": "#0d0f14",

@@ -1,0 +1,36 @@
+# Google Play's Android TV screenshots: the android-tv-e2e test app (the TV
+# app with the test sign-in, channel e2e, never a store build), then
+# .maestro/tv/screenshots.yaml on an Android TV emulator at 1920 x 1080,
+# signed in to the made-up catalogue (store-demo). The pictures are kept as
+# the job's artifacts. Building costs plan credit: for another run on the
+# same build use tv-screenshots-rerun.yml. Start with
+#   echo '{}' | npx eas-cli@latest workflow:run .eas/workflows/tv-screenshots.yml --non-interactive
+name: tv-screenshots
+
+on:
+  workflow_dispatch: {}
+
+jobs:
+  build:
+    name: Build the TV test app
+    type: build
+    params:
+      platform: android
+      profile: android-tv-e2e
+
+  tv:
+    name: Screenshots (Android TV 1080p)
+    needs: [build]
+    type: maestro
+    environment: development
+    runs_on: linux-medium-nested-virtualization
+    params:
+      build_id: ${{ needs.build.outputs.build_id }}
+      flow_path: ['.maestro/tv/screenshots.yaml']
+      android_system_image_package: 'system-images;android-34;android-tv;x86'
+      device_identifier: 'tv_1080p'
+    hooks:
+      after_maestro_tests:
+        # takeScreenshot writes into the project folder; copy the pictures
+        # to where the test results are uploaded from.
+        - run: mkdir -p ~/.maestro/tests/shots && cp -f *.png .maestro/tv/*.png ~/.maestro/tests/shots/ 2>/dev/null || true

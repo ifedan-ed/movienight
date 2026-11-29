@@ -1,11 +1,5 @@
 package schema
 
-import (
-	"reflect"
-
-	"github.com/danielgtaylor/huma/v2"
-)
-
 // ---- Scrobbles and the Jellyfin plugin (rw/devices) ----
 
 // ScrobbleIn is a finished watch reported by another app (the Kodi add-on,
@@ -67,94 +61,23 @@ type JellyfinPluginEvent struct {
 	Device             *string            `json:"device,omitempty" maxLength:"500" nullable:"true"`
 }
 
-// ---- Playing a title and "Finished it?" (rw/devices) ----
+// ---- Play info (rw/devices) ----
 
-// SubtitleTrack is one subtitle track of the file.
-type SubtitleTrack struct {
-	Index    int     `json:"index"`
-	Label    string  `json:"label"`
-	Language *string `json:"language" required:"false" nullable:"true"`
-	External bool    `json:"external"`
-	Text     bool    `json:"text"`
-	Default  bool    `json:"default"`
-}
-
-// PlayInfo is what the Play sheet shows.
+// PlayInfo is what a Play button needs before it opens one of Movie
+// Night's players.
 type PlayInfo struct {
-	Available        bool            `json:"available"`
-	InJellyfin       bool            `json:"in_jellyfin" required:"false" doc:"Jellyfin has it: the outside players can play it"`
-	InLibrary        bool            `json:"in_library" required:"false" doc:"Movie Night's own library has it: Play here plays that copy"`
-	Linked           bool            `json:"linked"`
-	JellyfinItemID   *string         `json:"jellyfin_item_id" required:"false" nullable:"true"`
-	WebURL           *string         `json:"web_url" required:"false" nullable:"true"`
-	Title            *string         `json:"title" required:"false" nullable:"true"`
-	Season           *int            `json:"season" required:"false" nullable:"true"`
-	Episode          *int            `json:"episode" required:"false" nullable:"true"`
-	Subtitles        []SubtitleTrack `json:"subtitles" required:"false" nullable:"false" default:"[]"`
-	ChosenSubtitle   *int            `json:"chosen_subtitle" required:"false" nullable:"true"`
-	ResumeSeconds    int             `json:"resume_seconds" required:"false" default:"0"`
-	Players          []Player        `json:"players" nullable:"false"`
-	DefaultPlayer    string          `json:"default_player"`
-	SubtitleLanguage *string         `json:"subtitle_language" required:"false" nullable:"true"`
-}
-
-// PlayIn starts a Play.
-type PlayIn struct {
-	_        struct{} `additionalProperties:"true"`
-	Player   string   `json:"player" pattern:"^[a-z0-9_]{1,40}$"`
-	ReturnTo string   `json:"return_to,omitempty" enum:"web,app" default:"web"`
-	Season   *int     `json:"season,omitempty" minimum:"0" maximum:"2147483647" nullable:"true"`
-	Episode  *int     `json:"episode,omitempty" minimum:"0" maximum:"2147483647" nullable:"true"`
-	Subtitle *int     `json:"subtitle,omitempty" minimum:"0" maximum:"2147483647" nullable:"true"`
-}
-
-// PlayOut is the player's link.
-type PlayOut struct {
-	SessionID string  `json:"session_id"`
-	URL       string  `json:"url"`
-	WebURL    *string `json:"web_url" required:"false" nullable:"true"`
-}
-
-// PlaySessionOut is one Play.
-type PlaySessionOut struct {
-	ID        string  `json:"id"`
-	MediaType string  `json:"media_type"`
-	TMDBID    *int32  `json:"tmdb_id" required:"false" nullable:"true"`
-	Season    *int32  `json:"season" required:"false" nullable:"true"`
-	Episode   *int32  `json:"episode" required:"false" nullable:"true"`
-	Title     string  `json:"title"`
-	Player    string  `json:"player"`
-	StartedAt string  `json:"started_at"`
-	Key       *string `json:"key" required:"false" nullable:"true"`
-	Poster    *string `json:"poster" required:"false" nullable:"true"`
-}
-
-// OpenSessionOut is the Play to ask about now, if any.
-type OpenSessionOut struct {
-	Session *PlaySessionOut `json:"session"`
-}
-
-// Schema says "a PlaySessionOut, or null" (FastAPI's anyOf, which the phone
-// app's types expect): Huma's tags cannot mark a struct field nullable.
-// Registered under its own name, so the response still points at
-// "OpenSessionOut" as the Python's did.
-func (OpenSessionOut) Schema(r huma.Registry) *huma.Schema {
-	ref := r.Schema(reflect.TypeOf(PlaySessionOut{}), true, "PlaySessionOut")
-	r.Map()["OpenSessionOut"] = &huma.Schema{Type: huma.TypeObject, Title: "OpenSessionOut",
-		Properties: map[string]*huma.Schema{"session": {AnyOf: []*huma.Schema{ref, {Type: "null"}}}}}
-	return &huma.Schema{Ref: "#/components/schemas/OpenSessionOut"}
-}
-
-// BackOut says whether to ask "Finished it?" now.
-type BackOut struct {
-	Ask     bool           `json:"ask"`
-	Session PlaySessionOut `json:"session"`
-}
-
-// FinishIn is the answer to "Finished it?".
-type FinishIn struct {
-	_       struct{} `additionalProperties:"true"`
-	Outcome string   `json:"outcome" enum:"watched,not_finished,dismissed"`
+	Available bool    `json:"available"`
+	InLibrary bool    `json:"in_library" required:"false" doc:"Movie Night's own library has it (the player plays that copy); otherwise Jellyfin's is played"`
+	Title     *string `json:"title" required:"false" nullable:"true"`
+	Season    *int    `json:"season" required:"false" nullable:"true"`
+	Episode   *int    `json:"episode" required:"false" nullable:"true"`
+	// Phone app builds from before 2026-11-28 offered outside players
+	// (VLC, Infuse) for a title Jellyfin has. in_jellyfin false sends them
+	// straight to the app's own player; the empty lists keep the oldest
+	// builds, which read them without checking, from failing.
+	InJellyfin bool     `json:"in_jellyfin" doc:"always false (app builds before 2026-11-28 then open their own player)"`
+	Players    []string `json:"players" nullable:"false" doc:"always empty (app builds before 2026-11-28 read it)"`
+	Subtitles  []string `json:"subtitles" nullable:"false" doc:"always empty (app builds before 2026-11-28 read it)"`
 }
 
 // ---- Movie Night's own player: "Play here" (rw/devices) ----
@@ -162,11 +85,11 @@ type FinishIn struct {
 // WatchCaps is what the browser can decode, as it measured it: the file
 // itself in a <video> element, and HLS through hls.js or Safari.
 type WatchCaps struct {
-	DirectContainers []string `json:"direct_containers" enum:"mp4,webm" maxItems:"4" doc:"containers the video element plays as a file"`
+	DirectContainers []string `json:"direct_containers" enum:"mp4,webm,mkv" maxItems:"4" doc:"containers the player plays as a file (mkv: the phone app's mpv)"`
 	DirectVideo      []string `json:"direct_video" enum:"h264,hevc,av1,vp9,vp8" maxItems:"8"`
-	DirectAudio      []string `json:"direct_audio" enum:"aac,mp3,opus,flac,ac3,eac3,vorbis,alac" maxItems:"10"`
+	DirectAudio      []string `json:"direct_audio" enum:"aac,mp3,opus,flac,ac3,eac3,vorbis,alac,dts,truehd" maxItems:"12"`
 	HLSVideo         []string `json:"hls_video" enum:"h264,hevc,av1,vp9,vp8" maxItems:"8"`
-	HLSAudio         []string `json:"hls_audio" enum:"aac,mp3,opus,flac,ac3,eac3,vorbis,alac" maxItems:"10"`
+	HLSAudio         []string `json:"hls_audio" enum:"aac,mp3,opus,flac,ac3,eac3,vorbis,alac,dts,truehd" maxItems:"12"`
 	AudioChannels    int      `json:"audio_channels,omitempty" required:"false" minimum:"0" maximum:"32" doc:"the audio output's channels (AudioContext maxChannelCount); 6 or more keeps surround sound in a library transcode"`
 }
 
@@ -180,6 +103,16 @@ type WatchIn struct {
 	Audio        *int      `json:"audio,omitempty" minimum:"0" maximum:"100000" nullable:"true" doc:"audio track index; the file's default when left out"`
 	BurnSubtitle *int      `json:"burn_subtitle,omitempty" minimum:"0" maximum:"100000" nullable:"true" doc:"a picture subtitle (PGS, VobSub) to burn into the video"`
 	Replace      *string   `json:"replace,omitempty" maxLength:"2000" nullable:"true" doc:"the ticket of the play this continues"`
+	// The enum is quality.IDs(), kept in step by a test (schema_test.go).
+	Quality *string `json:"quality,omitempty" enum:"1080p,720p,480p" nullable:"true" doc:"a Quality preset the server shrinks the stream to (watch answer's qualities); left out plays the file at its own quality"`
+}
+
+// WatchQuality is one Quality menu preset (quality.Presets).
+type WatchQuality struct {
+	ID      string `json:"id" doc:"what the watch request's quality takes"`
+	Width   int    `json:"width" doc:"the picture fits in width x height"`
+	Height  int    `json:"height"`
+	Bitrate int    `json:"bitrate" doc:"the whole stream's ceiling, bits per second"`
 }
 
 // WatchTrack is one audio or subtitle track.
@@ -191,6 +124,7 @@ type WatchTrack struct {
 	Kind     string  `json:"kind,omitempty" required:"false" doc:"subtitles: text, ass or image"`
 	Default  bool    `json:"default"`
 	Forced   bool    `json:"forced,omitempty" required:"false"`
+	HI       bool    `json:"hearing_impaired,omitempty" required:"false" doc:"subtitles: for the hard of hearing (SDH)"`
 	External bool    `json:"external,omitempty" required:"false"`
 	Channels int     `json:"channels,omitempty" required:"false"`
 	URL      *string `json:"url,omitempty" required:"false" nullable:"true" doc:"subtitles: where the player reads a text or ASS track"`
@@ -218,30 +152,37 @@ type WatchNext struct {
 
 // WatchOut is everything the player needs.
 type WatchOut struct {
-	Ticket     string         `json:"ticket" doc:"the stream ticket: in every stream address and every report"`
-	PlayID     string         `json:"play_id"`
-	Mode       string         `json:"mode" enum:"direct,hls"`
-	URL        string         `json:"url"`
-	DurationS  float64        `json:"duration_s"`
-	ResumeS    float64        `json:"resume_s" doc:"where the person left off; 0 from the start"`
-	Title      string         `json:"title"`
-	MediaType  string         `json:"media_type"`
-	TMDBID     int            `json:"tmdb_id"`
-	Season     *int           `json:"season" required:"false" nullable:"true"`
-	Episode    *int           `json:"episode" required:"false" nullable:"true"`
-	Key        string         `json:"key"`
-	ItemID     string         `json:"jellyfin_item_id"`
-	Backdrop   string         `json:"backdrop"`
-	Audio      []WatchTrack   `json:"audio" nullable:"false"`
-	AudioIndex *int           `json:"audio_index" required:"false" nullable:"true"`
-	Subtitles  []WatchTrack   `json:"subtitles" nullable:"false"`
-	Subtitle   *int           `json:"subtitle_index" required:"false" nullable:"true" doc:"the subtitle to show at the start"`
-	BurntIndex *int           `json:"burnt_subtitle" required:"false" nullable:"true"`
-	Chapters   []WatchChapter `json:"chapters" nullable:"false"`
-	Segments   []WatchSegment `json:"segments" nullable:"false"`
-	Next       *WatchNext     `json:"next,omitempty" required:"false" doc:"the episode after this one; left out at the end"`
-	Fonts      []string       `json:"fonts" nullable:"false" doc:"fonts embedded in the file, for styled subtitles"`
-	Source     string         `json:"source,omitempty" required:"false" enum:"library,jellyfin" doc:"where the file comes from: Movie Night's own library or Jellyfin"`
+	Ticket         string           `json:"ticket" doc:"the stream ticket: in every stream address and every report"`
+	PlayID         string           `json:"play_id"`
+	Mode           string           `json:"mode" enum:"direct,hls"`
+	URL            string           `json:"url"`
+	DurationS      float64          `json:"duration_s"`
+	ResumeS        float64          `json:"resume_s" doc:"where the person left off; 0 from the start"`
+	Title          string           `json:"title"`
+	Year           *int             `json:"year,omitempty" required:"false"`
+	MediaType      string           `json:"media_type"`
+	TMDBID         int              `json:"tmdb_id"`
+	Season         *int             `json:"season" required:"false" nullable:"true"`
+	Episode        *int             `json:"episode" required:"false" nullable:"true"`
+	Key            string           `json:"key"`
+	ItemID         string           `json:"jellyfin_item_id"`
+	Backdrop       string           `json:"backdrop"`
+	Audio          []WatchTrack     `json:"audio" nullable:"false"`
+	AudioIndex     *int             `json:"audio_index" required:"false" nullable:"true"`
+	Subtitles      []WatchTrack     `json:"subtitles" nullable:"false"`
+	Subtitle       *int             `json:"subtitle_index" required:"false" nullable:"true" doc:"the file's subtitle to start with: the one picked for this title before, else the person's language and subtitle mode; on a restart, the burnt-in one"`
+	SubtitleOnline *int64           `json:"subtitle_online_id,omitempty" required:"false" nullable:"true" doc:"the stored online subtitle to start with instead (online_subtitles)"`
+	Online         []OnlineSubtitle `json:"online_subtitles" nullable:"false" doc:"subtitles found online for this file, the household's"`
+	Search         bool             `json:"subtitle_search" doc:"Search online can find more (a subtitle source is set up)"`
+	BurntIndex     *int             `json:"burnt_subtitle" required:"false" nullable:"true"`
+	Chapters       []WatchChapter   `json:"chapters" nullable:"false"`
+	Segments       []WatchSegment   `json:"segments" nullable:"false"`
+	Next           *WatchNext       `json:"next,omitempty" required:"false" doc:"the episode after this one; left out at the end"`
+	Fonts          []string         `json:"fonts" nullable:"false" doc:"fonts embedded in the file, for styled subtitles"`
+	Source         string           `json:"source,omitempty" required:"false" enum:"library,jellyfin" doc:"where the file comes from: Movie Night's own library or Jellyfin"`
+	Qualities      []WatchQuality   `json:"qualities" nullable:"false" doc:"the Quality presets that shrink this file, largest first; empty for a small file"`
+	Quality        string           `json:"quality" doc:"the preset this stream is shrunk to; empty: the file's own quality (also when the asked preset would not shrink it)"`
+	QualityBusy    bool             `json:"quality_busy,omitempty" required:"false" doc:"a preset was asked for, every transcode slot was taken, and the film plays at its own quality instead"`
 }
 
 // WatchReportIn is the player saying where it is.

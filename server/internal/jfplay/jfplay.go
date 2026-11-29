@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"movienight/server/internal/clients"
+	"movienight/server/internal/media/quality"
 )
 
 // TicksPerSecond is Jellyfin's time unit (100 ns).
@@ -138,8 +139,14 @@ type MediaStream struct {
 	Channels             int    `json:"Channels"`
 	IsDefault            bool   `json:"IsDefault"`
 	IsForced             bool   `json:"IsForced"`
+	IsHearingImpaired    bool   `json:"IsHearingImpaired"` // Jellyfin 10.9 and later
 	IsExternal           bool   `json:"IsExternal"`
 	IsTextSubtitleStream bool   `json:"IsTextSubtitleStream"`
+	// The picture's size and a stream's bitrate (bits/s), for the Quality
+	// menu; 0 when Jellyfin does not know.
+	Width   int   `json:"Width"`
+	Height  int   `json:"Height"`
+	BitRate int64 `json:"BitRate"`
 }
 
 // Attachment is a file embedded in the source (an MKV's fonts).
@@ -159,6 +166,7 @@ type Source struct {
 	SupportsDirectStream       bool          `json:"SupportsDirectStream"`
 	SupportsTranscoding        bool          `json:"SupportsTranscoding"`
 	TranscodingURL             string        `json:"TranscodingUrl"`
+	Bitrate                    int64         `json:"Bitrate"` // the whole file's, bits/s; 0 when unknown
 	DefaultAudioStreamIndex    *int          `json:"DefaultAudioStreamIndex"`
 	DefaultSubtitleStreamIndex *int          `json:"DefaultSubtitleStreamIndex"`
 	MediaStreams               []MediaStream `json:"MediaStreams"`
@@ -183,6 +191,10 @@ type InfoRequest struct {
 	// NoDirect refuses direct play: a browser plays one audio track of a
 	// file, so another track (or a burnt-in subtitle) needs Jellyfin's HLS.
 	NoDirect bool
+	// Quality is the Quality menu's preset: Jellyfin is asked for at most
+	// its bitrate and its picture size (Profile), and transcodes to fit.
+	// Original (the zero value) asks for MaxBitrate.
+	Quality quality.Preset
 }
 
 // MaxBitrate is the bitrate the player asks Jellyfin for (bits/s). High on
@@ -193,8 +205,8 @@ const MaxBitrate = 120_000_000
 // PlaybackInfo asks Jellyfin how this browser can play an item.
 func (c *Client) PlaybackInfo(ctx context.Context, a Auth, itemID string, r InfoRequest) (Info, error) {
 	body := map[string]any{
-		"DeviceProfile":        Profile(r.Caps),
-		"MaxStreamingBitrate":  MaxBitrate,
+		"DeviceProfile":        Profile(r.Caps, r.Quality),
+		"MaxStreamingBitrate":  maxBitrate(r.Quality),
 		"EnableDirectPlay":     !r.NoDirect,
 		"EnableDirectStream":   !r.NoDirect,
 		"EnableTranscoding":    true,
@@ -256,6 +268,7 @@ type Item struct {
 	Season       *int      `json:"ParentIndexNumber"`
 	Episode      *int      `json:"IndexNumber"`
 	LocationType string    `json:"LocationType"`
+	Year         *int      `json:"ProductionYear"`
 	RunTimeTicks int64     `json:"RunTimeTicks"`
 	Chapters     []Chapter `json:"Chapters"`
 	UserData     struct {

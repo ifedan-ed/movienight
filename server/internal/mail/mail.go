@@ -18,7 +18,7 @@
 // DRY_RUN reaches this package too: New then returns a mailer that sends
 // nothing (dryRun). DRY_RUN is the switch for running a copy of an install
 // (a test install, a check before an upgrade) without anything leaving it:
-// no Seerr requests, no Jellyfin played marks or sign-outs, no email. The
+// no requests to Radarr or Sonarr, no Jellyfin played marks or sign-outs, no email. The
 // Python sent email under DRY_RUN; a copy of the live database holds the
 // live members' addresses and digests, so it must not.
 package mail

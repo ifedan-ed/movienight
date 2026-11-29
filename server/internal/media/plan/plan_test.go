@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"movienight/server/internal/media/probe"
+	"movienight/server/internal/media/quality"
 )
 
 func file(container string, streams ...probe.Stream) *probe.Probe {
@@ -27,6 +28,12 @@ var chrome = Caps{DirectContainers: []string{"mp4", "webm"}, DirectVideo: []stri
 var safari = Caps{DirectContainers: []string{"mp4"}, DirectVideo: []string{"h264", "hevc"},
 	DirectAudio: []string{"aac", "mp3", "ac3", "eac3", "alac", "flac"}, HLSVideo: []string{"h264", "hevc"},
 	HLSAudio: []string{"aac", "mp3", "ac3", "eac3", "flac"}, AudioChannels: 2}
+
+// app is the phone app's mpv (mobile/src/lib/player/logic.ts CAPS): every
+// container and codec in the vocabulary, MKV, DTS and TrueHD included.
+var app = Caps{DirectContainers: []string{"mp4", "webm", "mkv"}, DirectVideo: []string{"h264", "hevc", "av1", "vp9", "vp8"},
+	DirectAudio: []string{"aac", "mp3", "opus", "flac", "ac3", "eac3", "vorbis", "alac", "dts", "truehd"},
+	HLSVideo: []string{"h264", "hevc", "av1", "vp9", "vp8"}, HLSAudio: []string{"aac", "mp3", "opus", "flac", "ac3", "eac3", "vorbis", "alac"}}
 
 func ip(n int) *int { return &n }
 
@@ -77,11 +84,19 @@ func TestDecide(t *testing.T) {
 			Plan{Mode: Transcode, Audio: 1, AudioCopy: true, Burn: -1}},
 		{"an old codec is transcoded", file("avi", video(0, "mpeg4"), audio(1, "mp3", 2)), chrome, nil, nil,
 			Plan{Mode: Transcode, Audio: 1, AudioCopy: true, Burn: -1}},
+		// The phone app plays an MKV as it is (mpv seeks in it by the file's
+		// own index, exactly), DTS and TrueHD too; a browser never lists mkv.
+		{"the app plays hevc dts mkv as it is", file("mkv", video(0, "hevc"), audio(1, "dts", 6)), app, nil, nil,
+			Plan{Mode: Direct, Audio: 1, Burn: -1}},
+		{"the app plays h264 truehd mkv as it is", file("mkv", video(0, "h264"), audio(1, "truehd", 8)), app, nil, nil,
+			Plan{Mode: Direct, Audio: 1, Burn: -1}},
+		{"dts in mp4 is still not direct", file("mp4", video(0, "h264"), audio(1, "dts", 6)), app, nil, nil,
+			Plan{Mode: Remux, Audio: 1, Channels: 2, Burn: -1}},
 		{"a text subtitle never forces a transcode", file("mp4", video(0, "h264"), audio(1, "aac", 2), srt), chrome, nil, nil,
 			Plan{Mode: Direct, Audio: 1, Burn: -1}},
 	}
 	for _, c := range cases {
-		got, err := Decide(c.p, c.c, c.audio, c.burn)
+		got, err := Decide(c.p, c.c, c.audio, c.burn, quality.Original)
 		if err != nil {
 			t.Errorf("%s: %v", c.name, err)
 			continue
@@ -94,10 +109,10 @@ func TestDecide(t *testing.T) {
 
 func TestDecideRefuses(t *testing.T) {
 	p := file("mkv", video(0, "h264"), audio(1, "aac", 2), probe.Stream{Index: 2, Type: "subtitle", Codec: "subrip"})
-	if _, err := Decide(p, chrome, ip(5), nil); err != ErrNoAudio {
+	if _, err := Decide(p, chrome, ip(5), nil, quality.Original); err != ErrNoAudio {
 		t.Errorf("missing audio track: %v", err)
 	}
-	if _, err := Decide(p, chrome, nil, ip(2)); err != ErrNoSubtitle {
+	if _, err := Decide(p, chrome, nil, ip(2), quality.Original); err != ErrNoSubtitle {
 		t.Errorf("burning a text subtitle: %v", err)
 	}
 }
@@ -108,15 +123,85 @@ func TestStringParse(t *testing.T) {
 		{Mode: Remux, Audio: 2, AudioCopy: true, Burn: -1},
 		{Mode: Transcode, Audio: 1, Channels: 6, Burn: 4, ToneMap: true},
 		{Mode: Transcode, Audio: -1, Burn: -1},
+		{Mode: Transcode, Audio: 1, Channels: 2, Burn: -1, Quality: "720p"},
 	} {
 		got, err := Parse(p.String())
 		if err != nil || got != p {
 			t.Errorf("%+v: round trip gave %+v, %v", p, got, err)
 		}
 	}
-	for _, bad := range []string{"", "m=x", "m=remux&b=3", "m=remux&a=x", "m=remux&zz=1", "m=transcode&ch=40", "%zz"} {
+	// A quality only from the fixed list, and only on a transcode: a
+	// ticket never carries a size or a bitrate of its own.
+	for _, bad := range []string{"", "m=x", "m=remux&b=3", "m=remux&a=x", "m=remux&zz=1", "m=transcode&ch=40", "%zz",
+		"m=transcode&q=721p", "m=transcode&q=1500k", "m=remux&q=720p", "m=direct&q=480p"} {
 		if _, err := Parse(bad); err == nil {
 			t.Errorf("%q was accepted", bad)
+		}
+	}
+}
+
+// big is a 1080p H.264/AAC MP4 at 12 Mbps: Chrome plays it as it is.
+func big() *probe.Probe {
+	v := video(0, "h264")
+	v.Width, v.Height = 1920, 1080
+	p := file("mp4", v, audio(1, "aac", 2))
+	p.BitRate = 12_000_000
+	return p
+}
+
+func preset(t *testing.T, id string) quality.Preset {
+	t.Helper()
+	q, ok := quality.Lookup(id)
+	if !ok {
+		t.Fatalf("no preset %q", id)
+	}
+	return q
+}
+
+// A Quality preset that shrinks the file makes a transcode at that
+// preset, whatever the browser could have played as it is, with the sound
+// encoded too (stereo unless the preset keeps surround).
+func TestDecideWithAQuality(t *testing.T) {
+	surround := chrome
+	surround.AudioChannels = 6
+	ac3 := file("mkv", func() probe.Stream { v := video(0, "h264"); v.Width, v.Height = 1920, 1080; return v }(), audio(1, "ac3", 6))
+	ac3.BitRate = 20_000_000 // a Blu-ray remux: 1080p alone would not shrink it
+	hdr := video(0, "hevc")
+	hdr.Width, hdr.Height, hdr.Transfer = 3840, 2160, "smpte2084"
+	cases := []struct {
+		name string
+		p    *probe.Probe
+		c    Caps
+		q    string
+		want Plan
+	}{
+		{"a file that plays as it is is shrunk to 720p", big(), chrome, "720p",
+			Plan{Mode: Transcode, Audio: 1, Channels: 2, Burn: -1, Quality: "720p"}},
+		{"1080p at 12 Mbps is shrunk to 8 Mbps at the same size", big(), chrome, "1080p",
+			Plan{Mode: Transcode, Audio: 1, Channels: 2, Burn: -1, Quality: "1080p"}},
+		{"720p mixes 5.1 down to stereo", ac3, surround, "720p",
+			Plan{Mode: Transcode, Audio: 1, Channels: 2, Burn: -1, Quality: "720p"}},
+		{"1080p keeps 5.1 on a surround output", ac3, surround, "1080p",
+			Plan{Mode: Transcode, Audio: 1, Channels: 6, Burn: -1, Quality: "1080p"}},
+		{"HDR shrunk is still tone-mapped", file("mkv", hdr, audio(1, "eac3", 6)), chrome, "480p",
+			Plan{Mode: Transcode, Audio: 1, Channels: 2, Burn: -1, ToneMap: true, Quality: "480p"}},
+		// The remembered preset of a smaller file: it plays as at Original.
+		{"1080p of a 1080p file of unknown bitrate changes nothing", file("mkv", ac3.Streams...), chrome, "1080p",
+			Plan{Mode: Remux, Audio: 1, Channels: 2, Burn: -1}},
+		{"a file under the preset plays as it is", file("mp4", video(0, "h264"), audio(1, "aac", 2)), chrome, "480p",
+			Plan{Mode: Direct, Audio: 1, Burn: -1}},
+	}
+	for _, c := range cases {
+		got, err := Decide(c.p, c.c, nil, nil, preset(t, c.q))
+		if err != nil {
+			t.Errorf("%s: %v", c.name, err)
+			continue
+		}
+		if got != c.want {
+			t.Errorf("%s: got %+v, want %+v", c.name, got, c.want)
+		}
+		if _, err := Parse(got.String()); err != nil {
+			t.Errorf("%s: the plan doesn't travel: %v", c.name, err)
 		}
 	}
 }

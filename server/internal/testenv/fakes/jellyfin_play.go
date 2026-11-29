@@ -40,7 +40,7 @@ func clipSource(id string) JSON {
 			{"Type": "Audio", "Index": 2, "Codec": "aac", "Language": "ger", "DisplayTitle": "Deutsch", "Channels": 2},
 			{"Type": "Subtitle", "Index": 3, "Codec": "subrip", "Language": "eng", "DisplayTitle": "English", "IsTextSubtitleStream": true},
 			{"Type": "Subtitle", "Index": 4, "Codec": "subrip", "Language": "fre", "DisplayTitle": "Français", "IsTextSubtitleStream": true, "IsExternal": true},
-			{"Type": "Subtitle", "Index": 5, "Codec": "ass", "Language": "eng", "DisplayTitle": "English (styled)", "IsTextSubtitleStream": true},
+			{"Type": "Subtitle", "Index": 5, "Codec": "ass", "Language": "eng", "Title": "Styled", "DisplayTitle": "English (styled)", "IsTextSubtitleStream": true},
 			{"Type": "Subtitle", "Index": 6, "Codec": "PGSSUB", "Language": "eng", "DisplayTitle": "English (picture)"},
 		}}
 }

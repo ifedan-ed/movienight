@@ -68,32 +68,45 @@ func TestTheScheduleOfAFullInstall(t *testing.T) {
 	env := testbase.BaseEnv(t)
 	env["SMTP_HOST"], env["MDBLIST_API_KEY"] = "smtp.test", "k"
 	env["LITELLM_API_KEY"], env["LITELLM_MODEL"], env["LITELLM_BASE_URL"] = "k", "m", "http://litellm.test"
+	radarr := map[string]string{"RADARR_URL": "http://radarr.test", "RADARR_API_KEY": "k", "RADARR_ROOT_FOLDER": "/movies",
+		"RADARR_QUALITY_PROFILE": "1"}
+	for k, v := range radarr {
+		env[k] = v
+	}
 	cfg := env.Config(t)
 	svc := build(cfg, pool, kv, clients.NewSet(cfg, kv, quiet), quiet)
 	got := map[string]bool{}
+	groups := map[string]string{}
 	for _, j := range schedule(cfg, svc, quiet) {
 		if got[j.Name] {
 			t.Fatalf("%s twice", j.Name)
 		}
-		got[j.Name] = true
+		got[j.Name], groups[j.Name] = true, j.Group
 		if next := j.Schedule.Next(time.Now()); !next.After(time.Now()) {
 			t.Fatalf("%s: next run %s is not ahead", j.Name, next)
 		}
 	}
 	for _, name := range []string{"plays", "library", "imdb", "mdblist", "titles", "catalog", "digest-week",
-		"digest-month", "digest-year", "digest-catch-up", "cleanup"} {
+		"digest-month", "digest-year", "digest-catch-up", "cleanup", "up-next", "up-next-changes", "arr-imports", "image-fill"} {
 		if !got[name] {
 			t.Errorf("%s is not scheduled", name)
 		}
 	}
-	// Switched off, a job is left out.
-	env["IMDB_RATINGS_ENABLED"], env["CATALOG_ENABLED"] = "false", "false"
+	// The sync an import sets going and the scheduled one never run at once.
+	if groups["arr-imports"] == "" || groups["arr-imports"] != groups["library"] {
+		t.Errorf("arr-imports in group %q, library in %q", groups["arr-imports"], groups["library"])
+	}
+	// Switched off, a job is left out (arr-imports with no Radarr or Sonarr).
+	env["IMDB_RATINGS_ENABLED"], env["CATALOG_ENABLED"], env["IMAGE_FILL_ENABLED"] = "false", "false", "false"
 	delete(env, "SMTP_HOST")
 	delete(env, "MDBLIST_API_KEY")
+	for k := range radarr {
+		delete(env, k)
+	}
 	cfg = env.Config(t)
 	for _, j := range schedule(cfg, build(cfg, pool, kv, clients.NewSet(cfg, kv, quiet), quiet), quiet) {
 		switch j.Name {
-		case "imdb", "catalog", "mdblist", "digest-week", "digest-catch-up":
+		case "imdb", "catalog", "mdblist", "digest-week", "digest-catch-up", "arr-imports", "image-fill":
 			t.Errorf("%s scheduled while off", j.Name)
 		}
 	}

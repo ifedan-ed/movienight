@@ -7,12 +7,14 @@ import { Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, 
 import { useQuery } from "@tanstack/react-query";
 import { router } from "expo-router";
 
-import { api, titlePath } from "../lib/api";
-import { isIntentLink, openIntentLink } from "../lib/intent";
+import { api, serverUrl, titlePath } from "../lib/api";
 import { send } from "../lib/outbox";
+import { playChoice, watchPath } from "../lib/playChoice";
+import { until, upNextAction } from "../lib/upNext";
 import { caret, colors } from "../lib/theme";
+import { focusRing, isTV } from "../lib/tv";
 import { getTitleState, setTitleState, useTitleState } from "../lib/titleState";
-import type { MeOut, PlayInfo, PlayOut, TitleState, Watch } from "../lib/types";
+import type { MeOut, PlayInfo, TitleState, UpNextItem, Watch } from "../lib/types";
 import { Icon, type IconName } from "./Icon";
 import { Sheet } from "./Sheet";
 import { RatingLabel, Stars } from "./Stars";
@@ -21,42 +23,43 @@ import { Button, tap, useToast } from "./ui";
 export type T = { key: string; media_type: "movie" | "tv"; tmdb_id: number; title: string };
 
 const REQUEST_FIELDS = ["in_library", "jellyfin_id", "jellyfin_url", "request", "progress", "requested_at"] as const;
+const AVAILABLE_FOR = 5 * 60000;
 const requestPart = (st: Partial<TitleState>) => Object.fromEntries(REQUEST_FIELDS.filter((f) => f in st).map((f) => [f, (st as any)[f]]));
-
-function until(iso?: string | null) {
-  if (!iso) return "";
-  const s = (new Date(iso).getTime() - Date.now()) / 1000;
-  if (s <= 60) return "almost done";
-  if (s < 3600) return `${Math.round(s / 60)} min left`;
-  if (s < 86400) return `${Math.round(s / 3600)} h left`;
-  return `${Math.round(s / 86400)} d left`;
-}
 
 // ---------------------------------------------------------------------------
 // Play / Request
 // ---------------------------------------------------------------------------
 
-export function PrimaryButton({ t, next }: { t: T; next?: { season: number; episode: number; label: string } | null }) {
+/** `preferred`: on a TV, the remote's focus starts here (the title page). */
+export function PrimaryButton({ t, next, preferred }: { t: T; next?: { season: number; episode: number; label: string } | null; preferred?: boolean }) {
   const s = useTitleState(t.key);
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const [playOpen, setPlayOpen] = useState(false);
   const poll = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const availableSince = useRef(0);
 
   useEffect(() => {
-    // Live status while requested or downloading.
+    // Live status while requested or downloading. Once Radarr or Sonarr has
+    // the files the worker finds them within a couple of minutes of the
+    // import (its arr-imports job): asked more slowly until Play shows, for
+    // at most AVAILABLE_FOR (a file no library reads would otherwise be
+    // asked about for as long as the screen stays open).
     const waiting = s.request === "pending" || s.request === "processing" || s.request === "partial";
-    if (!waiting) return;
+    const landing = s.request === "available" && !s.in_library;
+    if (!landing) availableSince.current = 0;
+    else if (!availableSince.current) availableSince.current = Date.now();
+    if (!waiting && !(landing && Date.now() - availableSince.current <= AVAILABLE_FOR)) return;
     poll.current = setTimeout(async () => {
       try { setTitleState(t.key, requestPart(await api.get<TitleState>(`${titlePath(t)}/status`))); } catch { /* next time */ }
-    }, 8000);
+    }, waiting ? 8000 : 15000);
     return () => { if (poll.current) clearTimeout(poll.current); };
   }, [s, t]);
 
   if (s.in_library) {
     return (
       <>
-        <Button kind="play" icon="play" label={next ? next.label : "Play"} onPress={() => setPlayOpen(true)} />
+        <Button kind="play" icon="play" label={next ? next.label : "Play"} onPress={() => setPlayOpen(true)} preferred={isTV && preferred} />
         {playOpen ? <PlaySheet t={t} season={next?.season} episode={next?.episode} onClose={() => setPlayOpen(false)} /> : null}
       </>
     );
@@ -65,7 +68,11 @@ export function PrimaryButton({ t, next }: { t: T; next?: { season: number; epis
     const p = s.progress;
     return <Button kind="status" icon={p ? "download" : "clock"} label={p ? `Downloading ${p.percent}%${p.eta ? " · " + until(p.eta) : ""}` : "Requested · waiting for a download"} disabled />;
   }
-  if (s.request === "pending") return <Button kind="status" icon="clock" label="Requested · waiting for approval" disabled />;
+  if (s.request === "pending") return <Button kind="status" icon="clock" label="Requested · waiting for a release" disabled />;
+  // Radarr or Sonarr has the files; the worker's scan finds them within a couple of minutes.
+  if (s.request === "available") return <Button kind="status" icon="check" label="Available" disabled />;
+  // A kid's request waiting for a grown-up.
+  if (s.request === "approval") return <Button kind="status" icon="clock" label="Asked a grown-up" disabled />;
   if (s.request === "dry_run") return <Button kind="status" icon="info" label="Test mode: request not sent" disabled />;
   return (
     <Button kind="request" icon="download" label="Request" busy={busy} onPress={async () => {
@@ -80,87 +87,97 @@ export function PrimaryButton({ t, next }: { t: T; next?: { season: number; epis
   );
 }
 
+/** An Up next card's button, for a next episode nobody has yet: Request for
+ * that season only (as the website's card), or how far Sonarr is with it.
+ * Home's next load brings the card's own state; until then the request's
+ * answer stands. The show's badges follow the answer everywhere else. */
+export function UpNextRequest({ e }: { e: UpNextItem }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  // The tap's answer, with the card it answered: once Home sends the card
+  // with another state, the fresh card is newer and wins.
+  const seen = `${e.request ?? ""}:${e.download?.percent ?? ""}`;
+  const [answer, setAnswer] = useState<{ seen: string; state: Pick<TitleState, "request" | "progress"> } | null>(null);
+  const live = answer?.seen === seen ? answer.state : null;
+  // Usually cached already (Profile); only a kid's profile can be refused.
+  const me = useQuery({ queryKey: ["me"], queryFn: () => api.get<MeOut>("/api/v1/me") });
+  const a = upNextAction(e, { live, profile: me.data?.profile });
+  if (a.kind === "play") return null;
+  if (a.kind === "status") {
+    return (
+      <View style={[st.upBtn, st.upStatus]} accessibilityRole="text" accessibilityLabel={a.spoken || a.label} testID="upnext-status">
+        {a.percent != null ? <View style={[st.upFill, { width: `${a.percent}%` }]} /> : null}
+        <View style={st.upIcon}><Icon name={a.icon} size={17} color="#d6e4ff" /></View>
+        <Text style={[st.upText, { color: "#d6e4ff" }]} numberOfLines={1}>{a.label}</Text>
+      </View>
+    );
+  }
+  const t = { key: e.key!, media_type: "tv" as const, tmdb_id: e.tmdb_id!, title: e.title || "" };
+  const ask = async () => {
+    setBusy(true);
+    try {
+      const res = await api.post<{ already: boolean; state: TitleState }>(`${titlePath(t)}/request`, { seasons: [a.season] });
+      setTitleState(t.key, requestPart(res.state));
+      setAnswer({ seen, state: { request: res.state.request, progress: res.state.progress } });
+      toast(res.already ? "Already requested — showing its status" : `Requested ${t.title}, season ${a.season}`);
+    } catch (err: any) { toast(err.message, { error: true }); }
+    setBusy(false);
+  };
+  return (
+    <Pressable onPress={() => { tap(); ask(); }} disabled={busy} testID="upnext-request" accessibilityRole="button"
+      accessibilityLabel={`Request ${t.title}, season ${a.season}`}
+      style={({ pressed, focused }) => [st.upBtn, st.upRequest, busy && { opacity: 0.7 }, pressed && { transform: [{ scale: 0.97 }] }, focused && focusRing]}>
+      <View style={st.upIcon}><Icon name="download" size={17} color={colors.accentInk} /></View>
+      <Text style={[st.upText, { color: colors.accentInk }]} numberOfLines={1}>{busy ? "Requesting…" : "Request"}</Text>
+    </Pressable>
+  );
+}
+
+// The app's own player (mpv) runs on iPhone and on Android 8 and later:
+// libmpv-android needs API 26.
+const PLAY_HERE = Platform.OS === "ios" || (Platform.OS === "android" && Number(Platform.Version) >= 26);
+
+/** Opens the app's own player on a title or episode. */
+function playHere(t: T, season?: number | null, episode?: number | null) {
+  router.push({
+    pathname: "/watch/[media]/[id]",
+    params: { media: t.media_type, id: String(t.tmdb_id), ...(season != null && episode != null ? { season: String(season), episode: String(episode) } : {}) },
+  });
+}
+
+/** Play: the app's own player, at once; the play info says whether the
+ * title plays at all and which episode (a show's next one when none is
+ * named). A sheet shows only for a title not in any library, or on a
+ * device without a player of its own (the website's then). */
 export function PlaySheet({ t, season, episode, onClose }: { t: T; season?: number; episode?: number; onClose: () => void }) {
   const toast = useToast();
   const [info, setInfo] = useState<PlayInfo | null>(null);
-  const [player, setPlayer] = useState<string>("");
-  const [sub, setSub] = useState<number | null>(null);
-  const [busy, setBusy] = useState(false);
 
-  // Keyed on the title, not the object: the page makes a new one each time it
-  // redraws, which would put back the default player and subtitle.
+  // Keyed on the title, not the object: the page makes a new one each time
+  // it redraws.
   useEffect(() => {
     const qs = season != null && episode != null ? `?season=${season}&episode=${episode}` : "";
     api.get<PlayInfo>(`${titlePath(t)}/play${qs}`).then((i) => {
+      if (playChoice(i, { playHere: PLAY_HERE }).kind === "here") {
+        onClose();
+        playHere(t, i.season ?? season, i.episode ?? episode);
+        return;
+      }
       setInfo(i);
-      setPlayer(i.default_player);
-      setSub(i.chosen_subtitle ?? null);
     }).catch((e) => { toast(e.message, { error: true }); onClose(); });
   }, [t.media_type, t.tmdb_id, season, episode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!info) return null;
-  if (!info.available) {
+  const choice = playChoice(info, { playHere: PLAY_HERE });
+  if (choice.kind === "missing") {
     return <Sheet visible onClose={onClose} title={t.title} sub="This isn't in the library yet."><Button label="Close" onPress={onClose} /></Sheet>;
   }
-  if (!info.linked) {
-    return (
-      <Sheet visible onClose={onClose} title={info.title || t.title}>
-        <Button kind="request" icon="plug" label="Connect Jellyfin" onPress={() => { onClose(); router.push("/settings/jellyfin"); }} />
-        <View style={{ height: 8 }} />
-        {info.web_url ? <Button icon="play" label="Open in Jellyfin" onPress={() => { onClose(); Linking.openURL(info.web_url!); }} /> : null}
-      </Sheet>
-    );
-  }
-  const textSubs = (info.subtitles || []).filter((s) => s.text);
-  const start = async () => {
-    if (player === "jellyfin" && info.web_url) { onClose(); Linking.openURL(info.web_url); return; }
-    setBusy(true);
-    let out: PlayOut;
-    try {
-      out = await api.post<PlayOut>(`${titlePath(t)}/play`, {
-        player, season: info.season ?? season, episode: info.episode ?? episode, subtitle: sub, return_to: "app",
-      });
-    } catch (e: any) {
-      toast(e.message, { error: true });
-      setBusy(false);
-      return;
-    }
-    onClose();
-    try {
-      if (Platform.OS === "android" && isIntentLink(out.url)) await openIntentLink(out.url);  // VLC (Android)
-      else await Linking.openURL(out.url);
-    } catch {
-      // Never the phone's own message: it repeats the link, Jellyfin token
-      // and all. The Play just started is closed, so nobody is asked about it.
-      toast("That player isn't installed on this phone", { error: true });
-      send("POST", `/api/v1/play/${encodeURIComponent(out.session_id)}/finish`, { outcome: "dismissed" });
-    }
-  };
+  // Started from the effect above, without a sheet.
+  if (choice.kind === "here") return null;
+  const sn = info.season ?? season, en = info.episode ?? episode;
   return (
     <Sheet visible onClose={onClose} title={info.title || t.title}>
-      <Text style={st.mini}>PLAY IN</Text>
-      <View style={st.players}>
-        {info.players.map((p) => (
-          <Pressable key={p.id} onPress={() => { tap(); setPlayer(p.id); }} style={[st.player, p.id === player && st.playerOn]}>
-            <Text style={[st.playerText, p.id === player && { color: colors.accent }]}>{p.name}</Text>
-          </Pressable>
-        ))}
-      </View>
-      {textSubs.length && player !== "jellyfin" ? (
-        <>
-          <Text style={st.mini}>SUBTITLES</Text>
-          <View style={st.players}>
-            <Pressable onPress={() => setSub(null)} style={[st.subChip, sub == null && st.playerOn]}><Text style={[st.playerText, sub == null && { color: colors.accent }]}>Off</Text></Pressable>
-            {textSubs.map((s) => (
-              <Pressable key={s.index} onPress={() => { tap(); setSub(s.index); }} style={[st.subChip, sub === s.index && st.playerOn]}>
-                <Text style={[st.playerText, sub === s.index && { color: colors.accent }]}>{s.label.replace(/ - (Default|SUBRIP|SRT|ASS|SSA|WEBVTT|PGSSUB)\b/gi, "")}{s.external ? " · file" : ""}</Text>
-              </Pressable>
-            ))}
-          </View>
-        </>
-      ) : null}
-      <View style={{ height: 14 }} />
-      <Button kind="play" icon="play" label={player === "jellyfin" ? "Open in Jellyfin" : "Play"} busy={busy} onPress={start} />
+      <Button kind="play" icon="play" label="Play on the website" onPress={() => { onClose(); Linking.openURL(serverUrl() + watchPath(t.media_type, t.tmdb_id, sn, en)); }} />
     </Sheet>
   );
 }
@@ -173,7 +190,7 @@ function Tile({ icon, label, look, onPress, testID }: { icon: IconName; label: s
   const c = look === "on" ? colors.accent : look === "ok" ? colors.ok : look === "fav" ? colors.fav : colors.text2;
   return (
     <Pressable onPress={() => { tap(); onPress(); }} testID={testID} accessibilityRole="button" accessibilityLabel={label}
-      style={({ pressed }) => [st.tile, look && { borderColor: c, backgroundColor: `${c}1f` }, pressed && { transform: [{ scale: 0.96 }] }]}>
+      style={({ pressed, focused }) => [st.tile, look && { borderColor: c, backgroundColor: `${c}1f` }, pressed && { transform: [{ scale: 0.96 }] }, focused && focusRing]}>
       <Icon name={icon} size={25} color={c} />
       {/* Two lines: "Favorited show" doesn't fit one on a phone. */}
       <Text style={[st.tileText, { color: c }]} numberOfLines={2}>{label}</Text>
@@ -525,16 +542,21 @@ function DayPicker({ onPick }: { onPick: (d: Date) => void }) {
 }
 
 const st = StyleSheet.create({
+  // The Up next card's button: smaller than the title page's, as the
+  // website's (.lwait .lact .btn); the fill shows the download's progress.
+  upBtn: { height: 40, paddingHorizontal: 14, borderRadius: 12, flexDirection: "row", alignItems: "center", gap: 7, overflow: "hidden", maxWidth: "100%" },
+  upRequest: { backgroundColor: colors.accent },
+  upStatus: { backgroundColor: "rgba(20,32,58,0.92)", borderWidth: 1, borderColor: "rgba(121,168,255,0.4)" },
+  upFill: { position: "absolute", left: 0, top: 0, bottom: 0, backgroundColor: "rgba(121,168,255,0.3)" },
+  // The label gives way to a long name, never the icon.
+  upIcon: { flexShrink: 0 },
+  upText: { fontSize: 14.5, fontWeight: "700", flexShrink: 1 },
   tiles: { flexDirection: "row", gap: 7, marginTop: 10 },
   tile: { flex: 1, minHeight: 70, borderRadius: 15, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, alignItems: "center", justifyContent: "center", gap: 6, paddingHorizontal: 2 },
   tileText: { fontSize: 12, fontWeight: "700", textAlign: "center" },
   epRateN: { color: colors.accent, fontSize: 12, fontWeight: "800", lineHeight: 13, marginTop: 1 },
   mini: { color: colors.text3, fontSize: 12.5, fontWeight: "800", letterSpacing: 1, marginTop: 12, marginBottom: 8 },
-  players: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  player: { minWidth: 110, height: 48, borderRadius: 13, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, alignItems: "center", justifyContent: "center", paddingHorizontal: 12, flexGrow: 1 },
   playerOn: { backgroundColor: colors.accentSoft, borderColor: "rgba(245,183,59,0.5)" },
-  playerText: { color: colors.text2, fontWeight: "700", fontSize: 15 },
-  subChip: { height: 40, borderRadius: 999, paddingHorizontal: 14, backgroundColor: "rgba(255,255,255,0.07)", borderWidth: 1, borderColor: colors.line, justifyContent: "center" },
   opt: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 56, paddingHorizontal: 14, borderRadius: 14, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, marginTop: 8 },
   optText: { color: colors.text, fontSize: 16, fontWeight: "600" },
   optSub: { color: colors.text3, fontSize: 13, marginTop: 2 },

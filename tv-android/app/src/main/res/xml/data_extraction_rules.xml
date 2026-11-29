@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12 and later: what may leave the TV in a cloud backup or a
+     transfer to a new device. Never the sign-in (session.xml holds the
+     device token) or the saved screens (nav.xml, tied to that sign-in):
+     a new TV signs in by itself. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="session.xml" />
+        <exclude domain="sharedpref" path="nav.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="session.xml" />
+        <exclude domain="sharedpref" path="nav.xml" />
+    </device-transfer>
+</data-extraction-rules>

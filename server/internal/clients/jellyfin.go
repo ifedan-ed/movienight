@@ -16,13 +16,13 @@ import (
 // Two kinds of access:
 //   - the install's API key (admin): the library, anyone's plays, resume and
 //     next up, marking items played. It never leaves the server.
-//   - a person's own access token (from linking their account): it goes into
-//     their play links (stream and subtitle URLs), as Jellyfin's apps do.
+//   - a person's own access token (from linking their account): a play in
+//     Movie Night's player is reported to Jellyfin as theirs with it, so
+//     their resume point and Next Up follow. It never leaves the server.
 type Jellyfin struct {
 	http   *http.Client
 	images *http.Client
 	base   string
-	public string
 	apiKey string
 	// dryRun (DRY_RUN): the calls that change Jellyfin (played marks,
 	// signing a session out) return without sending anything. Reads and
@@ -66,8 +66,8 @@ func incomplete(status int, msg string) *IncompleteRead {
 }
 
 // NewJellyfin makes the client. images is the separate pool for posters.
-func NewJellyfin(c, images *http.Client, base, public, apiKey string, dryRun bool) *Jellyfin {
-	return &Jellyfin{http: c, images: images, base: strings.TrimRight(base, "/"), public: strings.TrimRight(public, "/"),
+func NewJellyfin(c, images *http.Client, base, apiKey string, dryRun bool) *Jellyfin {
+	return &Jellyfin{http: c, images: images, base: strings.TrimRight(base, "/"),
 		apiKey: apiKey, dryRun: dryRun}
 }
 
@@ -238,7 +238,9 @@ func (j *Jellyfin) allItems(ctx context.Context, path string, pageSize int, time
 func (j *Jellyfin) LibraryItems(ctx context.Context, userID string) ([]JSON, error) {
 	return j.allItems(ctx, "/Users/"+url.PathEscape(userID)+"/Items", libraryPage, libraryWait, url.Values{
 		"IncludeItemTypes": {"Movie,Series"}, "Recursive": {"true"},
-		"Fields":       {"Overview,Genres,People,ProviderIds,ProductionYear,OriginalTitle,DateCreated"},
+		// DateLastMediaAdded and RecursiveItemCount: a series' episodes
+		// changed (jfsync's episodes_sig, for Up next).
+		"Fields":       {"Overview,Genres,People,ProviderIds,ProductionYear,OriginalTitle,DateCreated,DateLastMediaAdded,RecursiveItemCount"},
 		"EnableImages": {"false"},
 		// A steady order, so pages do not shift as titles are renamed.
 		"SortBy": {"DateCreated,SortName"}, "SortOrder": {"Ascending"},
@@ -332,18 +334,6 @@ func (j *Jellyfin) MarkUnplayed(ctx context.Context, userID, itemID string) erro
 	}
 	_, err := j.request(ctx, http.MethodDelete, "/Users/"+url.PathEscape(userID)+"/PlayedItems/"+url.PathEscape(itemID), nil, nil, "", "", 0)
 	return err
-}
-
-// ServerID is the server's own id (Swiftfin's links name the server by it).
-func (j *Jellyfin) ServerID(ctx context.Context) (string, error) {
-	data, err := j.request(ctx, http.MethodGet, "/System/Info/Public", nil, nil, "", "", 0)
-	if err != nil {
-		return "", err
-	}
-	if data == nil {
-		return "", &JellyfinError{Status: http.StatusBadGateway, Msg: "no public system info"}
-	}
-	return str(data, "Id"), nil
 }
 
 // ---- Linking a person's account ----
@@ -461,30 +451,4 @@ func (j *Jellyfin) Image(ctx context.Context, itemID, kind string, maxWidth int)
 		ct = "image/jpeg"
 	}
 	return resp.Body, ct, nil
-}
-
-// ---- Links handed to players (a person's own token) ----
-
-// WebURL is the item's page in Jellyfin's web app.
-func (j *Jellyfin) WebURL(itemID string) string {
-	return j.public + "/web/#/details?id=" + url.QueryEscape(itemID)
-}
-
-// StreamURL is the original file, untouched (players read embedded tracks).
-func (j *Jellyfin) StreamURL(itemID, mediaSourceID, container, token string) string {
-	ext := ""
-	if container != "" {
-		ext = "." + strings.Split(container, ",")[0]
-	}
-	q := url.Values{"static": {"true"}, "mediaSourceId": {mediaSourceID}, "api_key": {token}}
-	return fmt.Sprintf("%s/Videos/%s/stream%s?%s", j.public, url.PathEscape(itemID), ext, q.Encode())
-}
-
-// SubtitleURL is one subtitle track as a file.
-func (j *Jellyfin) SubtitleURL(itemID, mediaSourceID string, index int, token, format string) string {
-	if format == "" {
-		format = "srt"
-	}
-	q := url.Values{"api_key": {token}}
-	return fmt.Sprintf("%s/Videos/%s/%s/Subtitles/%d/0/Stream.%s?%s", j.public, url.PathEscape(itemID), url.PathEscape(mediaSourceID), index, format, q.Encode())
 }

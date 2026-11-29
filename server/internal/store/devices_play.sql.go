@@ -10,42 +10,21 @@ import (
 	"time"
 )
 
-const playSessionAsk = `-- name: PlaySessionAsk :one
-UPDATE play_sessions SET asked_at = $3
-WHERE id = $1 AND user_id = $2 AND asked_at IS NULL AND finished_at IS NULL
-RETURNING id
-`
-
-type PlaySessionAskParams struct {
-	ID      string
-	UserID  int32
-	AskedAt *time.Time
-}
-
-// PlaySessionAsk marks a Play asked about, once: "Finished it?" shows in
-// one place, not in every open tab.
-func (q *Queries) PlaySessionAsk(ctx context.Context, arg PlaySessionAskParams) (string, error) {
-	row := q.db.QueryRow(ctx, playSessionAsk, arg.ID, arg.UserID, arg.AskedAt)
-	var id string
-	err := row.Scan(&id)
-	return id, err
-}
-
 const playSessionCloseOpen = `-- name: PlaySessionCloseOpen :exec
 UPDATE play_sessions SET finished_at = now(), outcome = 'not_finished'
 WHERE user_id = $1 AND finished_at IS NULL
 `
 
-// PlaySessionCloseOpen: starting a film closes the ones before it, so
-// nobody is asked about a film they have moved on from.
+// PlaySessionCloseOpen: starting a film closes the ones before it; a
+// person plays one thing at a time.
 func (q *Queries) PlaySessionCloseOpen(ctx context.Context, userID int32) error {
 	_, err := q.db.Exec(ctx, playSessionCloseOpen, userID)
 	return err
 }
 
 const playSessionCreate = `-- name: PlaySessionCreate :one
-INSERT INTO play_sessions (id, user_id, media_type, tmdb_id, season, episode, title, jellyfin_item_id, player, started_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now())
+INSERT INTO play_sessions (id, user_id, media_type, tmdb_id, season, episode, title, jellyfin_item_id, started_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())
 RETURNING id, user_id, media_type, tmdb_id, season, episode, title, jellyfin_item_id, player, started_at, finished_at, outcome, asked_at
 `
 
@@ -58,7 +37,6 @@ type PlaySessionCreateParams struct {
 	Episode        *int32
 	Title          string
 	JellyfinItemID string
-	Player         string
 }
 
 func (q *Queries) PlaySessionCreate(ctx context.Context, arg PlaySessionCreateParams) (PlaySession, error) {
@@ -71,7 +49,6 @@ func (q *Queries) PlaySessionCreate(ctx context.Context, arg PlaySessionCreatePa
 		arg.Episode,
 		arg.Title,
 		arg.JellyfinItemID,
-		arg.Player,
 	)
 	var i PlaySession
 	err := row.Scan(
@@ -105,7 +82,7 @@ type PlaySessionFinishParams struct {
 	Outcome    *string
 }
 
-// PlaySessionFinish closes a Play once: of two answers at once (a double
+// PlaySessionFinish closes a play once: of two stops at once (a double
 // tap, two tabs) only one gets the row back, so a watch is recorded once.
 func (q *Queries) PlaySessionFinish(ctx context.Context, arg PlaySessionFinishParams) (PlaySession, error) {
 	row := q.db.QueryRow(ctx, playSessionFinish,
@@ -143,47 +120,9 @@ type PlaySessionGetParams struct {
 	UserID int32
 }
 
-// Play sessions ("Finished it?"), the scrobble token (package playback).
+// Plays in Movie Night's own players (package playback).
 func (q *Queries) PlaySessionGet(ctx context.Context, arg PlaySessionGetParams) (PlaySession, error) {
 	row := q.db.QueryRow(ctx, playSessionGet, arg.ID, arg.UserID)
-	var i PlaySession
-	err := row.Scan(
-		&i.ID,
-		&i.UserID,
-		&i.MediaType,
-		&i.TmdbID,
-		&i.Season,
-		&i.Episode,
-		&i.Title,
-		&i.JellyfinItemID,
-		&i.Player,
-		&i.StartedAt,
-		&i.FinishedAt,
-		&i.Outcome,
-		&i.AskedAt,
-	)
-	return i, err
-}
-
-const playSessionLatestOpen = `-- name: PlaySessionLatestOpen :one
-SELECT id, user_id, media_type, tmdb_id, season, episode, title, jellyfin_item_id, player, started_at, finished_at, outcome, asked_at FROM play_sessions
-WHERE user_id = $1 AND finished_at IS NULL AND NOT (player = ANY($2::text[]))
-  AND started_at >= $3
-ORDER BY started_at DESC, id DESC
-LIMIT 1
-`
-
-type PlaySessionLatestOpenParams struct {
-	UserID       int32
-	JellyfinApps []string
-	Since        time.Time
-}
-
-// PlaySessionLatestOpen is the latest open Play in an outside player
-// (not one of the apps that play through Jellyfin, which record their own
-// plays) started since the given time.
-func (q *Queries) PlaySessionLatestOpen(ctx context.Context, arg PlaySessionLatestOpenParams) (PlaySession, error) {
-	row := q.db.QueryRow(ctx, playSessionLatestOpen, arg.UserID, arg.JellyfinApps, arg.Since)
 	var i PlaySession
 	err := row.Scan(
 		&i.ID,
