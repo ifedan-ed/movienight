@@ -224,7 +224,7 @@ fetches it from `image.tmdb.org` once and keeps it on disk, and from then
 on serves the file itself. The worker also fills the store in ahead of
 time (the `image-fill` job below). `server/internal/images`.
 
-![Pictures: a browser, the phone app or a mail client asks the api for /img/w342/abc.jpg. A kept file is served from the store at once. A picture not kept yet is fetched from TMDB once, however many ask at the same moment, kept, and served. The worker's fill-in fetches ahead of time, a few a second.](../docs/images/picture-store.svg)
+![Pictures: a browser, the phone app or a mail client asks the api for /img/w342/abc.jpg. A kept file is served from the store at once. A picture not kept yet is fetched from TMDB once, however many ask at the same moment, kept, and served. The worker's fill-in fetches ahead of time, a few a second.](images/picture-store.svg)
 
 | What | Value | Where it's set | Why it exists / what happens when it's hit |
 |---|---|---|---|

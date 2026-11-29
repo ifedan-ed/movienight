@@ -56,7 +56,7 @@ single episodes.
 
 the owner chose (2026-11-28): the native app replaces the TV app under the same
 package, `com.example.movienight`, and `/tv` points at it. How it is set up
-is in [tv-android/README.md](../tv-android/README.md#google-play). 2.1.5 is
+is in [tv-android/README.md](https://github.com/ifedan-ed/movienight/blob/main/tv-android/README.md#google-play). 2.1.5 is
 the APK at `/tv` and is in Google Play review on the Android TV track. The
 options as they were weighed:
 
@@ -132,7 +132,7 @@ hardware decoder, AAC):
 
 ## The native app (tv-android/)
 
-See [tv-android/README.md](../tv-android/README.md) for the code's layout,
+See [tv-android/README.md](https://github.com/ifedan-ed/movienight/blob/main/tv-android/README.md) for the code's layout,
 building and testing. The screens:
 
 Walked by remote on the Android TV emulator (1920 x 1080) by

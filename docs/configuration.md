@@ -53,7 +53,7 @@ in Profile → Libraries.
 |---|---|---|---|
 | `MEDIA_URL` | api, worker | `http://media:8100`, set by `docker-compose.media.yml` | Where the api reaches the media service; set it yourself for one on another machine. Empty, with `MEDIA_SECRET` empty too: no libraries (Jellyfin may still be the source). One without the other stops startup |
 | `MEDIA_SECRET` | api, worker, media | required | See [Required](#required) |
-| `MEDIA_PUBLIC_URL` | api | (empty) | The media service's public address, an origin only (`https://media.example.com`). Set: library plays get their file, HLS, subtitle and font addresses there, so the video comes straight from the machine with the files, and the site's Content-Security-Policy allows that origin. Their links are signed with a key derived from `MEDIA_SECRET`, which the media service checks itself. Empty: library files pass through the api, as Jellyfin plays always do. Needs `MEDIA_URL`, and https when `PUBLIC_URL` is. The media service needs `MEDIA_ALLOWED_ORIGIN` ([self-hosting](../docs/self-hosting.md#video-straight-from-the-media-machine)) |
+| `MEDIA_PUBLIC_URL` | api | (empty) | The media service's public address, an origin only (`https://media.example.com`). Set: library plays get their file, HLS, subtitle and font addresses there, so the video comes straight from the machine with the files, and the site's Content-Security-Policy allows that origin. Their links are signed with a key derived from `MEDIA_SECRET`, which the media service checks itself. Empty: library files pass through the api, as Jellyfin plays always do. Needs `MEDIA_URL`, and https when `PUBLIC_URL` is. The media service needs `MEDIA_ALLOWED_ORIGIN` ([self-hosting](self-hosting.md#video-straight-from-the-media-machine)) |
 | `MEDIA_ALLOWED_ORIGIN` | media | (empty) | The site's origin (`PUBLIC_URL`, such as `https://movies.example.com`) when the api has `MEDIA_PUBLIC_URL`. Set: the media service also serves `/stream/<link>/...`, the one public part of it, checked by the signed link alone, and lets only that origin's pages read the answers (CORS). Empty: there is no public route |
 | `MEDIA_LIBRARIES` | media | `/media` in the media compose files | The folders the media service may read, comma separated full paths. A library's folders must be inside one; nothing outside is ever opened |
 | `MEDIA_CACHE_DIR` | media | `/cache` in the media compose files (the `movienight-media-cache` volume); else `movienight-media` in the system's temporary folder | Transcoded segments while a film plays (removed when it stops), and the subtitles and fonts taken out of files (removed after 3 days unused). ffmpeg runs up to ten minutes ahead of each player, so leave room for a few films' segments plus ten minutes of each |
@@ -110,7 +110,7 @@ source next to the media libraries; a title in both plays from the library.
 
 | Setting | Default | What it does |
 |---|---|---|
-| `RADARR_URL`, `RADARR_API_KEY`, `RADARR_ROOT_FOLDER`, `RADARR_QUALITY_PROFILE` | (empty) | Requests for films. All four or none. The root folder is the path as Radarr lists it; the quality profile is its id (`admin arr check` lists both). Empty: films have no Request button ([Requests](../docs/requests.md)) |
+| `RADARR_URL`, `RADARR_API_KEY`, `RADARR_ROOT_FOLDER`, `RADARR_QUALITY_PROFILE` | (empty) | Requests for films. All four or none. The root folder is the path as Radarr lists it; the quality profile is its id (`admin arr check` lists both). Empty: films have no Request button ([Requests](requests.md)) |
 | `SONARR_URL`, `SONARR_API_KEY`, `SONARR_ROOT_FOLDER`, `SONARR_QUALITY_PROFILE` | (empty) | The same for shows. Sonarr 4 or later |
 | `DRY_RUN` | `false` | `true` changes nothing outside the install: requests are kept but not sent to Radarr or Sonarr, no Jellyfin played marks or sign-outs, and no email (a send succeeds without sending). For a test install or a copy of a live database; reads still go out |
 | `MDBLIST_API_KEY` | (empty) | MDBList: list explorer, followed lists, outside scores, search fallback. Movie Night puts no allowance of its own on these; when MDBList refuses (its own limit for the key) the kept scores and lists go on showing ([limits](limits.md#mdblist-and-outside-scores)) |
@@ -223,7 +223,7 @@ worker sends the first three every minute; the api sends the TV's at once.
 | `CATALOG_MOVIE_MIN_VOTES`, `CATALOG_TV_MIN_VOTES` | `5` | Votes a title needs to be in the catalog (5: about 200,000 titles) |
 | `HIDE_ADULT_TITLES` | `false` | `true` leaves out what TMDB marks adult, in search, the catalog, Home, Discover and smart lists |
 | `TMDB_LANGUAGE` | `en-US` | TMDB's language for titles and plots |
-| `WATCH_REGION` | `US` | The country for "where to watch", streaming-service rows and age ratings: the title page's, and the one a kid's profile is held to (else the US one; see [Profiles](../docs/profiles.md#kids-profiles)) |
+| `WATCH_REGION` | `US` | The country for "where to watch", streaming-service rows and age ratings: the title page's, and the one a kid's profile is held to (else the US one; see [Profiles](profiles.md#kids-profiles)) |
 
 ## Pictures
 
