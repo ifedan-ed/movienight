@@ -96,6 +96,10 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	defer eng.Close()
+	// The keyframe lists of the films that aren't Matroska, read ahead so
+	// no first play waits on ffprobe (engine.WarmKeyframes); quick on
+	// every start after the first.
+	go eng.WarmKeyframes(ctx, cfg.Libraries)
 	s := &mediasrv.Server{Secret: cfg.Secret, Allowed: cfg.Libraries, Origin: cfg.AllowedOrigin, Engine: eng, Log: log,
 		Scanner: &scan.Scanner{Prober: prober, Workers: cfg.ProbeWorkers, Allowed: cfg.Libraries}}
 

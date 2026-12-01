@@ -177,7 +177,11 @@ that still work. An admin signs out every device of one person with
   at the next start. An update that is waiting when the app comes back
   after 5 minutes or more goes in at once, but only on a tab's own page
   with nothing in progress: no open sheet, no change
-  still sending. How to publish one: see Releasing below.
+  still sending. They come from the Movie Night server itself
+  (`updates.url` in `app.json`), signed, and the app takes only updates
+  that verify with `certs/updates-certificate.crt`. Builds installed
+  before this got them from EAS Update.
+  How to publish one: see Releasing below.
 
 ## The player
 

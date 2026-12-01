@@ -24,7 +24,7 @@ One image holds every command:
 | `media` | The media service, on :8100: scans library folders and plays their files with ffmpeg (see [The media service](#the-media-service)). It needs no database and runs next to the files. |
 | `media -healthcheck` | Asks the media service in the same container for `/healthz`, as `api -healthcheck` does. |
 | `migrate` | Brings the schema up to date. It runs as its own step before `api` and `worker`. |
-| `admin` | Accounts and devices: `admin user add NAME`, `admin user password NAME`, `admin user nopassword NAME`, `admin user list`, `admin devices signout NAME`. Requests: `admin arr check` lists Radarr's and Sonarr's root folders and quality profiles and checks the settings name real ones; `admin import seerr-requests` copies Seerr's request history once (see [Requests](../docs/requests.md)). |
+| `admin` | Accounts and devices: `admin user add NAME`, `admin user password NAME`, `admin user nopassword NAME`, `admin user list`, `admin devices signout NAME`. Requests: `admin arr check` lists Radarr's and Sonarr's root folders and quality profiles and checks the settings name real ones; `admin import seerr-requests` copies Seerr's request history once (see [Requests](../docs/requests.md)). Phone app updates: `admin updates publish`, `rollback`, `list`, `prune` and `delete` (see [Updates for the phone app](#updates-for-the-phone-app)). |
 
 The image's entrypoint is `api`. Choose another command with
 `--entrypoint`. `api` refuses stray arguments, so a command given the wrong
@@ -69,7 +69,40 @@ reaches `admin` the same way.
 | Pictures | `/img/{size}/{file}`: TMDB's pictures from the server's own store, fetched from TMDB once on a miss (concurrent misses share one fetch), without sign-in, cached by browsers for a year. Only TMDB file names at the sizes the clients show; anything else is a 404 without a call to TMDB. Not in the API description: it serves bytes | `internal/images` |
 | Downloads | `/kodi/` (the add-on zip) and `/jellyfin/manifest.json` (the plugin repository), without sign-in. The zips are built once at start with fixed dates, so every replica serves identical bytes. | `internal/addons` |
 | Error reports | `/errors/web` and `/errors/app`: the website's and the app's Sentry envelopes, checked, limited and forwarded to the collector with the server's DSN. The server's own ERROR lines go there too | `internal/errreports` |
+| Updates for the phone app | `/updates/manifest` (the Expo Updates protocol: a signed manifest or directive for the phone's channel, platform and runtime, or 204) and `/updates/assets/{hash}` (the update's files, Brotli or gzip, cached for a year), without sign-in. Not in the API description: they serve multipart and raw bytes | `internal/updates` |
 | Website | `/`, every app page, `/static/...`, `/sw.js`, `/healthz`, and `/.well-known/apple-app-site-association`, which names the iPhone app for password autofill | `internal/web` |
+
+## Updates for the phone app
+
+`internal/updates` serves over-the-air updates to the phone app builds
+whose `updates.url` is `<PUBLIC_URL>/updates/manifest`, with the Expo
+Updates protocol, version 1. The choice to build it in is in
+[docs/decisions/self-hosted-updates.md](../docs/decisions/self-hosted-updates.md);
+how to publish is in [mobile/RELEASING.md](../mobile/RELEASING.md), section 1b.
+
+- A phone sends its platform, runtime and channel (`expo-platform`,
+  `expo-runtime-version`, `expo-channel-name`). It gets the newest update
+  or directive published for exactly those, as a multipart body with one
+  part and its `expo-signature`, or 204 when there is nothing newer than
+  what it runs. A request without a channel is a 400, one with another
+  protocol version a 406.
+- Updates, directives and files are in Postgres (`app_updates`,
+  `app_update_assets`, `app_update_files`; migration 0036). A file is
+  stored once by its SHA-256 and kept plain, gzip'd and Brotli'd, so an
+  asset is one read with no compression at request time.
+- Signing happens in `admin updates publish` and `rollback`, before
+  anything is stored: the server never holds the private key. The command
+  checks the key against the app's certificate, refuses an app config that
+  doesn't point at this server, refuses a runtime no phone has asked about
+  (`-unseen-ok` for builds not installed yet), and verifies its own
+  signature with the certificate alone.
+- `app_update_runtimes` records which channel, platform and runtime phones
+  ask about and when, at most once every 10 minutes per line, and nothing
+  about the phone. Only an installed build's request counts (it names the
+  update built into it, `expo-embedded-update-id`); a check by hand
+  doesn't. `admin updates list` shows it beside what is published.
+- `admin updates prune -keep N` keeps the newest N of each line and
+  removes the files no remaining update uses.
 
 ## How it is built
 
@@ -357,7 +390,7 @@ is asked. Its routes (`internal/media/protocol`):
 | --- | --- |
 | `POST /v1/scan` | Walks a library's folders and answers JSON lines as it goes: progress, each new or changed video with its probe and subtitle files, a folder it couldn't read, and at the end the known files that are gone. The worker sends what it has on record (size, time, subtitle signature), so an unchanged file costs one stat. An empty folder where files were, or one that can't be read, removes nothing |
 | `GET /v1/file` | The file itself, with Range |
-| `GET /v1/hls/main.m3u8`, `/v1/hls/init.mp4`, `/v1/hls/<n>.m4s` | HLS in fragmented MP4, 6-second segments, every segment listed from the start |
+| `GET /v1/hls/main.m3u8`, `/v1/hls/init.mp4`, `/v1/hls/<n>.m4s` | HLS in fragmented MP4, every segment listed from the start with its true length: 6 seconds for a transcode, from keyframe to keyframe (about 6 seconds, longer where the film has few keyframes) for a remux |
 | `GET /v1/subtitles/<index>.<vtt or ass>` | An embedded subtitle as WebVTT, or ASS kept as ASS; with `?name=`, a subtitle file beside the video |
 | `GET /v1/attachments/<index>` | An attached font |
 | `POST /v1/stop?play=` | Ends a play's ffmpeg and removes its segments |
@@ -402,8 +435,21 @@ scales 4K to 1080p, and uses x264 `veryfast` or the GPU (`MEDIA_HWACCEL`).
 An HLS play is one ffmpeg per play and plan (`internal/media/engine`). It
 starts at the first segment asked for and is restarted at a segment more
 than four past what it has made, so a seek far ahead never waits for
-everything before it. A transcode forces a keyframe every 6 seconds and
-keeps the file's timestamps (`-copyts`), so runs started anywhere line up.
+everything before it. Every run keeps the file's timestamps (`-copyts`)
+and cuts the film at the same places, so a segment is the same whichever
+run made it, and the playlist's times are the segments' own. A transcode
+forces a keyframe every 6 seconds and cuts there. A remux can only cut at
+the file's own keyframes: its segments begin at the keyframe nearest each
+6-second mark, read once per file from its index (a Matroska file's Cues,
+an MP4 or QuickTime file's moov, or a fragmented MP4's moof boxes, in
+milliseconds; for anything else ffprobe seeking to each mark, which can
+take half a minute for a big film) and kept in `MEDIA_CACHE_DIR`; ffmpeg
+writes a piece per keyframe and the service joins them into those
+segments. When it starts, the media service reads ahead the lists of
+every film in `MEDIA_LIBRARIES` that isn't Matroska, one at a time in the
+background, so no first play waits on ffprobe; a start after the first
+passes over the kept ones quickly. A list read by ffprobe is logged with
+the reason ("media: keyframes by ffprobe").
 ffmpeg is paused (SIGSTOP) ten minutes past the last segment the player
 asked for and carried on when the player is within six minutes. The
 player reads two and a half minutes ahead of what it shows, so it never
@@ -414,7 +460,8 @@ reports a stop, moves to another audio track, or asks for nothing for two
 minutes; its folder goes with it. `MEDIA_MAX_TRANSCODES` caps transcodes;
 Play here says "try again in a moment" when they are all taken. Extracted
 subtitles (all of a file's text tracks in one read) and fonts are kept in
-`MEDIA_CACHE_DIR` and removed after three days unused.
+`MEDIA_CACHE_DIR` and removed after three days unused, the keyframe lists
+after 180 days.
 
 Intro and credits come from chapters named for them. Finding an intro by
 matching the audio of a show's episodes, as Jellyfin's Intro Skipper does,

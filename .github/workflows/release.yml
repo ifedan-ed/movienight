@@ -1,0 +1,271 @@
+# Release builds of the apps (fastlane/Fastfile), started by the release
+# script on the maintainer's server (scripts/release-apps.sh, not in this
+# public copy) or by hand. Only main, only through the "release"
+# environment, whose secrets hold the signing material; never on a pull
+# request.
+#
+# A release build carries the install's app id and host and is signed by a
+# named person, and this repository is public. So those words are masked in
+# the log before anything runs (MASK_WORDS), Xcode's own output is kept out
+# of the log, and the results leave the runner only sealed with age to the
+# server's key (actions/seal). The server downloads, opens and checks them.
+#
+#   phone  the Android phone app (mobile/, Expo prebuild then Gradle),
+#          asking the install's own update server on its channel; for an
+#          APK, a smoke flow on GitHub's emulator and the update client's
+#          log lines
+#   tv     the native Android TV app (tv-android/); for an APK, a smoke
+#          flow on an Android TV emulator
+#   ios    the native iPhone and iPad app (ios/): unit tests on a
+#          simulator, then ad hoc or App Store, signed, codesign-verified
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      apps:
+        description: phone, tv, ios, or a comma list
+        required: true
+      phone_channel:
+        description: the phone build's update channel (production, preview)
+        required: false
+        default: ""
+      phone_artifact:
+        description: apk or aab
+        required: false
+        default: apk
+      phone_version_code:
+        description: the phone build's version code (above every phone build released)
+        required: false
+        default: ""
+      phone_runtime:
+        description: the runtime the private checkout computes for the channel (the release script passes it)
+        required: false
+        default: ""
+      phone_play_track:
+        description: with aab, the Google Play track for a draft (empty uploads nothing)
+        required: false
+        default: ""
+      tv_artifact:
+        description: apk or aab
+        required: false
+        default: apk
+      tv_version_code:
+        description: the TV build's version code (the TV range, above every TV build released)
+        required: false
+        default: ""
+      tv_play_track:
+        description: with aab, the Google Play track for a draft, e.g. tv:production (empty uploads nothing)
+        required: false
+        default: ""
+      ios_type:
+        description: adhoc (the registered devices) or appstore (TestFlight)
+        required: false
+        default: adhoc
+      ios_build_number:
+        description: the iPhone build number (above every build in App Store Connect)
+        required: false
+        default: ""
+      ios_renew:
+        description: make new iOS profiles (after a device was registered)
+        required: false
+        default: "false"
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  GRADLE_OPTS: -Dorg.gradle.daemon=false
+  XCODE: /Applications/Xcode_26.6.app
+# The shared lanes and actions (github.com/ifedan-ed/app-release) are pinned
+# to v1.0.0: its commit c0d6c1b0 for the actions below, the tag itself in
+# fastlane/Fastfile (import_from_git takes a branch or tag, not a commit): a change there
+# never alters a release without this repository asking for it.
+
+jobs:
+  phone:
+    if: github.ref == 'refs/heads/main' && contains(inputs.apps, 'phone')
+    runs-on: ubuntu-24.04
+    environment: release
+    steps:
+      - uses: ifedan-ed/app-release/actions/mask@c0d6c1b0c9fb50b68ddaea68d2c4d3ed257bb06f
+        with:
+          words: ${{ secrets.MASK_WORDS }}
+      - uses: actions/checkout@v4
+      # The sealed folder exists even when a step fails early, so the seal
+      # step still sends what there is (the logs).
+      - run: mkdir -p out/phone
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Packages
+        working-directory: mobile
+        run: npm ci
+      - uses: ifedan-ed/app-release/actions/setup-fastlane@c0d6c1b0c9fb50b68ddaea68d2c4d3ed257bb06f
+      - name: Release build
+        env:
+          MN_APP_ID: ${{ secrets.MN_APP_ID }}
+          MN_RELEASE_HOST: ${{ secrets.MN_RELEASE_HOST }}
+          MN_UPDATES_CERTIFICATE: ${{ vars.MN_UPDATES_CERTIFICATE }}
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_CERT_SHA256: ${{ vars.ANDROID_CERT_SHA256 }}
+          PLAY_JSON_KEY: ${{ secrets.PLAY_JSON_KEY }}
+        run: >-
+          bundle exec fastlane android phone
+          channel:${{ inputs.phone_channel }}
+          artifact:${{ inputs.phone_artifact }}
+          version_code:${{ inputs.phone_version_code }}
+          expected_runtime:${{ inputs.phone_runtime }}
+          play_track:${{ inputs.phone_play_track }}
+      - name: KVM for the emulator
+        if: inputs.phone_artifact == 'apk'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Maestro
+        if: inputs.phone_artifact == 'apk'
+        run: |
+          curl -fsSL "https://get.maestro.mobile.dev" | MAESTRO_VERSION=2.13.0 bash
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+      - name: Smoke flow and the update client's log
+        if: inputs.phone_artifact == 'apk'
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          MN_APP_ID: ${{ secrets.MN_APP_ID }}
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          # The app starts, asks the update server, and shows its sign-in
+          # screen. expo-updates' own log lines (signature check, download)
+          # go into the sealed bundle; the release script reads them.
+          script: |
+            adb install -r out/phone/movienight-*.apk
+            maestro test -e MN_APP_ID="$MN_APP_ID" mobile/.maestro/release/phone-smoke.yaml --test-output-dir out/phone/maestro --format junit --output out/phone/maestro/report.xml
+            sleep 20
+            adb logcat -d | grep -iE "expo.?updates" > out/phone/updates-log.txt || true
+      - if: always()
+        uses: ifedan-ed/app-release/actions/seal@c0d6c1b0c9fb50b68ddaea68d2c4d3ed257bb06f
+        with:
+          path: out/phone
+          name: movienight-phone
+          recipient: ${{ vars.RELEASE_AGE_RECIPIENT }}
+
+  tv:
+    if: github.ref == 'refs/heads/main' && contains(inputs.apps, 'tv')
+    runs-on: ubuntu-24.04
+    environment: release
+    steps:
+      - uses: ifedan-ed/app-release/actions/mask@c0d6c1b0c9fb50b68ddaea68d2c4d3ed257bb06f
+        with:
+          words: ${{ secrets.MASK_WORDS }}
+      - uses: actions/checkout@v4
+      # The sealed folder exists even when a step fails early, so the seal
+      # step still sends what there is (the logs).
+      - run: mkdir -p out/tv
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: ifedan-ed/app-release/actions/setup-fastlane@c0d6c1b0c9fb50b68ddaea68d2c4d3ed257bb06f
+      - name: Release build
+        env:
+          MN_APP_ID: ${{ secrets.MN_APP_ID }}
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_CERT_SHA256: ${{ vars.ANDROID_CERT_SHA256 }}
+          PLAY_JSON_KEY: ${{ secrets.PLAY_JSON_KEY }}
+        run: >-
+          bundle exec fastlane android tv
+          artifact:${{ inputs.tv_artifact }}
+          version_code:${{ inputs.tv_version_code }}
+          play_track:${{ inputs.tv_play_track }}
+      - name: KVM for the emulator
+        if: inputs.tv_artifact == 'apk'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Maestro
+        if: inputs.tv_artifact == 'apk'
+        run: |
+          curl -fsSL "https://get.maestro.mobile.dev" | MAESTRO_VERSION=2.13.0 bash
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+      - name: Smoke flow on an Android TV emulator
+        if: inputs.tv_artifact == 'apk'
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          MN_APP_ID: ${{ secrets.MN_APP_ID }}
+        with:
+          api-level: 34
+          arch: x86_64
+          target: android-tv
+          script: |
+            adb install -r out/tv/movienight-tv-*.apk
+            maestro test -e MN_APP_ID="$MN_APP_ID" mobile/.maestro/release/tv-smoke.yaml --test-output-dir out/tv/maestro --format junit --output out/tv/maestro/report.xml
+      - if: always()
+        uses: ifedan-ed/app-release/actions/seal@c0d6c1b0c9fb50b68ddaea68d2c4d3ed257bb06f
+        with:
+          path: out/tv
+          name: movienight-tv
+          recipient: ${{ vars.RELEASE_AGE_RECIPIENT }}
+
+  ios:
+    if: github.ref == 'refs/heads/main' && contains(inputs.apps, 'ios')
+    runs-on: macos-26
+    environment: release
+    steps:
+      - uses: ifedan-ed/app-release/actions/mask@c0d6c1b0c9fb50b68ddaea68d2c4d3ed257bb06f
+        with:
+          words: ${{ secrets.MASK_WORDS }}
+      - uses: actions/checkout@v4
+      # The sealed folder exists even when a step fails early, so the seal
+      # step still sends what there is (the logs).
+      - run: mkdir -p out/ios
+      - name: Unit tests on a simulator
+        # The same run as the EAS builds made before signing: the app's and
+        # MovieNightKit's XCTest suites, with no signing at all.
+        run: |
+          set -uo pipefail
+          sudo xcode-select -s "$XCODE"
+          cd ios
+          scripts/xcodegen.sh
+          dest=$(scripts/simulator.sh)
+          code=0
+          xcodebuild test -project MovieNight.xcodeproj -scheme MovieNight -destination "id=$dest" \
+            -derivedDataPath "$RUNNER_TEMP/dd-test" CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/xcodebuild-test.log" 2>&1 || code=$?
+          grep -E "error:|Test Case .*failed|Executed|\*\* TEST" "$RUNNER_TEMP/xcodebuild-test.log" | sort -u | tail -100 || true
+          exit "$code"
+      - uses: ifedan-ed/app-release/actions/setup-fastlane@c0d6c1b0c9fb50b68ddaea68d2c4d3ed257bb06f
+      - name: Release IPA
+        env:
+          MN_APP_ID: ${{ secrets.MN_APP_ID }}
+          MN_RELEASE_HOST: ${{ secrets.MN_RELEASE_HOST }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          IOS_DIST_P12_B64: ${{ secrets.IOS_DIST_P12_B64 }}
+          IOS_DIST_P12_PASSWORD: ${{ secrets.IOS_DIST_P12_PASSWORD }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: >-
+          bundle exec fastlane ios release
+          type:${{ inputs.ios_type }}
+          build_number:${{ inputs.ios_build_number }}
+          renew:${{ inputs.ios_renew }}
+      - if: always()
+        uses: ifedan-ed/app-release/actions/seal@c0d6c1b0c9fb50b68ddaea68d2c4d3ed257bb06f
+        with:
+          path: out/ios
+          name: movienight-ios
+          recipient: ${{ vars.RELEASE_AGE_RECIPIENT }}

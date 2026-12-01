@@ -40,6 +40,7 @@ import (
 	"movienight/server/internal/sessions"
 	"movienight/server/internal/store"
 	"movienight/server/internal/stream"
+	"movienight/server/internal/updates"
 	"movienight/server/internal/users"
 	"movienight/server/internal/web"
 )
@@ -127,6 +128,9 @@ func New(cfg *config.Config, pool *pgxpool.Pool, kv valkey.Client, log *slog.Log
 	pages.Register(mux)
 	downloads.Register(mux)
 	pics.Register(mux)
+	// Over-the-air updates for the phone app (/updates/), from Postgres;
+	// signed at publish, so this process holds no signing key.
+	updates.NewHandler(updates.NewStore(pool), log).Register(mux)
 	rwDeps := rw.NewDeps(cfg, pool, kv, cl, keys, a, log)
 	rwDeps.Profiles = profiles.New(q, tries, hasher, sess, devs)
 	// What a kid's profile may not do or open, in front of every operation

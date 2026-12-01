@@ -5,8 +5,8 @@
 // (the app opening with saved data, coming back to the front, a write
 // invalidating the screen), and on iPhone a wheel switched on with no pull
 // stuck at the top of the page and pushed it down. So the wheel follows the
-// refetch only from a pull until that refetch settles (as danitex's
-// usePullRefresh, 2026-11-13).
+// refetch only from a pull until that refetch settles (as a sister
+// app's usePullRefresh, 2026-11-13).
 import { useCallback, useState } from "react";
 
 /**

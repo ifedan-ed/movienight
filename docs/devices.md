@@ -40,6 +40,27 @@ npx eas-cli@latest build -p android --profile preview   # an APK you can install
 
 Set your own package (`android.package`) in `mobile/app.json` first. Details: [mobile/README.md](https://github.com/ifedan-ed/movienight/blob/main/mobile/README.md).
 
+### Over-the-air updates from your own server
+
+Movie Night serves updates for your builds of the app, with the Expo
+Updates protocol, so a JavaScript change reaches phones without a new
+build and without Expo's update service. Every update is signed with your
+key, and the app runs only updates that verify with the certificate built
+into it.
+
+1. Make a key and a certificate, and keep the key out of the repository:
+   `npx expo-updates codesigning:generate --key-output-directory ~/mn-keys --certificate-output-directory certs --certificate-validity-duration-years 15 --certificate-common-name "My Movie Night"`.
+2. In `mobile/app.json`, under `expo.updates`, set `url` to
+   `https://<your server>/updates/manifest`, `codeSigningCertificate` to
+   `./certs/certificate.pem` and `codeSigningMetadata` to
+   `{"keyid": "main", "alg": "rsa-v1_5-sha256"}`, then build. Each
+   `eas.json` profile's `channel` is sent with every update request.
+3. Publish from `mobile/`:
+   `scripts/publish-update.sh --stack /path/to/movienight --key ~/mn-keys/private-key.pem --channel preview --platform android --message "what changed"`.
+   Until a phone with the build has asked once, add `--unseen-ok`.
+   `docker compose exec api admin updates list` shows what is published
+   and what phones ask for, and `--rollback` takes a bad update back.
+
 ## Android TV
 
 - Sign in with a code, as with Jellyfin's Quick Connect, or with a username and password.

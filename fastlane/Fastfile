@@ -1,0 +1,279 @@
+# Release builds of Movie Night's apps, on GitHub's runners of the public
+# copy (.github/workflows/release.yml there, public/.github/workflows/ in
+# the private repository). The shared lanes (signing, building, verifying,
+# uploading) come from app-release at a pinned tag; this file only says
+# what Movie Night's apps are:
+#
+#   android tv     tv-android/, the native Android TV app (Kotlin, Compose)
+#   android phone  mobile/, the Android phone app (Expo, React Native):
+#                  `expo prebuild` makes android/, Gradle builds it
+#   ios release    ios/, the native iPhone and iPad app (SwiftUI)
+#
+# The public copy says com.example.movienight, movienight.example.com and
+# YOURTEAMID where this install's app id, host and Apple team go
+# (scripts/export_public.py). A release writes the real values in first,
+# from MN_APP_ID, MN_RELEASE_HOST and APPLE_TEAM_ID (secrets, masked in the
+# log), in exactly the places that hold them, and fails unless each
+# placeholder is there exactly as often as expected: a moved setting is a
+# failed release, never an app built as com.example.movienight.
+#
+# The app's own address stays the placeholder (movienight.example.com) in
+# the app's code: one build serves every install, and people type their
+# server once. The host goes only where the platform needs it fixed: the
+# password-autofill entitlement and the phone app's update server.
+#
+# Version numbers are inputs, never guesses: each store refuses a number
+# it has seen, and the installed builds' numbers are on EAS and in the
+# stores, not here (RELEASING.md, "Release builds with fastlane").
+#
+# Output goes to out/<app>: the signed file, its verification report and
+# version.txt. The workflow seals that folder for the server.
+# Pinned to the tag v1.0.0 (commit c0d6c1b0, the same the workflow's
+# actions use): import_from_git clones by branch or tag, never by commit.
+import_from_git(
+  url: "https://github.com/ifedan-ed/app-release",
+  branch: "v1.0.0",
+  path: "fastlane/Fastfile"
+)
+
+require "json"
+require "open3"
+
+ROOT = File.expand_path("..", __dir__)
+MOBILE = File.join(ROOT, "mobile")
+TV = File.join(ROOT, "tv-android")
+IOS = File.join(ROOT, "ios")
+PLACEHOLDER_ID = "com.example.movienight"
+PLACEHOLDER_HOST = "movienight.example.com"
+PLACEHOLDER_TEAM = "YOURTEAMID"
+# The phone app's update signing: the key id and algorithm the server's
+# publish command signs with (mobile/RELEASING.md, "Over the air"), and
+# where the certificate goes. The same three values as the private
+# repository's mobile/app.json; the runtime check below catches a drift.
+UPDATES_KEY_ID = "main"
+UPDATES_ALG = "rsa-v1_5-sha256"
+UPDATES_CERT = "./certs/updates-certificate.crt"
+
+# Replaces every `from` with `to` in one file, failing unless `from` is
+# there exactly `count` times.
+def replace_exact(path, from, to, count)
+  text = File.read(path)
+  found = text.scan(from).size
+  UI.user_error!("#{path}: #{found} times #{from}, expected #{count}") unless found == count
+  File.write(path, text.gsub(from, to))
+end
+
+# A required lane option that must be a positive whole number (a version
+# code, a build number).
+def positive_int(options, key)
+  value = options[key].to_s
+  UI.user_error!("#{key} is required: a whole number above every build already released") unless value.match?(/\A[1-9]\d*\z/)
+  Integer(value)
+end
+
+# One of the allowed values for a required option.
+def one_of(options, key, allowed)
+  value = options[key].to_s
+  UI.user_error!("#{key} must be one of #{allowed.join(', ')}, not #{value.inspect}") unless allowed.include?(value)
+  value
+end
+
+def out_dir(name)
+  dir = File.join(ROOT, "out", name)
+  FileUtils.mkdir_p(dir)
+  dir
+end
+
+# version.txt: what was built, for the release script on the server.
+def write_version(dir, fields)
+  fields = fields.merge("MirrorCommit" => ENV.fetch("GITHUB_SHA", "")[0, 12])
+  File.write(File.join(dir, "version.txt"), fields.map { |k, v| "#{k}=#{v}\n" }.join)
+end
+
+# Runs a command in a folder and returns its standard output; a failure
+# fails the lane with the command's own error text.
+def run_in(dir, *cmd, env: {})
+  out, err, status = Open3.capture3(env, *cmd, chdir: dir)
+  UI.user_error!("#{cmd.join(' ')} failed:\n#{err}#{out}") unless status.success?
+  out
+end
+
+# An app bundle's signer (AABs carry a JAR signature, which apksigner does
+# not read): keytool's SHA-256 of the signing certificate, checked against
+# ANDROID_CERT_SHA256 like verify_apk does for an APK.
+def verify_aab(aab, report)
+  out = run_in(ROOT, "keytool", "-printcert", "-jarfile", aab)
+  File.write(report, out)
+  have = out[/SHA256: ([0-9A-F:]+)/, 1]
+  want = required_env("ANDROID_CERT_SHA256").upcase
+  UI.user_error!("#{aab}: signed by #{have || 'nothing'}, expected #{want}") unless have == want
+  UI.success("#{File.basename(aab)}: signature verified")
+end
+
+# Builds, verifies and (for a bundle with a track) uploads one Android
+# artifact; shared by the TV and phone lanes.
+def android_release(name:, project_dir:, artifact:, properties:, out:, version_name:, version_code:, track:)
+  task = artifact == "aab" ? "bundle" : "assemble"
+  built = signed_build(project_dir: project_dir, module: "app", task: task, properties: properties,
+                       flags: "--no-daemon --console=plain")
+  file = File.join(out, "#{name}-#{version_name}-#{version_code}.#{artifact}")
+  FileUtils.cp(built, file)
+  if artifact == "apk"
+    verify_apk(apk: file, report: "#{file}.verify.txt")
+  else
+    verify_aab(file, "#{file}.verify.txt")
+    play_upload(package_name: required_env("MN_APP_ID"), aab: file, track: track, release_status: "draft") unless track.to_s.empty?
+  end
+  file
+end
+
+platform :android do
+  # The native Android TV app. Options: artifact (apk for the sideload link
+  # at /tv, aab for Google Play), version_code (TV codes are their own
+  # range, above every phone code: tv-android/README.md, "Version codes"),
+  # play_track (with aab: the Play track to put a draft on, e.g.
+  # tv:production; empty uploads nothing).
+  #
+  # The package is a Gradle property (tvApplicationId), so no file is
+  # rewritten; its unit tests run first, as on EAS.
+  lane :tv do |options|
+    artifact = one_of(options, :artifact, %w[apk aab])
+    code = positive_int(options, :version_code)
+    app_id = required_env("MN_APP_ID")
+    version = File.read(File.join(TV, "app/build.gradle.kts"))[/versionName = "([^"]+)"/, 1]
+    UI.user_error!("tv-android/app/build.gradle.kts: no versionName") unless version
+    props = { "tvApplicationId" => app_id, "tvVersionCode" => code.to_s }
+    gradle(project_dir: TV, task: ":app:testReleaseUnitTest", properties: props, flags: "--no-daemon --console=plain")
+    dir = out_dir("tv")
+    android_release(name: "movienight-tv", project_dir: TV, artifact: artifact, properties: props, out: dir,
+                    version_name: version, version_code: code, track: options[:play_track])
+    write_version(dir, "App" => "tv", "Version" => version, "VersionCode" => code, "Artifact" => artifact)
+  end
+
+  # The Android phone app, asking Movie Night's own update server
+  # (mobile/RELEASING.md, "Over the air"). Options: channel (the update channel
+  # the build asks for: production, preview), artifact (apk or aab),
+  # version_code, expected_runtime (the runtime publish-update.sh computes
+  # in the private repository: scripts/release-apps.sh passes it), play_track
+  # (with aab; empty uploads nothing).
+  #
+  # The steps are the ones EAS Build takes, so the runtime is EAS's for the
+  # same source (as the sister Expo apps' GitHub builds do):
+  #   1. release/overlay.mjs writes this install's app id, host and update
+  #      settings over the public copy's placeholders, and the certificate
+  #      from MN_UPDATES_CERTIFICATE;
+  #   2. the runtime is computed BEFORE prebuild (android/ must not count)
+  #      and must be expected_runtime, or no update published would ever
+  #      reach the build;
+  #   3. `expo prebuild` makes android/; its manifest must carry the update
+  #      address and the certificate;
+  #   4. the channel is written into the manifest as EAS Build writes it
+  #      (the request-headers meta-data), after the runtime: it is not part
+  #      of it, so one runtime serves every channel;
+  #   5. Gradle builds and signs it with the runtime handed in as
+  #      EXPO_UPDATES_FINGERPRINT_OVERRIDE (EAS's own way), and the
+  #      runtime embedded in the artifact (assets/fingerprint) is checked.
+  lane :phone do |options|
+    channel = options[:channel].to_s
+    UI.user_error!("channel #{channel.inspect} is not a channel name") unless channel.match?(/\A[a-z0-9][a-z0-9._-]{0,63}\z/)
+    artifact = one_of(options, :artifact, %w[apk aab])
+    code = positive_int(options, :version_code)
+    expected = options[:expected_runtime].to_s
+    UI.user_error!("expected_runtime is required (scripts/release-apps.sh computes it)") if expected.empty?
+    host = required_env("MN_RELEASE_HOST")
+    ENV.delete("EXPO_TV") # the phone app, never the old Expo TV build
+    ENV.delete("EXPO_UPDATES_FINGERPRINT_OVERRIDE")
+
+    # 1. The overlay.
+    with_secret_dir do |tmp|
+      cert = File.join(tmp, "updates-certificate.crt")
+      File.write(cert, required_env("MN_UPDATES_CERTIFICATE"))
+      usage = run_in(MOBILE, "openssl", "x509", "-in", cert, "-noout", "-ext", "extendedKeyUsage")
+      UI.user_error!("MN_UPDATES_CERTIFICATE is not a code signing certificate") unless usage.include?("Code Signing")
+      run_in(MOBILE, "node", "release/overlay.mjs", "--app-id", required_env("MN_APP_ID"), "--host", host, "--certificate", cert)
+    end
+
+    # 2. The runtime, before prebuild.
+    runtime = JSON.parse(run_in(MOBILE, "npx", "expo-updates", "fingerprint:generate", "--platform", "android")).fetch("hash")
+    unless runtime == expected
+      UI.user_error!("this build's runtime is #{runtime}, the private repository's is #{expected}: an update published " \
+                     "for it would never arrive. Run scripts/check-release-runtime.sh in the private repository to see why")
+    end
+
+    # 3. android/.
+    run_in(MOBILE, "npx", "expo", "prebuild", "--platform", "android", "--clean", "--no-install")
+    manifest_path = File.join(MOBILE, "android/app/src/main/AndroidManifest.xml")
+    manifest = File.read(manifest_path)
+    {
+      "EXPO_UPDATE_URL" => "https://#{host}/updates/manifest",
+      "CODE_SIGNING_CERTIFICATE" => "-----BEGIN CERTIFICATE-----"
+    }.each do |key, want|
+      line = manifest[/expo\.modules\.updates\.#{key}" android:value="[^"]*/]
+      UI.user_error!("AndroidManifest.xml: #{key} lacks #{want}") unless line&.include?(want)
+    end
+
+    # 4. The channel, as EAS Build writes it.
+    key = "expo.modules.updates.UPDATES_CONFIGURATION_REQUEST_HEADERS_KEY"
+    UI.user_error!("AndroidManifest.xml already has #{key}") if manifest.include?(key)
+    headers = { "expo-channel-name" => channel }.to_json.gsub('"', "&quot;")
+    manifest = manifest.sub(/(<application\b[^>]*>)/) { "#{$1}\n    <meta-data android:name=\"#{key}\" android:value=\"#{headers}\"/>" }
+    UI.user_error!("AndroidManifest.xml: no <application> element") unless manifest.include?(key)
+    File.write(manifest_path, manifest)
+
+    # 5. The version code, and the build with the runtime handed in.
+    replace_exact(File.join(MOBILE, "android/app/build.gradle"), "versionCode 1\n", "versionCode #{code}\n", 1)
+    version = JSON.parse(File.read(File.join(MOBILE, "app.json"))).dig("expo", "version")
+    dir = out_dir("phone")
+    ENV["EXPO_UPDATES_FINGERPRINT_OVERRIDE"] = runtime
+    file = android_release(name: "movienight", project_dir: File.join(MOBILE, "android"), artifact: artifact, properties: {},
+                           out: dir, version_name: version, version_code: code, track: options[:play_track])
+    embedded = run_in(ROOT, "unzip", "-p", file, artifact == "aab" ? "base/assets/fingerprint" : "assets/fingerprint").strip
+    UI.user_error!("#{File.basename(file)} carries runtime #{embedded.inspect}, not #{runtime}") unless embedded == runtime
+    write_version(dir, "App" => "phone", "Version" => version, "VersionCode" => code, "Artifact" => artifact,
+                       "Channel" => channel, "Runtime" => runtime)
+  end
+end
+
+platform :ios do
+  # The native iPhone and iPad app, ad hoc (the registered devices) or for
+  # the App Store (TestFlight). Options: type (adhoc or appstore),
+  # build_number (above every build of the app, the Expo app's included:
+  # they share App Store Connect's count), renew (new profiles, e.g. after
+  # a device was registered). The workflow runs the unit tests and makes
+  # nothing before this lane; the lane makes the Xcode project itself, after
+  # the real ids are in.
+  lane :release do |options|
+    type = one_of(options, :type, %w[adhoc appstore])
+    build_number = positive_int(options, :build_number)
+    app_id = required_env("MN_APP_ID")
+    team = required_env("APPLE_TEAM_ID")
+    # The bundle id (and the URL type's name, the tests' id and one
+    # comment), the team, and the autofill domain.
+    replace_exact(File.join(IOS, "project.yml"), PLACEHOLDER_ID, app_id, 4)
+    replace_exact(File.join(IOS, "project.yml"), PLACEHOLDER_TEAM, team, 1)
+    replace_exact(File.join(IOS, "MovieNight/MovieNight.entitlements"), PLACEHOLDER_HOST, required_env("MN_RELEASE_HOST"), 1)
+    run_in(IOS, "scripts/xcodegen.sh")
+    version = File.read(File.join(IOS, "project.yml"))[/MARKETING_VERSION: "([^"]+)"/, 1]
+    UI.user_error!("ios/project.yml: no MARKETING_VERSION") unless version
+
+    profiles = signing(bundle_ids: [app_id], type: type, renew: options[:renew].to_s == "true")
+    dir = out_dir("ios")
+    name = "movienight-ios-#{version}-#{build_number}"
+    ipa = build(
+      project: File.join(IOS, "MovieNight.xcodeproj"),
+      scheme: "MovieNight",
+      configuration: "Release",
+      targets: { "MovieNight" => app_id },
+      profiles: profiles,
+      team_id: team,
+      type: type,
+      output_directory: dir,
+      xcargs: "CURRENT_PROJECT_VERSION=#{build_number}"
+    )
+    final = File.join(dir, "#{name}.ipa")
+    FileUtils.mv(ipa, final)
+    verify_ipa(ipa: final, team_id: team, type: type, report: "#{final}.verify.txt")
+    write_version(dir, "App" => "ios", "Version" => version, "Build" => build_number, "Type" => type)
+    testflight_upload(ipa: final) if type == "appstore"
+  end
+end

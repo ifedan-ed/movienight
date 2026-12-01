@@ -15,3 +15,6 @@ tv-android/.gradle/
 tv-android/build/
 tv-android/app/build/
 tv-android/local.properties
+
+# Work files of scripts/release-apps.sh and check-release-runtime.sh
+.work/

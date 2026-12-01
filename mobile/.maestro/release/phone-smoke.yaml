@@ -1,0 +1,13 @@
+# The release smoke flow for the phone app (.github/workflows/release.yml,
+# job phone): the signed release APK, installed fresh on GitHub's
+# emulator, starts and shows its sign-in screen. It signs nobody in. The
+# app id is the install's own (MN_APP_ID, passed with -e), since the
+# public copy names only com.example.movienight.
+appId: ${MN_APP_ID}
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "Your Movie Night address"
+    timeout: 60000
+- takeScreenshot: phone-sign-in

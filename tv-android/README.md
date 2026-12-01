@@ -100,9 +100,11 @@ Two timing rules keep subtitles on the picture (`player/HlsTimeline.kt`,
 `player/Subtitles.kt`):
 
 - The media service's HLS is read on the file's own clock. Its playlist
-  lists every segment as 6 seconds, but a remux cuts at the file's own
-  keyframes, so a segment can begin a few seconds from where the playlist
-  says. Media3 would place the first segment it reads (at a start, a resume,
+  listed every segment as 6 seconds, but a remux cuts at the file's own
+  keyframes, so a segment could begin seconds (minutes, late in a film
+  with long gaps between keyframes) from where the playlist said. The
+  media service now lists each remux segment's true length; the rule
+  stays, for a media service from before that. Media3 would place the first segment it reads (at a start, a resume,
   or a seek outside what it holds, which includes every jump back) at the
   playlist's time and shift picture and sound by the difference while the
   subtitles kept the file's time. The segments carry the file's own
@@ -145,6 +147,10 @@ doesn't install over a signed install: uninstall that first.
 `tv-native-e2e` also accepts `movienight://e2e-signin?token=&server=`, which
 the walkthrough signs in with, and `movienight://e2e-crash`, a crash on
 purpose for the crash report check; other builds ignore both links.
+
+fastlane lanes for the same build on GitHub's runners are prepared
+(`fastlane/Fastfile`, `android tv`; [mobile/RELEASING.md](../mobile/RELEASING.md),
+"Release builds with fastlane"), not in use yet.
 
 ### Google Play
 

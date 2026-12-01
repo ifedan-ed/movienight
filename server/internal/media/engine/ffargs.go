@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
@@ -56,16 +57,22 @@ func targetOf(p plan.Plan) target {
 func rate(bps int) string { return strconv.Itoa(bps/1000) + "k" }
 
 // hlsArgs are ffmpeg's arguments for one HLS run of p, starting at
-// segment start, writing fragmented MP4 segments into dir.
+// segment start, which begins at second at, writing fragmented MP4 into
+// dir.
 //
 // Timestamps: -ss seeks the input to the segment's start, and -copyts with
 // -start_at_zero keeps the file's own timeline (starting at zero), so a run
 // started at any segment lines up with the playlist and with segments of
-// an earlier run. A transcode forces a keyframe every SegmentSeconds of
-// output, so every segment starts with one and is exactly that long; a
-// remux can only cut at the file's own keyframes.
-func hlsArgs(file string, pr *probe.Probe, p plan.Plan, start int, dir string, hw HW) []string {
-	at := start * plan.SegmentSeconds
+// an earlier run.
+//
+// A transcode forces a keyframe every SegmentSeconds of output and lets
+// the HLS muxer cut there, so every segment starts with one and is exactly
+// that long. A remux can only cut at the file's own keyframes, and the
+// muxer would choose them counting from wherever the run started, so it is
+// told to cut at every keyframe instead, into pieces (p0.m4s, p1.m4s, ...),
+// and the engine joins the pieces into the segments fixed for the file
+// (keyframes.go, gatherLocked): every run then makes the same segments.
+func hlsArgs(file string, pr *probe.Probe, p plan.Plan, start int, at float64, dir string, hw HW) []string {
 	args := []string{"-nostdin", "-hide_banner", "-loglevel", "error"}
 	transcode := p.Mode == plan.Transcode
 	if transcode {
@@ -75,7 +82,7 @@ func hlsArgs(file string, pr *probe.Probe, p plan.Plan, start int, dir string, h
 		args = append(args, "-fflags", "+genpts")
 	}
 	if at > 0 {
-		args = append(args, "-ss", strconv.Itoa(at))
+		args = append(args, "-ss", strconv.FormatFloat(at, 'f', -1, 64))
 	}
 	args = append(args, "-copyts", "-start_at_zero", "-i", file)
 
@@ -109,10 +116,17 @@ func hlsArgs(file string, pr *probe.Probe, p plan.Plan, start int, dir string, h
 	} else {
 		args = append(args, "-an")
 	}
+	// The HLS muxer's cuts: a transcode's segments as they are; a remux's
+	// pieces, one per keyframe (any keyframe after a millisecond is past
+	// the next cut), numbered from 0 in each run.
+	segTime, number, name := strconv.Itoa(plan.SegmentSeconds), strconv.Itoa(start), "%d.m4s"
+	if !transcode {
+		segTime, number, name = "0.001", "0", "p%d.m4s"
+	}
 	args = append(args, "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1",
 		// Sparse streams (a subtitle being burnt in) must not stall the muxer.
 		"-max_muxing_queue_size", "4096",
-		"-f", "hls", "-hls_time", strconv.Itoa(plan.SegmentSeconds), "-hls_segment_type", "fmp4",
+		"-f", "hls", "-hls_time", segTime, "-hls_segment_type", "fmp4",
 		// frag_discont: each fragment's decode time (tfdt) is the file's own
 		// time. Without it a run started at a later segment writes its
 		// fragments from zero and puts the start in the init segment's edit
@@ -120,10 +134,10 @@ func hlsArgs(file string, pr *probe.Probe, p plan.Plan, start int, dir string, h
 		// player's own placement, so a resume at 19:08 buffers from 38:10
 		// and never starts. hls.js ignores the edit, which hid it in Chrome.
 		"-hls_segment_options", "movflags=+frag_discont",
-		"-hls_fmp4_init_filename", "init.mp4", "-start_number", strconv.Itoa(start),
+		"-hls_fmp4_init_filename", "init.mp4", "-start_number", number,
 		// A segment appears under its name only once it is complete.
 		"-hls_flags", "temp_file+independent_segments", "-hls_list_size", "0",
-		"-hls_segment_filename", dir+"/%d.m4s", dir+"/ffmpeg.m3u8")
+		"-hls_segment_filename", dir+"/"+name, dir+"/ffmpeg.m3u8")
 	return args
 }
 
@@ -205,20 +219,31 @@ func videoEncoder(hw HW, t target, capped bool) []string {
 		"-profile:v", "high", "-sc_threshold", "0"}
 }
 
-// Playlist is the HLS playlist of a file: every segment listed from the
-// start (a VOD playlist), so the player knows the length at once and can
-// seek anywhere; a segment not made yet is made when it is asked for.
-func Playlist(duration float64) []byte {
+// PlaylistOf is the HLS playlist of a file of duration seconds whose
+// segments begin at starts: every segment listed from the start (a VOD
+// playlist), so the player knows the length at once and can seek anywhere;
+// a segment not made yet is made when it is asked for. Each segment's
+// length is the stretch to the next start, rounded to the millisecond from
+// the rounded starts, so the lengths add up to the starts exactly. The
+// target duration is the longest segment, rounded up (a remux's segments
+// run past six seconds where the film has few keyframes).
+func PlaylistOf(starts []float64, duration float64) []byte {
+	ms := func(t float64) int64 { return int64(math.Round(t * 1000)) }
+	lens := make([]int64, len(starts))
+	longest := int64(plan.SegmentSeconds * 1000)
+	for i, s := range starts {
+		end := duration
+		if i+1 < len(starts) {
+			end = starts[i+1]
+		}
+		lens[i] = ms(end) - ms(s)
+		longest = max(longest, lens[i])
+	}
 	var b strings.Builder
 	b.WriteString("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-INDEPENDENT-SEGMENTS\n")
-	fmt.Fprintf(&b, "#EXT-X-TARGETDURATION:%d\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-MAP:URI=\"hls/init.mp4\"\n", plan.SegmentSeconds)
-	n := Segments(duration)
-	for i := range n {
-		d := float64(plan.SegmentSeconds)
-		if i == n-1 {
-			d = duration - float64(i*plan.SegmentSeconds)
-		}
-		fmt.Fprintf(&b, "#EXTINF:%.3f,\nhls/%d.m4s\n", d, i)
+	fmt.Fprintf(&b, "#EXT-X-TARGETDURATION:%d\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-MAP:URI=\"hls/init.mp4\"\n", (longest+999)/1000)
+	for i, l := range lens {
+		fmt.Fprintf(&b, "#EXTINF:%d.%03d,\nhls/%d.m4s\n", l/1000, l%1000, i)
 	}
 	b.WriteString("#EXT-X-ENDLIST\n")
 	return []byte(b.String())

@@ -121,7 +121,7 @@ func TestLaterRunHasNoEmptyEdit(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	args := hlsArgs(file, pr, plan.Plan{Mode: plan.Remux, Audio: 1, AudioCopy: true, Burn: -1}, 2, dir, HW{Kind: "none"})
+	args := hlsArgs(file, pr, plan.Plan{Mode: plan.Remux, Audio: 1, AudioCopy: true, Burn: -1}, 2, 12.001, dir, HW{Kind: "none"})
 	if out, err := exec.Command("ffmpeg", args...).CombinedOutput(); err != nil {
 		t.Fatalf("ffmpeg: %v\n%s", err, out)
 	}
@@ -134,12 +134,12 @@ func TestLaterRunHasNoEmptyEdit(t *testing.T) {
 			t.Fatal("init segment starts with an empty edit")
 		}
 	}
-	seg, err := os.ReadFile(filepath.Join(dir, "2.m4s"))
+	seg, err := os.ReadFile(filepath.Join(dir, "p0.m4s"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if d := firstDecodeTime(seg); d == 0 {
-		t.Fatal("segment 2's fragment starts at zero, not at the file's time")
+		t.Fatal("the run's first piece starts at zero, not at the file's time")
 	}
 }
 
@@ -265,7 +265,7 @@ func TestTranscodeSeekRestartsAndLimit(t *testing.T) {
 func TestBurnInArgs(t *testing.T) {
 	p := &probe.Probe{Duration: 60, Streams: []probe.Stream{{Index: 0, Type: "video", Codec: "h264", Height: 1080},
 		{Index: 1, Type: "audio", Codec: "aac", Channels: 2}, {Index: 2, Type: "subtitle", Codec: "hdmv_pgs_subtitle"}}}
-	args := strings.Join(hlsArgs("/media/f.mkv", p, plan.Plan{Mode: plan.Transcode, Audio: 1, AudioCopy: true, Burn: 2}, 0, "/tmp/j", HW{Kind: "none"}), " ")
+	args := strings.Join(hlsArgs("/media/f.mkv", p, plan.Plan{Mode: plan.Transcode, Audio: 1, AudioCopy: true, Burn: 2}, 0, 0, "/tmp/j", HW{Kind: "none"}), " ")
 	if !strings.Contains(args, "[0:0][0:2]overlay=eof_action=pass,format=yuv420p[v]") || !strings.Contains(args, "-map [v]") ||
 		!strings.Contains(args, "-sn") {
 		t.Fatalf("burn-in args %s", args)
@@ -348,8 +348,9 @@ func TestPlaylistLengths(t *testing.T) {
 	if Segments(18) != 3 || Segments(18.5) != 4 || Segments(0.5) != 1 {
 		t.Fatal("segment counts")
 	}
-	list := string(Playlist(13))
-	if !strings.Contains(list, "#EXTINF:1.000,\nhls/2.m4s") || !strings.HasSuffix(list, "#EXT-X-ENDLIST\n") {
+	list := string(PlaylistOf(gridStarts(13), 13))
+	if !strings.Contains(list, "#EXTINF:1.000,\nhls/2.m4s") || !strings.HasSuffix(list, "#EXT-X-ENDLIST\n") ||
+		!strings.Contains(list, "#EXT-X-TARGETDURATION:6\n") {
 		t.Fatalf("playlist:\n%s", list)
 	}
 }
@@ -368,7 +369,7 @@ func TestArgsChooseTheEncoder(t *testing.T) {
 		{HW{Kind: "qsv", Device: "/dev/dri/renderD128"}, []string{"h264_qsv", "qsv=hw@va", "extra_hw_frames"}},
 		{HW{Kind: "nvenc"}, []string{"h264_nvenc", "-forced-idr 1", "format=yuv420p"}},
 	} {
-		args := strings.Join(hlsArgs("/media/f.mkv", p, pl, 5, "/tmp/j", c.hw), " ")
+		args := strings.Join(hlsArgs("/media/f.mkv", p, pl, 5, 30, "/tmp/j", c.hw), " ")
 		for _, w := range c.want {
 			if !strings.Contains(args, w) {
 				t.Errorf("%s: %q missing from %s", c.hw.Kind, w, args)
@@ -376,7 +377,7 @@ func TestArgsChooseTheEncoder(t *testing.T) {
 		}
 	}
 	// A remux copies the picture and tags HEVC as hvc1.
-	args := strings.Join(hlsArgs("/media/f.mkv", p, plan.Plan{Mode: plan.Remux, Audio: 1, Channels: 2, Burn: -1}, 0, "/tmp/j", HW{Kind: "none"}), " ")
+	args := strings.Join(hlsArgs("/media/f.mkv", p, plan.Plan{Mode: plan.Remux, Audio: 1, Channels: 2, Burn: -1}, 0, 0, "/tmp/j", HW{Kind: "none"}), " ")
 	if !strings.Contains(args, "-c:v copy -tag:v hvc1") || strings.Contains(args, "-ss") || strings.Contains(args, "libx264") {
 		t.Errorf("remux args %s", args)
 	}
@@ -464,7 +465,7 @@ func TestQualityArgs(t *testing.T) {
 		{"720p", HW{Kind: "qsv", Device: "/dev/dri/renderD128"}, []string{"-b:v 4000k -maxrate 4000k"}, []string{"global_quality"}},
 	} {
 		pl := plan.Plan{Mode: plan.Transcode, Audio: 1, Channels: 2, Burn: -1, Quality: c.quality}
-		args := strings.Join(hlsArgs("/media/f.mkv", p, pl, 0, "/tmp/j", c.hw), " ")
+		args := strings.Join(hlsArgs("/media/f.mkv", p, pl, 0, 0, "/tmp/j", c.hw), " ")
 		for _, w := range c.want {
 			if !strings.Contains(args, w) {
 				t.Errorf("%s %s: %q missing from %s", c.quality, c.hw.Kind, w, args)
@@ -477,14 +478,14 @@ func TestQualityArgs(t *testing.T) {
 		}
 	}
 	// Original: CQP on VAAPI, as before.
-	args := strings.Join(hlsArgs("/media/f.mkv", p, plan.Plan{Mode: plan.Transcode, Audio: 1, Channels: 2, Burn: -1}, 0, "/tmp/j",
+	args := strings.Join(hlsArgs("/media/f.mkv", p, plan.Plan{Mode: plan.Transcode, Audio: 1, Channels: 2, Burn: -1}, 0, 0, "/tmp/j",
 		HW{Kind: "vaapi", Device: "/dev/dri/renderD128"}), " ")
 	if !strings.Contains(args, "-rc_mode CQP") || strings.Contains(args, "scale=") {
 		t.Errorf("original vaapi args %s", args)
 	}
 	// A 4K scope film at Original fits 1080p by its width.
 	wide := &probe.Probe{Duration: 60, Streams: []probe.Stream{{Index: 0, Type: "video", Codec: "hevc", Width: 3840, Height: 1600}}}
-	if args := strings.Join(hlsArgs("/m/f.mkv", wide, plan.Plan{Mode: plan.Transcode, Audio: -1, Burn: -1}, 0, "/tmp/j", HW{Kind: "none"}), " "); !strings.Contains(args, "scale=1920:800,") {
+	if args := strings.Join(hlsArgs("/m/f.mkv", wide, plan.Plan{Mode: plan.Transcode, Audio: -1, Burn: -1}, 0, 0, "/tmp/j", HW{Kind: "none"}), " "); !strings.Contains(args, "scale=1920:800,") {
 		t.Errorf("4K scope args %s", args)
 	}
 }
@@ -555,54 +556,5 @@ func TestQualityMakesSmallerSegmentsInTheirOwnFolder(t *testing.T) {
 	// Ending the play (a switch of quality does this first) removes both.
 	if n := e.Stop("q1"); n != 2 {
 		t.Fatalf("stopped %d jobs", n)
-	}
-}
-
-// A resume asks for the init segment first and then the segment it begins
-// in. The init's run starts at a guess (the file's start); a remux of a
-// film with a long gap between keyframes cuts that run's segments only at
-// those keyframes, so its segment 3 began well past 18 s (the TV showed
-// 32.7 s for a resume at 19 s). The first segment asked of a guessed run
-// restarts it there: segment 3 then holds 18 s, from the keyframe before.
-func TestAResumeIsNotServedFromTheInitsGuess(t *testing.T) {
-	e := newEngine(t, 1)
-	file := filepath.Join(t.TempDir(), "longgop.mkv")
-	// A minute with a keyframe every 10 s: a run from 0 cuts at 0, 10, 20,
-	// 30..., so its segment 3 would start at 30 s.
-	out, err := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=10:duration=60",
-		"-c:v", "libx264", "-preset", "ultrafast", "-g", "100", "-keyint_min", "100", "-sc_threshold", "0", "-an", file).CombinedOutput()
-	if err != nil {
-		t.Fatalf("%v: %s", err, out)
-	}
-	ctx := context.Background()
-	r := Request{File: file, Plan: plan.Plan{Mode: plan.Remux, Audio: -1, Burn: -1}, Play: "resume"}
-	if _, err := e.Init(ctx, r); err != nil {
-		t.Fatal(err)
-	}
-	// The guessed run is a remux: it is far ahead at once.
-	time.Sleep(300 * time.Millisecond)
-	seg, err := e.Segment(ctx, r, 3)
-	if err != nil {
-		t.Fatal(err)
-	}
-	init := filepath.Join(filepath.Dir(seg), "init.mp4")
-	if pts, _ := segmentInfo(t, init, seg); pts > 18 {
-		t.Fatalf("segment 3 (18 s in the playlist) starts at %v s: served from the init's guessed run", pts)
-	}
-	// Reading on from there is no seek: the same run.
-	j := e.jobs[jobKey(r.Play, r.Plan)]
-	j.mu.Lock()
-	first := j.run
-	j.mu.Unlock()
-	for n := 4; n < 7; n++ {
-		if _, err := e.Segment(ctx, r, n); err != nil {
-			t.Fatalf("segment %d: %v", n, err)
-		}
-	}
-	j.mu.Lock()
-	same := j.run == first
-	j.mu.Unlock()
-	if !same {
-		t.Fatal("reading on after the resume restarted ffmpeg")
 	}
 }

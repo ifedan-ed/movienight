@@ -68,8 +68,14 @@ type Chapter struct {
 type Probe struct {
 	// Container is the file's container in the browser's terms: mp4, webm,
 	// mkv, mov, avi, ts, ...
-	Container string    `json:"container"`
-	Duration  float64   `json:"duration"` // seconds
+	Container string  `json:"container"`
+	Duration  float64 `json:"duration"` // seconds
+	// StartTime is the file's first timestamp, in seconds (often 0; a
+	// little below for audio that starts before the picture, seconds for
+	// a broadcast recording). ffmpeg's -ss counts from it, and the media
+	// engine's -start_at_zero subtracts it, so the HLS segments' times are
+	// a file's timestamps minus StartTime.
+	StartTime float64   `json:"start_time,omitempty"`
 	BitRate   int64     `json:"bit_rate,omitempty"`
 	Streams   []Stream  `json:"streams"`
 	Chapters  []Chapter `json:"chapters"`
@@ -137,6 +143,7 @@ func (p *Probe) ExternalIndex(n int) int {
 type raw struct {
 	Format struct {
 		FormatName string            `json:"format_name"`
+		StartTime  string            `json:"start_time"`
 		Duration   string            `json:"duration"`
 		BitRate    string            `json:"bit_rate"`
 		Tags       map[string]string `json:"tags"`
@@ -178,7 +185,7 @@ func Parse(data []byte, name string) (*Probe, error) {
 	if r.Format.FormatName == "" {
 		return nil, errors.New("ffprobe found no container")
 	}
-	p := &Probe{Container: container(r.Format.FormatName, name), Duration: num(r.Format.Duration),
+	p := &Probe{Container: container(r.Format.FormatName, name), Duration: num(r.Format.Duration), StartTime: num(r.Format.StartTime),
 		BitRate: int64(num(r.Format.BitRate)), Streams: []Stream{}, Chapters: []Chapter{}}
 	videoLen := 0.0
 	for _, s := range r.Streams {

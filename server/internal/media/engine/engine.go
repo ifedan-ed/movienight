@@ -4,6 +4,8 @@
 // otherwise), subtitles as WebVTT or ASS, and a file's attached fonts.
 //
 // An HLS play is a job: one ffmpeg writing segments into its own folder.
+// Where segments begin is fixed per file (keyframes.go), so a segment is
+// the same whichever run made it.
 // Jobs start when their first segment is asked for and restart at a
 // segment far ahead of what they made (a seek), so a seek never waits for
 // everything before it. A job pauses ffmpeg when it is far ahead of the
@@ -51,13 +53,15 @@ var (
 
 // Engine plays files.
 type Engine struct {
-	cfg    Config
-	probes *probeCache
-	log    *slog.Logger
+	cfg       Config
+	probes    *probeCache
+	keyframes *keyframeCache // where a remux's segments begin (keyframes.go)
+	log       *slog.Logger
 
 	mu         sync.Mutex
 	jobs       map[string]*job
-	transcodes int // jobs with a transcode ffmpeg running
+	transcodes int    // jobs with a transcode ffmpeg running
+	jobSeq     uint64 // numbers the jobs' folders (jobFor)
 
 	extract singleflight.Group // subtitle and font extraction, one per file
 	stop    chan struct{}
@@ -79,7 +83,7 @@ func New(cfg Config) (*Engine, error) {
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
 	}
-	for _, d := range []string{jobsDir, subsDir, fontsDir} {
+	for _, d := range []string{jobsDir, subsDir, fontsDir, keyframesDir} {
 		if err := os.MkdirAll(filepath.Join(cfg.CacheDir, d), 0o755); err != nil {
 			return nil, fmt.Errorf("MEDIA_CACHE_DIR can't be written: %w", err)
 		}
@@ -88,7 +92,7 @@ func New(cfg Config) (*Engine, error) {
 	if err := clearDir(filepath.Join(cfg.CacheDir, jobsDir)); err != nil {
 		return nil, err
 	}
-	e := &Engine{cfg: cfg, probes: newProbeCache(cfg.Prober, 512), log: cfg.Log, jobs: map[string]*job{},
+	e := &Engine{cfg: cfg, probes: newProbeCache(cfg.Prober, 512), keyframes: newKeyframeCache(cfg.CacheDir, cfg.Log), log: cfg.Log, jobs: map[string]*job{},
 		stop: make(chan struct{})}
 	e.wg.Add(1)
 	go e.housekeeping()
@@ -137,6 +141,9 @@ const (
 	fontsDir = "fonts"
 	// cacheKeep: extracted subtitles and fonts unused this long are removed.
 	cacheKeep = 3 * 24 * time.Hour
+	// keyframesKeep: a file's keyframe list (a few kilobytes, and a read
+	// of the file to make again) is kept far longer.
+	keyframesKeep = 180 * 24 * time.Hour
 )
 
 func (e *Engine) housekeeping() {
@@ -158,11 +165,15 @@ func (e *Engine) housekeeping() {
 	}
 }
 
-// sweepCache removes extracted subtitles and fonts not used for cacheKeep
-// (each use touches its folder).
+// sweepCache removes extracted subtitles and fonts not used for cacheKeep,
+// and keyframe lists not used for keyframesKeep (each use touches its
+// folder or file).
 func (e *Engine) sweepCache() {
-	cut := time.Now().Add(-cacheKeep)
-	for _, d := range []string{subsDir, fontsDir} {
+	for _, d := range []string{subsDir, fontsDir, keyframesDir} {
+		cut := time.Now().Add(-cacheKeep)
+		if d == keyframesDir {
+			cut = time.Now().Add(-keyframesKeep)
+		}
 		root := filepath.Join(e.cfg.CacheDir, d)
 		entries, err := os.ReadDir(root)
 		if err != nil {

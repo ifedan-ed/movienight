@@ -48,6 +48,12 @@ type job struct {
 	plan            plan.Plan
 	probe           *probe.Probe
 	dir             string
+	// starts is where each segment begins on the segments' clock, as the
+	// playlist lists them: every six seconds for a transcode, the file's
+	// own keyframes for a remux (keyframes.go). firstKey is the remux's
+	// first keyframe on that clock, where a run from the start begins.
+	starts   []float64
+	firstKey float64
 
 	// mu guards the fields below and every start and kill of a run, so two
 	// requests for one play never start two ffmpegs. Engine.mu is never
@@ -69,11 +75,20 @@ type run struct {
 	paused    bool        // stopped with SIGSTOP by the throttle
 	killing   atomic.Bool // killed on purpose: its exit is no failure
 	transcode bool        // holds one of Engine's transcode slots
-	// guess: the init segment started this run before the player had
-	// asked for any segment, so it begins at the start of the file, a
-	// guess at where the player begins. The first segment request settles
-	// it (Segment).
-	guess bool
+
+	// A remux run writes a piece per keyframe (p0.m4s, p1.m4s, ...), which
+	// gatherLocked joins into the segments the playlist lists. These are
+	// its place in that: the next piece to look for, the segment being
+	// gathered and its pieces so far, the init segment's tracks, and the
+	// offset of this run's times from the keyframes' (measured on its
+	// first piece: ffmpeg moves a run from the very start a few
+	// milliseconds later, for the AAC encoder's priming).
+	nextPiece  int
+	gathering  int
+	pieces     []string
+	tracks     fragmentTracks
+	offset     float64
+	calibrated bool
 }
 
 // jobKey is a job's identity, and (hashed) its folder's name. The plan's
@@ -91,47 +106,73 @@ type Request struct {
 
 // Playlist is the play's HLS playlist.
 func (e *Engine) Playlist(ctx context.Context, r Request) ([]byte, error) {
-	p, err := e.Probe(ctx, r.File)
+	p, starts, _, err := e.layout(ctx, r)
 	if err != nil {
 		return nil, err
 	}
-	return Playlist(p.Duration), nil
+	return PlaylistOf(starts, p.Duration), nil
+}
+
+// layout is the file's probe and where its segments begin for r's plan
+// (job.starts), with the first keyframe for a remux.
+func (e *Engine) layout(ctx context.Context, r Request) (*probe.Probe, []float64, float64, error) {
+	p, err := e.Probe(ctx, r.File)
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	if r.Plan.Mode != plan.Remux {
+		return p, gridStarts(p.Duration), 0, nil
+	}
+	kf, err := e.keyframes.get(ctx, r.File, p)
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	return p, remuxStarts(kf, p.StartTime, p.Duration), kf[0] - p.StartTime, nil
 }
 
 // jobFor finds or makes the play's job, locked.
-func (e *Engine) jobFor(r Request, p *probe.Probe) *job {
+func (e *Engine) jobFor(ctx context.Context, r Request) (*job, error) {
+	p, starts, firstKey, err := e.layout(ctx, r)
+	if err != nil {
+		return nil, err
+	}
 	key := jobKey(r.Play, r.Plan)
 	e.mu.Lock()
 	j := e.jobs[key]
 	if j == nil {
+		// The folder: the key hashed, and a number of its own, so a play
+		// that comes back while its ended job's folder is still being
+		// removed (end runs after the job left the map) gets a new folder
+		// that removal can't reach.
 		sum := sha256.Sum256([]byte(key))
-		j = &job{key: key, play: r.Play, file: r.File, plan: r.Plan, probe: p,
-			dir: filepath.Join(e.cfg.CacheDir, jobsDir, hex.EncodeToString(sum[:12])), made: -1, last: -1}
+		e.jobSeq++
+		j = &job{key: key, play: r.Play, file: r.File, plan: r.Plan, probe: p, starts: starts, firstKey: firstKey,
+			dir: filepath.Join(e.cfg.CacheDir, jobsDir, hex.EncodeToString(sum[:12])+"-"+strconv.FormatUint(e.jobSeq, 10)), made: -1, last: -1}
 		e.jobs[key] = j
 	}
 	e.mu.Unlock()
 	j.mu.Lock()
 	j.touched = time.Now()
-	return j
+	return j, nil
 }
 
 // Init is the path of the play's fMP4 init segment, starting the job when
 // it has not run yet.
 func (e *Engine) Init(ctx context.Context, r Request) (string, error) {
-	p, err := e.Probe(ctx, r.File)
+	j, err := e.jobFor(ctx, r)
 	if err != nil {
 		return "", err
 	}
-	j := e.jobFor(r, p)
 	path := filepath.Join(j.dir, "init.mp4")
 	if j.run == nil || (closed(j.run.done) && !exists(path)) {
+		// No segment asked for yet: the run starts at the beginning, and
+		// the first segment asked for restarts it elsewhere when it is far
+		// off (a resume). Segments are the same whichever run makes them.
 		if err := e.start(j, max(j.last, 0)); err != nil {
 			e.forgetIdle(j)
 			j.mu.Unlock()
 			return "", err
 		}
-		// No segment asked for yet: where the player begins is unknown.
-		j.run.guess = j.last < 0
 	}
 	j.mu.Unlock()
 	// ffmpeg creates init.mp4 at once but fills it in only as the first
@@ -161,43 +202,20 @@ func (e *Engine) Init(ctx context.Context, r Request) (string, error) {
 // for when the running ffmpeg is about to write it, otherwise ffmpeg is
 // (re)started at n.
 func (e *Engine) Segment(ctx context.Context, r Request, n int) (string, error) {
-	p, err := e.Probe(ctx, r.File)
+	j, err := e.jobFor(ctx, r)
 	if err != nil {
 		return "", err
 	}
-	if n < 0 || n >= Segments(p.Duration) {
+	if n < 0 || n >= len(j.starts) {
+		j.mu.Unlock()
 		return "", ErrNotFound
 	}
-	j := e.jobFor(r, p)
 	j.last = n
 	path := filepath.Join(j.dir, strconv.Itoa(n)+".m4s")
-	// The init segment's run began at a guess (the start of the file) and
-	// the player begins elsewhere (a resume): the run is restarted there.
-	// A remux cuts only at the file's own keyframes, so the guessed run's
-	// segment n can start well past n's time in the playlist (seen: segment
-	// 3, 18 s in the playlist, starting at 32.7 s, in a film whose opening
-	// has a keyframe every 10 s) and the player would begin there, past
-	// where it was asked to. A run started at n (-ss) holds n's time, from
-	// the keyframe before it. The guessed run is killed first, then what it
-	// wrote from n on is removed, so none of it can be served. A transcode
-	// cuts at every segment's own time, so its guess is kept.
-	if rn := j.run; rn != nil && rn.guess {
-		rn.guess = false
-		if n != rn.start && j.plan.Mode == plan.Remux {
-			kill(rn)
-			for k := n; exists(filepath.Join(j.dir, strconv.Itoa(k)+".m4s")); k++ {
-				_ = os.Remove(filepath.Join(j.dir, strconv.Itoa(k)+".m4s"))
-			}
-			if err := e.start(j, n); err != nil {
-				e.forgetIdle(j)
-				j.mu.Unlock()
-				return "", err
-			}
-			rn = j.run
-			j.mu.Unlock()
-			return e.wait(ctx, j, rn, path)
-		}
-	}
+	// A segment on disk is served whichever run made it: every run cuts
+	// the film at the same places (keyframes.go), so it is the same film
+	// with the same times.
+	j.madeLocked()
 	if exists(path) {
 		j.mu.Unlock()
 		return path, nil
@@ -234,6 +252,12 @@ func (e *Engine) wait(ctx context.Context, j *job, rn *run, path string) (string
 		case <-deadline.C:
 			return "", fmt.Errorf("ffmpeg made nothing in %s", segmentWait)
 		case <-rn.done:
+			j.mu.Lock()
+			if j.run == rn {
+				// The last pieces of a run that reached the end.
+				j.gatherLocked()
+			}
+			j.mu.Unlock()
 			if exists(path) {
 				return path, nil
 			}
@@ -250,15 +274,25 @@ func (e *Engine) wait(ctx context.Context, j *job, rn *run, path string) (string
 			}
 			return "", ErrNotFound
 		case <-tick.C:
+			j.mu.Lock()
+			if j.run == rn {
+				j.gatherLocked()
+			}
+			j.mu.Unlock()
 		}
 	}
 }
 
 // madeLocked is the highest complete segment of the job's current run,
 // found by looking for the next ones on disk (segments appear in order).
+// A remux's are joined from the run's pieces first.
 func (j *job) madeLocked() int {
 	if j.run == nil {
 		return -1
+	}
+	if j.plan.Mode == plan.Remux {
+		j.gatherLocked()
+		return j.made
 	}
 	if j.made < j.run.start-1 {
 		j.made = j.run.start - 1
@@ -302,9 +336,24 @@ func (e *Engine) start(j *job, n int) error {
 		return err
 	}
 	// Every run writes the init segment again; one from a run killed half
-	// way must not be served meanwhile.
+	// way must not be served meanwhile. A killed remux run's pieces go too:
+	// the next run numbers its own from 0.
 	_ = os.Remove(filepath.Join(j.dir, "init.mp4"))
-	cmd := exec.Command(e.cfg.FFmpeg, hlsArgs(j.file, j.probe, j.plan, n, j.dir, e.cfg.HW)...)
+	if old, _ := filepath.Glob(filepath.Join(j.dir, "p*.m4s*")); len(old) > 0 {
+		for _, f := range old {
+			_ = os.Remove(f)
+		}
+	}
+	// Where the run starts: a transcode at the segment's six-second mark;
+	// a remux at the segment's keyframe. ffmpeg's -ss counts from the
+	// file's start time, as the segments' clock does, and seeks to the
+	// keyframe at or before it: a millisecond past the keyframe lands on
+	// it whatever the rounding.
+	at := j.starts[n]
+	if j.plan.Mode == plan.Remux && n > 0 {
+		at += 0.001
+	}
+	cmd := exec.Command(e.cfg.FFmpeg, hlsArgs(j.file, j.probe, j.plan, n, at, j.dir, e.cfg.HW)...)
 	tail := &tailBuffer{max: 4096}
 	cmd.Stderr = tail
 	// Its own process group, so a kill or a pause reaches ffmpeg alone.
@@ -313,7 +362,7 @@ func (e *Engine) start(j *job, n int) error {
 		release()
 		return fmt.Errorf("ffmpeg didn't start: %w", err)
 	}
-	rn := &run{cmd: cmd, start: n, done: make(chan struct{}), transcode: transcode}
+	rn := &run{cmd: cmd, start: n, done: make(chan struct{}), transcode: transcode, gathering: n}
 	j.run, j.made = rn, n-1
 	e.log.Info("media: ffmpeg started", "play", j.play, "mode", j.plan.Mode, "quality", j.plan.Quality, "segment", n)
 	go func() {
@@ -330,6 +379,89 @@ func (e *Engine) start(j *job, n int) error {
 		close(rn.done)
 	}()
 	return nil
+}
+
+// gatherLocked joins the current remux run's finished pieces into
+// segments, and counts them in j.made. A piece belongs to the segment whose
+// start it is at or past (j.starts); a segment is finished when a piece of
+// the next one appears, or the run ended at the end of the film. Pieces
+// before the run's first segment (none, unless the seek fell short) are
+// dropped. j.mu is held.
+func (j *job) gatherLocked() {
+	rn := j.run
+	if rn == nil || j.plan.Mode != plan.Remux {
+		return
+	}
+	// tol: how far a piece's time may be from its keyframe's, after the
+	// offset (the two clocks' rounding: Matroska counts milliseconds).
+	const tol = 0.005
+	for {
+		p := filepath.Join(j.dir, "p"+strconv.Itoa(rn.nextPiece)+".m4s")
+		if !exists(p) {
+			break
+		}
+		if rn.tracks == nil {
+			// The init segment is complete once the first piece is.
+			tr, err := readTracks(filepath.Join(j.dir, "init.mp4"))
+			if err != nil {
+				return
+			}
+			rn.tracks = tr
+		}
+		t, err := pieceStart(p, rn.tracks)
+		if err != nil {
+			return
+		}
+		if !rn.calibrated {
+			want := j.starts[rn.start]
+			if rn.start == 0 {
+				want = j.firstKey
+			}
+			if d := t - want; d > -0.25 && d < 0.25 {
+				rn.offset = d
+			}
+			rn.calibrated = true
+		}
+		k := segmentOf(j.starts, t-rn.offset, tol)
+		rn.nextPiece++
+		if k < rn.gathering {
+			_ = os.Remove(p)
+			continue
+		}
+		for k > rn.gathering {
+			// The piece begins a later segment: the one gathered is done.
+			if !j.finishLocked() {
+				// No piece of its own (the keyframe list and the file
+				// disagree): it can't be made by this run.
+				rn.gathering++
+			}
+		}
+		rn.pieces = append(rn.pieces, p)
+	}
+	if closed(rn.done) && rn.err == nil && !rn.killing.Load() && len(rn.pieces) > 0 {
+		// ffmpeg reached the end: what is left is the last segment.
+		j.finishLocked()
+	}
+}
+
+// finishLocked writes the segment being gathered from its pieces and moves
+// on to the next. false: it had no pieces. j.mu is held.
+func (j *job) finishLocked() bool {
+	rn := j.run
+	n := rn.gathering
+	if len(rn.pieces) == 0 {
+		return false
+	}
+	if err := joinPieces(filepath.Join(j.dir, strconv.Itoa(n)+".m4s"), rn.pieces); err != nil {
+		return false
+	}
+	for _, p := range rn.pieces {
+		_ = os.Remove(p)
+	}
+	rn.pieces = nil
+	rn.gathering = n + 1
+	j.made = n
+	return true
 }
 
 // forgetIdle drops a job left with no ffmpeg running (its start was

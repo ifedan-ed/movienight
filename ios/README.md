@@ -75,10 +75,13 @@ stop there. Resume on a title page starts at the second it shows.
   second, Download subtitles, and removing one found online.
 
 AVPlayer places each HLS segment of the media service by its own timestamps
-(`tfdt`), not by the playlist's six-second grid, so its time is the file's
-own time and the subtitles need no correction. `MovieNightTests/HLSClockTests`
-proves it on a clip whose frames carry their own number
-(`scripts/clock-test-stream.sh` makes the stream).
+(`tfdt`), so its time is the file's own time and the subtitles need no
+correction. `MovieNightTests/HLSClockTests` proves it on a clip whose frames
+carry their own number (`scripts/clock-test-stream.sh` makes the stream,
+cut as the media service cut remuxes before December 2026). The media
+service now lists each segment's true length and makes the same segment
+whichever ffmpeg run makes it, so the playlist's times and the segments'
+agree as well.
 
 ## Layout
 
@@ -123,6 +126,10 @@ npx eas-cli@latest build -p ios --profile ios-native-production  # App Store bui
 On a Mac: `ios/scripts/xcodegen.sh`, then open `ios/MovieNight.xcodeproj`.
 The build number comes from EAS's count for the app (the one the Expo builds
 used); the version is `MARKETING_VERSION` in `project.yml`.
+
+fastlane lanes for the same build on GitHub's runners are prepared
+(`fastlane/Fastfile`, `ios release`; [mobile/RELEASING.md](../mobile/RELEASING.md),
+"Release builds with fastlane"), not in use yet.
 
 ### Notifications on a device
 

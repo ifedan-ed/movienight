@@ -11,6 +11,9 @@
 //	admin import seerr-requests -url URL [-map 3=alice,4=bob] [-dry]
 //	                                       Seerr's request history, once; its API key on
 //	                                       standard input (internal/seerrimport)
+//	admin updates publish|rollback|list|prune|delete
+//	                                       the phone app's over-the-air updates
+//	                                       (updates.go, internal/updates)
 //
 // The password is asked for twice without echo, or read from standard input
 // with -stdin (one line), so it never appears in the shell history or `ps`;
@@ -51,7 +54,8 @@ const usage = `usage:
   admin user list
   admin devices signout NAME
   admin arr check
-  admin import seerr-requests -url SEERR_URL [-map SEERR_USER_ID=USERNAME,...] [-dry] < seerr-api-key`
+  admin import seerr-requests -url SEERR_URL [-map SEERR_USER_ID=USERNAME,...] [-dry] < seerr-api-key
+  admin updates publish|rollback|list|prune|delete ... (admin updates help)`
 
 func main() {
 	if err := run(context.Background(), os.Args[1:]); err != nil {
@@ -65,6 +69,10 @@ func run(ctx context.Context, args []string) error {
 		return errors.New(usage)
 	}
 	group, action, rest := args[0], args[1], args[2:]
+	if group == "updates" {
+		// Flags of their own, and no Valkey: only the database is used.
+		return runUpdates(ctx, os.Stdout, action, rest)
+	}
 	fs := flag.NewFlagSet("admin", flag.ContinueOnError)
 	name := fs.String("name", "", "display name (user add)")
 	email := fs.String("email", "", "email (user add)")

@@ -1,0 +1,12 @@
+# The release smoke flow for the native Android TV app
+# (.github/workflows/release.yml, job tv): the signed release APK,
+# installed fresh on GitHub's Android TV emulator, starts and asks for the
+# server's address. It signs nobody in; the app id is MN_APP_ID (-e).
+appId: ${MN_APP_ID}
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "Movie Night address"
+    timeout: 60000
+- takeScreenshot: tv-address
