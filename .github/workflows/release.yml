@@ -155,8 +155,7 @@ jobs:
           # screen. expo-updates' own log lines (signature check, download)
           # go into the sealed bundle; the release script reads them.
           script: |
-            adb install -r out/phone/movienight-*.apk
-            maestro test -e MN_APP_ID="$MN_APP_ID" mobile/.maestro/release/phone-smoke.yaml --test-output-dir out/phone/maestro --format junit --output out/phone/maestro/report.xml
+            mobile/release/smoke.sh out/phone/movienight-*.apk mobile/.maestro/release/phone-smoke.yaml out/phone
             sleep 20
             adb logcat -d | grep -iE "expo.?updates" > out/phone/updates-log.txt || true
       - if: always()
@@ -225,9 +224,9 @@ jobs:
           api-level: 36
           arch: x86_64
           target: android-tv
+          disable-animations: true
           script: |
-            adb install -r out/tv/movienight-tv-*.apk
-            maestro test -e MN_APP_ID="$MN_APP_ID" mobile/.maestro/release/tv-smoke.yaml --test-output-dir out/tv/maestro --format junit --output out/tv/maestro/report.xml
+            mobile/release/smoke.sh out/tv/movienight-tv-*.apk mobile/.maestro/release/tv-smoke.yaml out/tv
       - if: always()
         uses: ifedan-ed/app-release/actions/seal@c0d6c1b0c9fb50b68ddaea68d2c4d3ed257bb06f
         with:
