@@ -101,10 +101,15 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: mobile/package-lock.json
+      # Gradle's caches kept between runs, so a release downloads little
+      # from Maven Central, which answers a busy runner with 429. android/
+      # is made by prebuild, so the key is the packages that shape it.
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
+          cache: gradle
+          cache-dependency-path: mobile/package-lock.json
       - name: Packages
         working-directory: mobile
         run: npm ci
@@ -173,10 +178,17 @@ jobs:
       # The sealed folder exists even when a step fails early, so the seal
       # step still sends what there is (the logs).
       - run: mkdir -p out/tv
+      # Gradle's caches kept between runs (keyed by the build files), so a
+      # release downloads little from Maven Central, which answers a busy
+      # runner with 429 Too Many Requests.
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
+          cache: gradle
+          cache-dependency-path: |
+            tv-android/*.gradle*
+            tv-android/gradle/**
       - uses: ifedan-ed/app-release/actions/setup-fastlane@c0d6c1b0c9fb50b68ddaea68d2c4d3ed257bb06f
       - name: Release build
         env:

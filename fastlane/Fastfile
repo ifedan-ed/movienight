@@ -231,6 +231,10 @@ platform :android do
     # there the package isn't found and the build stops on "/sentry.gradle".
     # NODE_PATH points that lookup at the app's node_modules.
     ENV["NODE_PATH"] = File.join(MOBILE, "node_modules")
+    # No source map upload: the app's error reports go to Movie Night's own
+    # server and no Sentry auth token is in the build (mobile/README.md,
+    # "Crash reports"). The EAS profiles set the same.
+    ENV["SENTRY_DISABLE_AUTO_UPLOAD"] = "true"
     file = android_release(name: "movienight", project_dir: File.join(MOBILE, "android"), artifact: artifact, properties: {},
                            out: dir, version_name: version, version_code: code, track: options[:play_track])
     embedded = run_in(ROOT, "unzip", "-p", file, artifact == "aab" ? "base/assets/fingerprint" : "assets/fingerprint").strip

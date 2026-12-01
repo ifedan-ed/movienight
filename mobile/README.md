@@ -378,7 +378,7 @@ Native crashes are not reported: the native SDK would send them directly
 to a DSN, so it is never started. Source maps and debug symbols are not
 uploaded either, since that needs an auth token in the build. Stack traces
 therefore point into the bundled JavaScript. `SENTRY_DISABLE_AUTO_UPLOAD`
-is set in `eas.json` so the Sentry config plugin's upload step is skipped.
+is set in `eas.json` and by the fastlane phone lane, so the Sentry config plugin's upload step is skipped.
 
 The SDK has native code, so the first version with it needs a new store
 build; an over-the-air update can't add it.
