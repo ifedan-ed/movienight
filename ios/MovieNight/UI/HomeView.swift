@@ -34,7 +34,7 @@ struct HomeView: View {
             }
             .padding(.bottom, 24)
         }
-        .navigationTitle("Movie Night")
+        .navigationTitle("Reelwise")
         .refreshable { await load(force: true) }
         .task(id: tab) { await load(force: false) }
         .onChange(of: model.refreshTick) { Task { await load(force: true) } }

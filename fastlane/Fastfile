@@ -229,6 +229,11 @@ platform :android do
     # builders never showed it.
     props = File.join(MOBILE, "android/gradle.properties")
     replace_exact(props, /^org\.gradle\.jvmargs=.*$/, "org.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1536m", 1)
+    # Downloads retried longer than Gradle's default, as in
+    # tv-android/gradle.properties: Maven Central answers a busy runner
+    # with 429 Too Many Requests.
+    File.write(props, File.read(props) + "\nsystemProp.org.gradle.internal.repository.max.retries=8\n" \
+                                         "systemProp.org.gradle.internal.repository.initial.backoff=2000\n")
     version = JSON.parse(File.read(File.join(MOBILE, "app.json"))).dig("expo", "version")
     dir = out_dir("phone")
     ENV["EXPO_UPDATES_FINGERPRINT_OVERRIDE"] = runtime

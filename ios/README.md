@@ -4,6 +4,8 @@ The iPhone and iPad app for Movie Night, written in Swift and SwiftUI. It
 replaces the Expo app on iOS under the same bundle id
 (`com.example.movienight`, App Store Connect app 0000000000, team
 YOURTEAMID), as version 1.1.0, so it ships as an update of the store app.
+On the App Store it is called Reelwise (since 2026-12-02), the name under
+its icon and on Home and the sign-in screen; the server is still Movie Night.
 It talks only to the Movie Night API (`/api/v1`), the same one the website,
 the Android phone app and the Android TV app use.
 

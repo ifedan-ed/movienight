@@ -35,7 +35,7 @@ struct SignInView: View {
                     VStack(spacing: 10) {
                         Image("SignInIcon").resizable().frame(width: 84, height: 84)
                             .clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
-                        Text("Movie Night").font(.largeTitle.weight(.bold))
+                        Text("Reelwise").font(.largeTitle.weight(.bold))
                     }
                     .frame(maxWidth: .infinity)
                     .listRowBackground(Color.clear)

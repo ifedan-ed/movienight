@@ -58,7 +58,7 @@ targets:
     info:
       path: MovieNight/Info.plist
       properties:
-        CFBundleDisplayName: Movie Night
+        CFBundleDisplayName: Reelwise
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSRequiresIPhoneOS: true
