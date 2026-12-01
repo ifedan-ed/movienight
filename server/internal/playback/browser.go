@@ -65,6 +65,11 @@ type WatchRequest struct {
 	// Quality is a Quality menu preset's id (quality.Presets); "" plays
 	// the file at its own quality.
 	Quality string
+	// Start is where the player will start, in seconds (0: the beginning);
+	// nil means the resume point when the play resumes (ResumeWorth). A
+	// library play's ticket carries it, so the media service starts
+	// converting there (ticket.Claims.At).
+	Start *float64
 }
 
 // Track is one audio or subtitle track.

@@ -90,7 +90,7 @@ func (s *Server) public(w http.ResponseWriter, r *http.Request, tickets *ticket.
 		http.NotFound(w, r)
 		return
 	}
-	in := call{file: c.File, plan: c.Plan, play: c.Play}
+	in := call{file: c.File, plan: c.Plan, play: c.Play, at: max(c.At, 0)}
 	cache := cacheLong
 	if part.Kind == protocol.PartFile || part.Kind == protocol.PartPlaylist {
 		cache = cacheNever

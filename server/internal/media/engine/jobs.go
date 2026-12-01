@@ -102,6 +102,10 @@ type Request struct {
 	File string
 	Plan plan.Plan
 	Play string
+	// At is where the player is expected to start, in seconds (the resume
+	// point; 0 for the beginning). Init starts the first run at the segment
+	// holding it when no segment has been asked for yet.
+	At float64
 }
 
 // Playlist is the play's HLS playlist.
@@ -165,10 +169,17 @@ func (e *Engine) Init(ctx context.Context, r Request) (string, error) {
 	}
 	path := filepath.Join(j.dir, "init.mp4")
 	if j.run == nil || (closed(j.run.done) && !exists(path)) {
-		// No segment asked for yet: the run starts at the beginning, and
-		// the first segment asked for restarts it elsewhere when it is far
-		// off (a resume). Segments are the same whichever run makes them.
-		if err := e.start(j, max(j.last, 0)); err != nil {
+		// No segment asked for yet: the run starts where the player is
+		// expected to start (r.At, the resume point Movie Night put in the
+		// ticket), so a resumed play converts from there at once instead
+		// of from 0:00 first. The first segment asked for restarts it
+		// elsewhere when it is far off (Start over). Segments are the same
+		// whichever run makes them.
+		first := j.last
+		if first < 0 {
+			first = segmentAt(j.starts, r.At)
+		}
+		if err := e.start(j, first); err != nil {
 			e.forgetIdle(j)
 			j.mu.Unlock()
 			return "", err
@@ -623,4 +634,17 @@ func (t *tailBuffer) String() string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.b.String()
+}
+
+// segmentAt is the index of the segment holding second t: the last whose
+// start is at or before t (0 for t at or before the first, or no segments).
+func segmentAt(starts []float64, t float64) int {
+	n := 0
+	for i, s := range starts {
+		if s > t {
+			break
+		}
+		n = i
+	}
+	return n
 }

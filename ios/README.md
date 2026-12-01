@@ -111,40 +111,41 @@ its own SwiftUI screens and a remote's controls drawn over the same
 
 ## Building
 
-There is no Mac on the server: builds run on EAS as custom builds, from
-`mobile/` (`.eas/build/ios-native*.yml`). Each makes the Xcode project with a
-pinned XcodeGen (`scripts/xcodegen.sh`), runs the unit tests on a simulator,
-then builds.
+There is no Mac on the server: release builds run on GitHub's macOS
+runners with fastlane (`fastlane/Fastfile`, lane `ios release`), started
+from the server by `scripts/release-apps.sh`
+([mobile/RELEASING.md](../mobile/RELEASING.md), section 2). The job runs
+the unit tests on a simulator, makes the Xcode project with a pinned
+XcodeGen (`scripts/xcodegen.sh`), gets or makes the provisioning profile
+through the App Store Connect API key, archives, exports and checks the
+signature:
 
 ```bash
-cd mobile
-npx eas-cli@latest build -p ios --profile ios-native-sim         # simulator build + tests (the walkthrough's)
-npx eas-cli@latest build -p ios --profile ios-native             # signed ad hoc build, installable from its link
-npx eas-cli@latest build -p ios --profile ios-native-production  # App Store build
+scripts/release-apps.sh --apps ios --ios-type appstore --ios-build-number 22   # TestFlight
+scripts/release-apps.sh --apps ios --ios-type adhoc --ios-build-number 23      # the registered devices
 ```
 
-On a Mac: `ios/scripts/xcodegen.sh`, then open `ios/MovieNight.xcodeproj`.
-The build number comes from EAS's count for the app (the one the Expo builds
-used); the version is `MARKETING_VERSION` in `project.yml`.
+The build number is the script's input, above every build in App Store
+Connect (the Expo builds' included); the version is `MARKETING_VERSION` in
+`project.yml`. On a Mac: `ios/scripts/xcodegen.sh`, then open
+`ios/MovieNight.xcodeproj`.
 
-fastlane lanes for the same build on GitHub's runners are prepared
-(`fastlane/Fastfile`, `ios release`; [mobile/RELEASING.md](../mobile/RELEASING.md),
-"Release builds with fastlane"), not in use yet.
+The walkthrough's simulator build is still an EAS custom build, unsigned
+(`.eas/build/ios-native.yml`): `npx eas-cli@latest build -p ios --profile ios-native-sim`
+in `mobile/`.
 
 ### Notifications on a device
 
-The signed builds carry the notifications entitlement (`aps-environment`)
-only with `IOS_PUSH=true` in their `eas.json` profile; both `ios-native`
-and `ios-native-production` have it. Push Notifications is on for the App
-ID `com.example.movienight` (no certificate is needed: the server signs with
-the team's APNs key). If the capability is ever switched off and on again:
+The signed builds carry the notifications entitlement (`aps-environment`,
+in `MovieNight/MovieNight.entitlements`). Push Notifications is on for the
+App ID `com.example.movienight` (no certificate is needed: the server signs
+with the team's APNs key). If the capability is ever switched off and on
+again:
 
-1. keep `IOS_PUSH` at `"true"` in `ios-native` and `ios-native-production`;
-2. make the provisioning profiles again so they include the capability:
-   `npx eas-cli@latest credentials -p ios` → the profile → remove the ad hoc
-   and App Store provisioning profiles, and the next build makes new ones
-   (with the App Store Connect key in the `EXPO_ASC_*` settings);
-3. deploy the server with migration 0035 and the four `APNS_*` settings
+1. make the provisioning profiles again so they include the capability:
+   run the release once with `--ios-renew`, which has fastlane make new
+   ones through the API key;
+2. deploy the server with migration 0035 and the four `APNS_*` settings
    (docs/configuration.md).
 
 Without it the app is the same, with no notifications (registering fails
@@ -154,8 +155,9 @@ quietly; Profile → Notifications still keeps the per-profile choices).
 
 - MovieNightKit on Linux, in the official Swift image:
   `docker run --rm -v $PWD/ios/Packages/MovieNightKit:/src -w /src swift:6.2-noble swift test`.
-- Everything on EAS: every `ios-native*` build runs the app's and the
-  package's XCTest suites on a simulator first.
+- Every release build (GitHub's macOS runner) and the `ios-native-sim`
+  test build (EAS) run the app's and the package's XCTest suites on a
+  simulator first.
 - The walkthrough (`mobile/.maestro/ios/walk.yaml`) on an `ios-native-sim`
   build, as a temporary user of your own (`TEST_USER`; `--end` deletes it
   and everything of its), in light and in dark. From a worktree,

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Publishes an over-the-air update to Movie Night's own update server
 # (server/internal/updates, served at <PUBLIC_URL>/updates/manifest), for the
-# builds whose app.json points updates.url there. The builds that ask EAS
-# Update (u.expo.dev) are served by scripts/safe-update.mjs instead;
-# RELEASING.md, "Which builds get which updates", says which is which.
+# builds whose app.json points updates.url there: every phone build made
+# since 2026-12-01. RELEASING.md, "Which builds get which updates", says
+# which builds those are.
 #
 #   scripts/publish-update.sh --stack /home/youruser/docker/movienight \
 #     --key /path/to/secrets/movienight-updates-signing/private-key.pem \
@@ -103,6 +103,20 @@ fi
 [ -z "$runtime" ] || die "--runtime is only for --rollback; a publish computes it"
 
 [ -z "$(git status --porcelain -- .)" ] || die "mobile/ has uncommitted changes: commit them first, so the update is a commit"
+
+# A node_modules that is a symlink, or that holds a nested node_modules,
+# here or in any folder above (Node and Metro look there too), puts two
+# copies of React and the router into the bundle (seen 2026-10-08 in a
+# sister app). Checked before the slow export, for mobile/ and each parent.
+dir="$(pwd)"
+while :; do
+  nm="$dir/node_modules"
+  if [ -L "$nm" ] || [ -e "$nm/node_modules" ] || [ -L "$nm/node_modules" ]; then
+    die "$nm is a symlink or holds a nested node_modules: rm -rf it and run npm ci in mobile/"
+  fi
+  [ "$dir" = / ] && break
+  dir="$(dirname "$dir")"
+done
 commit="$(git rev-parse HEAD)"
 
 work="$(pwd)/dist/ota-$(date +%Y%m%d-%H%M%S)-$$"

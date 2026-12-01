@@ -210,8 +210,7 @@ func runUpdates(ctx context.Context, out io.Writer, action string, args []string
 // seen refuses a publish to a runtime no phone has asked about, unless
 // -unseen-ok says the builds are not installed yet. An update for a
 // runtime nobody runs is stored, signed and never fetched, without a
-// word; this is where that mistake is caught (the same check as
-// scripts/safe-update.mjs makes against EAS's build list).
+// word; this is where that mistake is caught.
 func seen(ctx context.Context, out io.Writer, store *updates.Store, channel, platform, runtime string, unseenOK bool) error {
 	last, ok, err := store.LastAsked(ctx, channel, platform, runtime)
 	switch {

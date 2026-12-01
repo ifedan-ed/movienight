@@ -128,29 +128,38 @@ app/src/main/java/com/example/movienight/tv/
 ## Building
 
 The app has its own Gradle build (Gradle 8.14, Android Gradle Plugin 8.13,
-Kotlin 2.2, JDK 17, compile and target SDK 36, minimum SDK 26). Builds run
-on EAS as custom builds, from `mobile/`:
+Kotlin 2.2, JDK 17, compile and target SDK 36, minimum SDK 26). Release
+builds run on GitHub's runners with fastlane (`fastlane/Fastfile`, lane
+`android tv`: the unit tests, then a signed APK or bundle), started from
+the server by `scripts/release-apps.sh`
+([mobile/RELEASING.md](../mobile/RELEASING.md), section 2):
 
 ```bash
-npx eas-cli@latest build -p android --profile tv-native-release     # signed APK (sideloading, /tv)
-npx eas-cli@latest build -p android --profile tv-native-production  # signed bundle for Google Play's Android TV track
-npx eas-cli@latest build -p android --profile tv-native-e2e         # test APK for the walkthrough
-npx eas-cli@latest build -p android --profile tv-native             # debug-signed APK, no test link
+scripts/release-apps.sh --apps tv --tv-artifact apk --tv-version-code 1009                              # sideloading, /tv
+scripts/release-apps.sh --apps tv --tv-artifact aab --tv-version-code 1010 --tv-play-track tv:internal  # Google Play, a draft
 ```
 
-The release profiles (`mobile/.eas/build/tv-native-release.yml`) sign with
-the project's Android keystore on EAS, the upload key of the Play listing
-`com.example.movienight` that the phone app is signed with too, so a release
-APK installs over an earlier TV install of Movie Night and Play takes the
-bundle. The test profiles (`tv-native.yml`) sign with the debug key, which
-doesn't install over a signed install: uninstall that first.
-`tv-native-e2e` also accepts `movienight://e2e-signin?token=&server=`, which
-the walkthrough signs in with, and `movienight://e2e-crash`, a crash on
-purpose for the crash report check; other builds ignore both links.
+Every APK is first opened on an Android TV emulator there
+(`mobile/.maestro/release/tv-smoke.yaml`). The lane signs with the
+keystore of the Play listing `com.example.movienight`, the key the phone
+app is signed with too (copied from EAS), so a release APK installs over an
+earlier TV install of Movie Night and Play takes the bundle. Raise
+`versionName` in `app/build.gradle.kts` for a new version; the version code
+is the release script's input.
 
-fastlane lanes for the same build on GitHub's runners are prepared
-(`fastlane/Fastfile`, `android tv`; [mobile/RELEASING.md](../mobile/RELEASING.md),
-"Release builds with fastlane"), not in use yet.
+Test builds for the walkthrough are still EAS custom builds, unsigned, from
+`mobile/` (`.eas/build/tv-native.yml`):
+
+```bash
+npx eas-cli@latest build -p android --profile tv-native-e2e   # test APK for the walkthrough
+npx eas-cli@latest build -p android --profile tv-native       # debug-signed APK, no test link
+```
+
+They sign with the debug key, which doesn't install over a signed install:
+uninstall that first. `tv-native-e2e` also accepts
+`movienight://e2e-signin?token=&server=`, which the walkthrough signs in
+with, and `movienight://e2e-crash`, a crash on purpose for the crash report
+check; other builds ignore both links.
 
 ### Google Play
 
@@ -164,12 +173,11 @@ well above the phone's:
 
 | | Version codes |
 |---|---|
-| Phone (Expo, EAS's remote count) | 1, 2, 3, ... (5 on production, 7 was the Expo TV bundle) |
-| This app | 1001 and up: `TV_VERSION_CODE` in `mobile/eas.json`, raised by hand for every release |
+| Phone (Expo app) | 1, 2, 3, ... (8 on production; 7 was the Expo TV bundle; 9 is the first fastlane APK) |
+| This app | 1001 and up (1007 on the TV track; 1008 is the first fastlane APK): `--tv-version-code` of the release script, above every TV build |
 
-Upload a finished bundle as a draft on the TV track with ops-ansible's
-`roles/app_mobile/files/play.py upload-eas com.example.movienight <build id> tv:production`;
-it is rolled out in Play Console.
+`--tv-play-track tv:internal` (or `tv:production`) puts the bundle on that
+track as a draft; it is rolled out in Play Console.
 
 Gradle properties:
 
@@ -179,9 +187,11 @@ Gradle properties:
 | `tvVersionCode` | `1` | The version code |
 | `e2e` | `false` | A test build (see above) |
 
-A release reads its keystore from `MN_TV_KEYSTORE`, `MN_TV_KEYSTORE_PASSWORD`,
-`MN_TV_KEY_ALIAS` and `MN_TV_KEY_PASSWORD` (the release build config sets
-them from EAS's credentials); without them it is signed with the debug key.
+A release build without signing settings is signed with the debug key.
+The fastlane lane signs through the Android Gradle plugin's injected
+signing properties instead (the keystore from the release environment's
+secrets); `MN_TV_KEYSTORE`, `MN_TV_KEYSTORE_PASSWORD`, `MN_TV_KEY_ALIAS` and
+`MN_TV_KEY_PASSWORD` still work for a signed build by hand.
 
 ## Testing
 
@@ -216,7 +226,7 @@ frame at` shows which, and must not be past the saved second.
 is that return alone: signed in, The Martian played from its start for
 about fifteen seconds, then `native-return.yaml`.
 
-The unit tests (`app/src/test`, run by every EAS build before it packs:
+The unit tests (`app/src/test`, run by every release and test build before it packs:
 `:app:testReleaseUnitTest`) cover the player's words and numbers, which
 subtitle lines show at a moment, the timestamp rule above, and which saved
 screens come back (`SavedNavTest`), and Search's keyboard: its layout, what

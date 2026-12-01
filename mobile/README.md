@@ -279,7 +279,7 @@ SHA-256 sums in `ios/mpvkit.json` (copied from MPVKit's `Package.swift`)
 and links them as vendored frameworks. That is about 350 MB per build.
 They land in `ios/vendor`, which `.fingerprintignore` leaves out of the
 runtime fingerprint: the pinned list in `mpvkit.json` already counts, and
-counting the download made a build's runtime differ from the one EAS
+counting the download made a build's runtime differ from the one
 computed before `pod install`.
 mpv draws with Metal through MoltenVK, as MPVKit's demo does. HTTPS is
 checked against Mozilla's root certificates (`ios/cacert.pem`, from
@@ -347,24 +347,10 @@ On a TV `Platform.isTV` is true; phones never take the TV branches:
   with the focus on Play. Back closes a menu, then hides the controls,
   then leaves. Skip intro takes the focus when it appears.
 
-Build it with the `android-tv` profile (an APK, like `preview`):
-
-```bash
-npx eas-cli@latest build -p android --profile android-tv
-```
-
-For Google Play, `android-tv-production` builds the same TV app as an app
-bundle (AAB), signed with the production key and numbered from the same
-version code count as the phone build, so the two never share a number:
-
-```bash
-npx eas-cli@latest build -p android --profile production             # phones
-npx eas-cli@latest build -p android --profile android-tv-production  # TVs
-```
-
-Both went into the one Play listing. Its Android TV track now carries the
-native app instead, with version codes from 1001
-([tv-android/README.md](../tv-android/README.md#google-play)).
+This TV build is no longer released: TVs get the native app, whose
+version codes start at 1001 on the Play listing's Android TV track
+([tv-android/README.md](../tv-android/README.md#google-play)). Its test
+APK (`android-tv-e2e`) still takes the Play TV screenshots.
 
 To try it locally: `EXPO_TV=1 npx expo prebuild --clean -p android`, then
 `npx expo run:android` on an Android TV emulator. Run
@@ -426,25 +412,26 @@ screens in a browser. On the web, use the website at `/`.
 
 ## Building
 
-Builds use EAS (`npx eas-cli@latest build`), which needs an Expo account,
-and for iPhone an Apple Developer account. `ios/` and `android/` are
-generated from `app.json` (Continuous Native Generation). Don't edit them
-by hand.
+Release builds are made with fastlane (`fastlane/Fastfile` in the
+repository root): `fastlane android phone` runs `expo prebuild`, writes the
+update channel into the manifest and builds a signed APK or app bundle with
+Gradle. `android/` and `ios/` are generated from `app.json` (Continuous
+Native Generation); don't edit them by hand. For a quick local APK:
+`npx expo prebuild -p android --clean`, then `./gradlew assembleRelease`
+in `android/`.
 
-- Android: `npx eas-cli@latest build -p android --profile preview` gives an
-  APK you can install directly.
-- Android TV: the native app, built from this folder's `tv-native*`
-  profiles ([tv-android/README.md](../tv-android/README.md#building)).
-- iPhone: the native app, built from this folder's `ios-native*` profiles
-  ([ios/README.md](../ios/README.md#building)). The Expo iPhone app was
-  built with `npx eas-cli@latest build -p ios`, then
-  `npx eas-cli@latest submit -p ios`.
+- Android TV: the native app ([tv-android/README.md](../tv-android/README.md#building)),
+  `fastlane android tv`.
+- iPhone: the native app ([ios/README.md](../ios/README.md#building)),
+  `fastlane ios release`. The Expo iPhone app is no longer built.
 
 Bundle ID and package: `com.example.movienight`. URL scheme:
 `movienight://`.
 
 ## Releasing
 
-Build with EAS as above. A JavaScript-only change can go out over the air with
-`npx eas-cli@latest update --channel production`; it reaches only installed builds whose runtime
-version matches (`runtimeVersion` in `app.json`).
+Build with fastlane as above (`.github/workflows/release.yml` runs the lanes on GitHub's
+runners with your signing secrets). A JavaScript-only change goes out over the air from your own
+Movie Night server with `scripts/publish-update.sh`: see
+[Over-the-air updates from your own server](../docs/devices.md#over-the-air-updates-from-your-own-server).
+It reaches only installed builds whose runtime matches (`runtimeVersion` in `app.json`).

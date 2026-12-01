@@ -68,11 +68,13 @@ type call struct {
 	plan string // plan.Plan.String()
 	play string // the Movie Night play
 	name string // an external subtitle's name; "" for an embedded one
+	at   int    // where the player is expected to start, seconds (ticket.Claims.At)
 }
 
 func queryCall(r *http.Request) call {
 	q := r.URL.Query()
-	return call{file: q.Get(protocol.KeyFile), plan: q.Get(protocol.KeyPlan), play: q.Get(protocol.KeyPlay), name: q.Get(protocol.KeyName)}
+	at, _ := strconv.Atoi(q.Get(protocol.KeyAt))
+	return call{file: q.Get(protocol.KeyFile), plan: q.Get(protocol.KeyPlan), play: q.Get(protocol.KeyPlay), name: q.Get(protocol.KeyName), at: max(at, 0)}
 }
 
 // Handler is every route.
@@ -173,7 +175,7 @@ func (s *Server) request(w http.ResponseWriter, c call) (engine.Request, bool) {
 		http.Error(w, "no play", http.StatusBadRequest)
 		return engine.Request{}, false
 	}
-	return engine.Request{File: f, Plan: p, Play: c.play}, true
+	return engine.Request{File: f, Plan: p, Play: c.play, At: float64(c.at)}, true
 }
 
 // scan streams a scan's events as JSON lines, flushed one by one.

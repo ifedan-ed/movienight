@@ -558,3 +558,63 @@ func TestQualityMakesSmallerSegmentsInTheirOwnFolder(t *testing.T) {
 		t.Fatalf("stopped %d jobs", n)
 	}
 }
+
+// A resumed play's first run starts at the resume point (Request.At, from
+// the ticket) when the player asks for the init segment before any
+// segment: it is not converted from 0:00 first and then again at the
+// resume point (seen live 2026-12-01: ffmpeg started at segment 0, then 3 s
+// later at 104).
+func TestInitStartsAtTheResumePoint(t *testing.T) {
+	e := newEngine(t, 1)
+	file := filepath.Join(t.TempDir(), "film.mkv")
+	mediatest.H264MKV(t, file)
+	ctx := context.Background()
+	r := Request{File: file, Plan: plan.Plan{Mode: plan.Remux, Audio: 1, AudioCopy: true, Burn: -1}, Play: "p-resume", At: 13}
+
+	if _, err := e.Playlist(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	init, err := e.Init(ctx, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seg2, err := e.Segment(ctx, r, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pts, _ := segmentInfo(t, init, seg2); pts < 11.9 || pts > 12.1 {
+		t.Fatalf("segment 2 starts at %v, want 12", pts)
+	}
+	if _, err := e.Segment(ctx, r, 3); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Dir(init)
+	for _, n := range []string{"0.m4s", "1.m4s"} {
+		if exists(filepath.Join(dir, n)) {
+			t.Fatalf("%s was made: the run started before the resume point", n)
+		}
+	}
+	// Start over after all: the segment asked for wins.
+	seg0, err := e.Segment(ctx, r, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pts, _ := segmentInfo(t, init, seg0); pts > 0.2 {
+		t.Fatalf("segment 0 starts at %v", pts)
+	}
+}
+
+func TestSegmentAt(t *testing.T) {
+	starts := []float64{0, 6, 12, 18}
+	for _, c := range []struct {
+		t    float64
+		want int
+	}{{0, 0}, {5.9, 0}, {6, 1}, {13, 2}, {18, 3}, {500, 3}, {-1, 0}} {
+		if got := segmentAt(starts, c.t); got != c.want {
+			t.Errorf("segmentAt(%v) = %d, want %d", c.t, got, c.want)
+		}
+	}
+	if segmentAt(nil, 10) != 0 {
+		t.Error("no segments: 0")
+	}
+}

@@ -208,7 +208,9 @@ jobs:
         env:
           MN_APP_ID: ${{ secrets.MN_APP_ID }}
         with:
-          api-level: 34
+          # The newest Android TV image with an x86_64 build (API 34's TV
+          # images are x86 and arm64 only; the runner's KVM wants x86_64).
+          api-level: 36
           arch: x86_64
           target: android-tv
           script: |

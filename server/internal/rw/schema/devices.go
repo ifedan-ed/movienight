@@ -102,6 +102,7 @@ type WatchIn struct {
 	Caps         WatchCaps `json:"caps"`
 	Audio        *int      `json:"audio,omitempty" minimum:"0" maximum:"100000" nullable:"true" doc:"audio track index; the file's default when left out"`
 	BurnSubtitle *int      `json:"burn_subtitle,omitempty" minimum:"0" maximum:"100000" nullable:"true" doc:"a picture subtitle (PGS, VobSub) to burn into the video"`
+	StartS       *float64  `json:"start_s,omitempty" minimum:"0" maximum:"1000000" nullable:"true" doc:"where the player will start, in seconds (0: from the beginning, as Start over); omitted, the resume point when the play resumes. The media service starts converting there"`
 	Replace      *string   `json:"replace,omitempty" maxLength:"2000" nullable:"true" doc:"the ticket of the play this continues"`
 	// The enum is quality.IDs(), kept in step by a test (schema_test.go).
 	Quality *string `json:"quality,omitempty" enum:"1080p,720p,480p" nullable:"true" doc:"a Quality preset the server shrinks the stream to (watch answer's qualities); left out plays the file at its own quality"`

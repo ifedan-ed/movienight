@@ -56,9 +56,16 @@ type Claims struct {
 	// on the media service and how it is sent (plan.Plan). Item and Source
 	// are then both "lib-<media_files.id>" (what online subtitles are
 	// stored under), and PlaySession and Device are empty.
-	File    string `json:"f,omitempty"`
-	Plan    string `json:"x,omitempty"`
-	Expires int64  `json:"e"` // Unix seconds
+	File string `json:"f,omitempty"`
+	Plan string `json:"x,omitempty"`
+	// At is where the player is expected to start, in whole seconds (the
+	// resume point; 0 for the beginning): the media service starts making
+	// segments there when the player first asks for the init segment, so a
+	// resumed play does not first start converting at 0:00 and then again
+	// at the resume point. Only a hint: the segment the player asks for
+	// always wins.
+	At      int   `json:"a,omitempty"`
+	Expires int64 `json:"e"` // Unix seconds
 }
 
 // Library reports whether the ticket is for a library file (the media

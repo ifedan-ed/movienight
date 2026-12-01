@@ -58,16 +58,17 @@ server to another domain means publishing again. That is rare and cheap.
 
 ## No defaults
 
-A phone must send its channel (`expo-channel-name`, which `eas build` and
-our release lanes put in the build); the server has no default channel. A
-publish must name its channel, platform, stack and key. It refuses an app
-config that does not point at this server, and a runtime no phone has
-asked about unless `-unseen-ok` says the builds are not installed yet,
-which is the same check `scripts/safe-update.mjs` makes against EAS.
+A phone must send its channel (`expo-channel-name`, which our release
+lane puts in the build); the server has no default channel. A publish must
+name its channel, platform, stack and key. It refuses an app config that
+does not point at this server, and a runtime no phone has asked about
+unless `-unseen-ok` says the builds are not installed yet.
 
 ## The builds already installed
 
-They keep EAS Update. Their `updates.url` is built in, so nothing on our
-server can reach them, and `npm run update:safe` keeps publishing to them
-until they are replaced. `mobile/RELEASING.md` lists which builds get
+The builds made on EAS before 2026-12-01 ask EAS Update; their
+`updates.url` is built in, so nothing on our server can reach them. From
+2026-12-01 nothing is published there any more (the move off Expo's
+services): those phones keep the JavaScript they have until they install a
+build that asks this server. `mobile/RELEASING.md` lists which builds get
 which updates.

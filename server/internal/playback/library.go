@@ -187,8 +187,17 @@ func (s *Service) watchLibrary(ctx context.Context, u store.User, media string, 
 	// With MEDIA_PUBLIC_URL the ticket is signed with the media key and
 	// every address is on the media service's public route, so the bytes
 	// come straight from the machine with the files (package ticket).
+	// Where the player will start: what it said, else the resume point
+	// on a new play when the players resume there (ResumeWorth).
+	at := 0.0
+	switch {
+	case r.Start != nil:
+		at = *r.Start
+	case prev == nil && ResumeWorth(out.Resume, p.Duration):
+		at = out.Resume
+	}
 	out.Ticket = s.tickets.Sign(ticket.Claims{Member: u.ID, Item: itemOf(f), Source: itemOf(f), Play: out.Play, File: f.Path,
-		Plan: pl.String(), Runtime: int(p.Duration), Credits: credits})
+		Plan: pl.String(), Runtime: int(p.Duration), Credits: credits, At: int(max(at, 0))})
 	prefix := stream.LibraryPrefix(s.cfg.Media.PublicURL)
 	if pl.Mode == plan.Direct {
 		out.Mode, out.URL = "direct", stream.FileURL(prefix, out.Ticket, p.Container)
@@ -468,4 +477,13 @@ func (s *Service) jellyfinTwin(ctx context.Context, u store.User, media string, 
 		return ""
 	}
 	return id
+}
+
+// ResumeWorth is the players' rule for resuming on their own (the iPhone
+// app's PlayerModel, the phone app's and the website's player): at least
+// 30 seconds in, and not in the last 5% (then it starts again from the
+// beginning). The media service is told the same, so it starts converting
+// where the player will ask.
+func ResumeWorth(resume, duration float64) bool {
+	return resume >= 30 && (duration <= 0 || resume < duration*0.95)
 }

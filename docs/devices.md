@@ -30,15 +30,19 @@ Building it yourself needs an Apple Developer account. On a Mac, run `ios/script
 
 Signing in: type your Movie Night address on the first screen. Where the server has password sign-in on, the app shows username and password fields; otherwise, or with the browser button under them, your sign-in page opens, and after you sign in you confirm "Sign in the app?" and you're back in the app. More in [Sign-in](sign-in.md#in-the-phone-app).
 
-Building it yourself (an [Expo](https://expo.dev) account):
+Building it yourself, with no Expo account: a quick APK on your own machine (signed with the debug key),
 
 ```sh
 cd mobile
-npm install
-npx eas-cli@latest build -p android --profile preview   # an APK you can install directly
+npm ci
+npx expo prebuild -p android --clean
+cd android && ./gradlew assembleRelease   # android/app/build/outputs/apk/release/
 ```
 
-Set your own package (`android.package`) in `mobile/app.json` first. Details: [mobile/README.md](https://github.com/ifedan-ed/movienight/blob/main/mobile/README.md).
+or a signed one with fastlane: `fastlane android phone` (repository root, `fastlane/Fastfile`) builds
+it the way the release workflow does, and `.github/workflows/release.yml` runs it on GitHub's runners
+with your keystore in the `release` environment's secrets. Set your own package (`android.package`)
+in `mobile/app.json` first. Details: [mobile/README.md](https://github.com/ifedan-ed/movienight/blob/main/mobile/README.md).
 
 ### Over-the-air updates from your own server
 
@@ -53,8 +57,9 @@ into it.
 2. In `mobile/app.json`, under `expo.updates`, set `url` to
    `https://<your server>/updates/manifest`, `codeSigningCertificate` to
    `./certs/certificate.pem` and `codeSigningMetadata` to
-   `{"keyid": "main", "alg": "rsa-v1_5-sha256"}`, then build. Each
-   `eas.json` profile's `channel` is sent with every update request.
+   `{"keyid": "main", "alg": "rsa-v1_5-sha256"}`, then build. The build
+   sends its channel with every update request: the fastlane phone lane writes the `channel` you
+   give it into the manifest after prebuild (`fastlane android phone channel:preview ...`).
 3. Publish from `mobile/`:
    `scripts/publish-update.sh --stack /path/to/movienight --key ~/mn-keys/private-key.pem --channel preview --platform android --message "what changed"`.
    Until a phone with the build has asked once, add `--unseen-ok`.

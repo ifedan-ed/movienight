@@ -225,6 +225,12 @@ platform :android do
     version = JSON.parse(File.read(File.join(MOBILE, "app.json"))).dig("expo", "version")
     dir = out_dir("phone")
     ENV["EXPO_UPDATES_FINGERPRINT_OVERRIDE"] = runtime
+    # The Sentry config plugin finds its Gradle script by running `node
+    # --print require.resolve(...)` in Gradle's working directory, which is
+    # the repository root (fastlane's), not mobile/android as on EAS: from
+    # there the package isn't found and the build stops on "/sentry.gradle".
+    # NODE_PATH points that lookup at the app's node_modules.
+    ENV["NODE_PATH"] = File.join(MOBILE, "node_modules")
     file = android_release(name: "movienight", project_dir: File.join(MOBILE, "android"), artifact: artifact, properties: {},
                            out: dir, version_name: version, version_code: code, track: options[:play_track])
     embedded = run_in(ROOT, "unzip", "-p", file, artifact == "aab" ? "base/assets/fingerprint" : "assets/fingerprint").strip

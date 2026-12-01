@@ -32,7 +32,7 @@ func registerWatch(d *rw.Deps) {
 		b := in.Body
 		c := b.Caps
 		w, err := d.Playback.Watch(ctx, id.User, in.Media, in.TMDBID, playback.WatchRequest{
-			Season: b.Season, Episode: b.Episode, Audio: b.Audio, Burn: b.BurnSubtitle, Replace: deref(b.Replace), Quality: deref(b.Quality),
+			Season: b.Season, Episode: b.Episode, Audio: b.Audio, Burn: b.BurnSubtitle, Start: b.StartS, Replace: deref(b.Replace), Quality: deref(b.Quality),
 			Caps: playback.BrowserCaps{DirectContainers: c.DirectContainers, DirectVideo: c.DirectVideo, DirectAudio: c.DirectAudio,
 				HLSVideo: c.HLSVideo, HLSAudio: c.HLSAudio, AudioChannels: c.AudioChannels}})
 		if err != nil {

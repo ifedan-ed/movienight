@@ -22,6 +22,9 @@ func (p *Proxy) libraryTarget(c ticket.Claims, rel string, query url.Values) (*u
 	}
 	file := url.Values{protocol.KeyFile: {c.File}}
 	hls := url.Values{protocol.KeyFile: {c.File}, protocol.KeyPlan: {c.Plan}, protocol.KeyPlay: {c.Play}}
+	if c.At > 0 {
+		hls.Set(protocol.KeyAt, strconv.Itoa(c.At))
+	}
 	switch part.Kind {
 	case protocol.PartFile:
 		return p.media.Target(protocol.File, file), kindFile, true

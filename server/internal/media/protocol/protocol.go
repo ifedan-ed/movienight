@@ -50,6 +50,7 @@ const (
 	KeyPlan = "plan" // plan.Plan.String()
 	KeyPlay = "play" // the Movie Night play (play_sessions.id)
 	KeyName = "name" // an external subtitle's name next to the video
+	KeyAt   = "at"   // where the player is expected to start, whole seconds (ticket.Claims.At)
 )
 
 // Authorize sets the shared secret on a request to the media service.

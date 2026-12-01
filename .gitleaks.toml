@@ -1,0 +1,11 @@
+# gitleaks settings for this repository, read by the public-safety check
+# (.github/workflows/public-check.yml) from the repository root. Gitleaks'
+# own rules all apply; only the tests' fixtures are left out: made-up keys,
+# tokens and secrets the tests need to have something to check (the media
+# service's shared secret, sealed tokens, the Python port's test data).
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Test fixtures: made-up keys and tokens the tests need"
+paths = ['''_test\.go$''', '''(^|/)testdata/''', '''^tests/''']
