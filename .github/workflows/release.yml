@@ -85,6 +85,8 @@ env:
 
 jobs:
   phone:
+    # A hung build stops here instead of holding the runner for hours.
+    timeout-minutes: 90
     if: github.ref == 'refs/heads/main' && contains(inputs.apps, 'phone')
     runs-on: ubuntu-24.04
     environment: release
@@ -166,6 +168,8 @@ jobs:
           recipient: ${{ vars.RELEASE_AGE_RECIPIENT }}
 
   tv:
+    # A hung build stops here instead of holding the runner for hours.
+    timeout-minutes: 60
     if: github.ref == 'refs/heads/main' && contains(inputs.apps, 'tv')
     runs-on: ubuntu-24.04
     environment: release
@@ -219,10 +223,12 @@ jobs:
         env:
           MN_APP_ID: ${{ secrets.MN_APP_ID }}
         with:
-          # The newest Android TV image with an x86_64 build (API 34's TV
-          # images are x86 and arm64 only; the runner's KVM wants x86_64).
-          api-level: 36
-          arch: x86_64
+          # API 34's Android TV image is x86 (32-bit; the APK carries x86
+          # too). Maestro's device server died on API 36's x86_64 TV image
+          # every time (2026-12-01), while this one is the TV image EAS's
+          # walk-throughs used.
+          api-level: 34
+          arch: x86
           target: android-tv
           disable-animations: true
           script: |
@@ -235,6 +241,8 @@ jobs:
           recipient: ${{ vars.RELEASE_AGE_RECIPIENT }}
 
   ios:
+    # A hung build stops here instead of holding the runner for hours.
+    timeout-minutes: 120
     if: github.ref == 'refs/heads/main' && contains(inputs.apps, 'ios')
     runs-on: macos-26
     environment: release

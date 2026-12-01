@@ -222,6 +222,13 @@ platform :android do
 
     # 5. The version code, and the build with the runtime handed in.
     replace_exact(File.join(MOBILE, "android/app/build.gradle"), "versionCode 1\n", "versionCode #{code}\n", 1)
+    # Gradle's memory: prebuild writes 2 GiB of heap and 512 MiB of
+    # metaspace, which this app's release build (Kotlin, KSP, lint and the
+    # native modules for four ABIs) outgrows on GitHub's 16 GB runner; the
+    # daemon then ran out of metaspace and hung (2026-12-01). EAS's larger
+    # builders never showed it.
+    props = File.join(MOBILE, "android/gradle.properties")
+    replace_exact(props, /^org\.gradle\.jvmargs=.*$/, "org.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1536m", 1)
     version = JSON.parse(File.read(File.join(MOBILE, "app.json"))).dig("expo", "version")
     dir = out_dir("phone")
     ENV["EXPO_UPDATES_FINGERPRINT_OVERRIDE"] = runtime
