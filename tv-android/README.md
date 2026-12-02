@@ -136,7 +136,7 @@ the server by `scripts/release-apps.sh`
 
 ```bash
 scripts/release-apps.sh --apps tv --tv-artifact apk --tv-version-code 1009                              # sideloading, /tv
-scripts/release-apps.sh --apps tv --tv-artifact aab --tv-version-code 1010 --tv-play-track tv:internal  # Google Play, a draft
+scripts/release-apps.sh --apps tv --tv-artifact aab --tv-version-code 1010 --tv-play-track tv:internal --play-status draft  # Google Play, a draft
 ```
 
 Every APK is first opened on an Android TV emulator there
@@ -177,7 +177,8 @@ well above the phone's:
 | This app | 1001 and up (1007 on the TV track; 1008 is the first fastlane APK): `--tv-version-code` of the release script, above every TV build |
 
 `--tv-play-track tv:internal` (or `tv:production`) puts the bundle on that
-track as a draft; it is rolled out in Play Console.
+track; `--play-status draft` leaves it for Play Console, `completed`
+releases it to everyone once Google has reviewed it.
 
 Gradle properties:
 

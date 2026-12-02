@@ -111,8 +111,11 @@ def verify_aab(aab, report)
 end
 
 # Builds, verifies and (for a bundle with a track) uploads one Android
-# artifact; shared by the TV and phone lanes.
-def android_release(name:, project_dir:, artifact:, properties:, out:, version_name:, version_code:, track:)
+# artifact; shared by the TV and phone lanes. status is the Play release's
+# status, draft (rolled out by hand in Play Console) or completed (out to
+# everyone after Google's review); it is required with a track, never
+# guessed.
+def android_release(name:, project_dir:, artifact:, properties:, out:, version_name:, version_code:, track:, status:)
   task = artifact == "aab" ? "bundle" : "assemble"
   built = signed_build(project_dir: project_dir, module: "app", task: task, properties: properties,
                        flags: "--no-daemon --console=plain")
@@ -122,7 +125,10 @@ def android_release(name:, project_dir:, artifact:, properties:, out:, version_n
     verify_apk(apk: file, report: "#{file}.verify.txt")
   else
     verify_aab(file, "#{file}.verify.txt")
-    play_upload(package_name: required_env("MN_APP_ID"), aab: file, track: track, release_status: "draft") unless track.to_s.empty?
+    unless track.to_s.empty?
+      UI.user_error!("play_status must be draft or completed with a Play track, not #{status.inspect}") unless %w[draft completed].include?(status.to_s)
+      play_upload(package_name: required_env("MN_APP_ID"), aab: file, track: track, release_status: status.to_s)
+    end
   end
   file
 end
@@ -146,7 +152,7 @@ platform :android do
     gradle(project_dir: TV, task: ":app:testReleaseUnitTest", properties: props, flags: "--no-daemon --console=plain")
     dir = out_dir("tv")
     android_release(name: "movienight-tv", project_dir: TV, artifact: artifact, properties: props, out: dir,
-                    version_name: version, version_code: code, track: options[:play_track])
+                    version_name: version, version_code: code, track: options[:play_track], status: options[:play_status])
     write_version(dir, "App" => "tv", "Version" => version, "VersionCode" => code, "Artifact" => artifact)
   end
 
@@ -248,7 +254,8 @@ platform :android do
     # "Crash reports"). The EAS profiles set the same.
     ENV["SENTRY_DISABLE_AUTO_UPLOAD"] = "true"
     file = android_release(name: "movienight", project_dir: File.join(MOBILE, "android"), artifact: artifact, properties: {},
-                           out: dir, version_name: version, version_code: code, track: options[:play_track])
+                           out: dir, version_name: version, version_code: code, track: options[:play_track],
+                           status: options[:play_status])
     embedded = run_in(ROOT, "unzip", "-p", file, artifact == "aab" ? "base/assets/fingerprint" : "assets/fingerprint").strip
     UI.user_error!("#{File.basename(file)} carries runtime #{embedded.inspect}, not #{runtime}") unless embedded == runtime
     write_version(dir, "App" => "phone", "Version" => version, "VersionCode" => code, "Artifact" => artifact,

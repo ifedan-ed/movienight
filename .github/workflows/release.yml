@@ -58,6 +58,10 @@ on:
         description: with aab, the Google Play track for a draft, e.g. tv:production (empty uploads nothing)
         required: false
         default: ""
+      play_status:
+        description: with a Play track, the release's status, draft or completed (out to everyone after review)
+        required: false
+        default: ""
       ios_type:
         description: adhoc (the registered devices) or appstore (TestFlight)
         required: false
@@ -134,6 +138,7 @@ jobs:
           version_code:${{ inputs.phone_version_code }}
           expected_runtime:${{ inputs.phone_runtime }}
           play_track:${{ inputs.phone_play_track }}
+          play_status:${{ inputs.play_status }}
       - name: KVM for the emulator
         if: inputs.phone_artifact == 'apk'
         run: |
@@ -207,6 +212,7 @@ jobs:
           artifact:${{ inputs.tv_artifact }}
           version_code:${{ inputs.tv_version_code }}
           play_track:${{ inputs.tv_play_track }}
+          play_status:${{ inputs.play_status }}
       - name: KVM for the emulator
         if: inputs.tv_artifact == 'apk'
         run: |
