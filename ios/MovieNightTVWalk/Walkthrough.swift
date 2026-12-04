@@ -148,7 +148,7 @@ final class Walkthrough: XCTestCase {
         Thread.sleep(forTimeInterval: 6)
         openMenu("Subtitles")
         shot("tv-22-subtitles-menu", wait: 1)
-        let download = app.buttons["Download Subtitles"]
+        let download = control("Download Subtitles")
         if download.waitForExistence(timeout: 5) {
             choose(app, download)
             let result = app.buttons["sub-result"].firstMatch
@@ -162,7 +162,7 @@ final class Walkthrough: XCTestCase {
 
             // The delay: three presses of Later.
             openMenu("Subtitles")
-            choose(app, app.buttons["Delay"])
+            choose(app, control("Delay"))
             XCTAssertTrue(app.buttons["delay-later"].waitForExistence(timeout: 10))
             for _ in 0..<3 { choose(app, app.buttons["delay-later"]) }
             until(5, "the delay is +0.3 s") { app.staticTexts["player-delay"].label == "0.3" }
@@ -172,7 +172,7 @@ final class Walkthrough: XCTestCase {
 
             // Removed again, for everyone: the household's titles as they were.
             openMenu("Subtitles")
-            choose(app, app.buttons["Download Subtitles"])
+            choose(app, control("Download Subtitles"))
             let remove = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Remove'")).firstMatch
             if remove.waitForExistence(timeout: 30) {
                 choose(app, remove)
@@ -217,7 +217,7 @@ final class Walkthrough: XCTestCase {
         XCTAssertTrue(app.staticTexts["player-exact"].waitForExistence(timeout: 60), "the player didn't open")
         until(120, "the Up next card") { !card.label.isEmpty }
         shot("tv-30-up-next", wait: 1)
-        XCTAssertTrue(app.buttons["Play Next Episode"].exists, "no Play Next Episode button")
+        XCTAssertTrue(control("Play Next Episode").exists, "no Play Next Episode button")
         until(60, "season 2's first episode playing") { app.staticTexts["player-episode"].label == "S2E1" }
         shot("tv-31-next-episode", wait: 4)
         remote.press(.menu)
@@ -282,7 +282,7 @@ final class Walkthrough: XCTestCase {
     /// One of the player's own menus in the transport bar (Subtitles,
     /// Speed...): OK shows the bar, down reaches its buttons.
     private func openMenu(_ name: String) {
-        let button = app.buttons[name]
+        let button = control(name)
         if !button.exists {
             // OK shows the transport bar (and pauses); its buttons are below the bar.
             remote.press(.select)
@@ -304,6 +304,14 @@ final class Walkthrough: XCTestCase {
         let a = seconds(exact)
         Thread.sleep(forTimeInterval: 1.5)
         if abs(seconds(exact) - a) < 0.5 { remote.press(.playPause) }
+    }
+
+    /// A control of the system player by its name: its menus and buttons
+    /// are cells in the accessibility tree (a transport bar's items are a
+    /// collection), the app's own are buttons.
+    private func control(_ name: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label == %@ AND (elementType == %d OR elementType == %d)",
+                                                             name, XCUIElement.ElementType.cell.rawValue, XCUIElement.ElementType.button.rawValue)).firstMatch
     }
 
     /// The app's accessibility tree as text, kept with the screenshots (to
