@@ -184,6 +184,8 @@ final class Walkthrough: XCTestCase {
 
         // The info panel (swipe down: the title, the plot, the chapters, Details).
         if exact.exists {
+            remote.press(.select)
+            Thread.sleep(forTimeInterval: 1)
             remote.press(.down)
             shot("tv-27-info", wait: 2)
             dump("tv-27-info-tree")
@@ -217,7 +219,9 @@ final class Walkthrough: XCTestCase {
         XCTAssertTrue(app.staticTexts["player-exact"].waitForExistence(timeout: 60), "the player didn't open")
         until(120, "the Up next card") { !card.label.isEmpty }
         shot("tv-30-up-next", wait: 1)
-        XCTAssertTrue(control("Play Next Episode").exists, "no Play Next Episode button")
+        // The player's own buttons for it (a cell, or its words).
+        XCTAssertTrue(control("Play Next Episode").exists || app.staticTexts["Play Next Episode"].exists, "no Play Next Episode button")
+        dump("tv-30-up-next-tree")
         until(60, "season 2's first episode playing") { app.staticTexts["player-episode"].label == "S2E1" }
         shot("tv-31-next-episode", wait: 4)
         remote.press(.menu)
@@ -281,14 +285,15 @@ final class Walkthrough: XCTestCase {
 
     /// One of the player's own menus in the transport bar (Subtitles,
     /// Speed...), opened as a person does: OK shows the bar (and pauses),
-    /// down goes from the scrubber to the bar's buttons, right along them
+    /// up goes from the scrubber to the bar's buttons above it (down would
+    /// open the info panel), right along them
     /// to the one named, OK opens it. The bar's buttons are a collection
     /// whose focus the accessibility tree doesn't always report, so the
     /// presses are the fixed ones, checked where it does.
     private func openMenu(_ name: String) {
         remote.press(.select)
         Thread.sleep(forTimeInterval: 1.5)
-        remote.press(.down)
+        remote.press(.up)
         Thread.sleep(forTimeInterval: 1)
         let button = control(name)
         XCTAssertTrue(button.waitForExistence(timeout: 5), "no \(name) menu in the transport bar")
