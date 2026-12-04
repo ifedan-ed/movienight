@@ -39,7 +39,8 @@ struct ListsView: View {
             if let items, !items.isEmpty {
                 ForEach(items) { PosterButton(card: $0, caption: caption?($0)) }
             } else if items != nil {
-                Text(empty).foregroundStyle(.secondary).frame(height: 120)
+                // An empty row stays low, so the next row is in sight.
+                Text(empty).foregroundStyle(.secondary).frame(height: 50)
             } else {
                 ProgressView().frame(height: 120)
             }
