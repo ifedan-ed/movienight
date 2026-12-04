@@ -343,5 +343,9 @@ struct DetailsTab: View {
         }
         .padding(40)
         .frame(maxWidth: .infinity, alignment: .leading)
+        // The info panel is dark glass: light words, whatever the hosting
+        // controller would pick by itself (it drew them dark grey).
+        .foregroundStyle(.white)
+        .environment(\.colorScheme, .dark)
     }
 }

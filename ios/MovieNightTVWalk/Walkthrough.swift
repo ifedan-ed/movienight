@@ -135,7 +135,9 @@ final class Walkthrough: XCTestCase {
         XCTAssertGreaterThan(seconds(exact), a + 3, "the position didn't move")
         shot("tv-20-playing", wait: 0)
 
-        // Right on the remote: 10 seconds ahead.
+        // Right on the remote: 10 seconds ahead, once the controls the
+        // start showed have faded (with them up, right moves the scrubber).
+        Thread.sleep(forTimeInterval: 6)
         let b = seconds(exact)
         remote.press(.right)
         Thread.sleep(forTimeInterval: 2)
@@ -150,7 +152,7 @@ final class Walkthrough: XCTestCase {
         shot("tv-22-subtitles-menu", wait: 1)
         let download = control("Download Subtitles")
         if download.waitForExistence(timeout: 5) {
-            choose(app, download)
+            chooseInMenu(download)
             let result = app.buttons["sub-result"].firstMatch
             XCTAssertTrue(result.waitForExistence(timeout: 60), "no subtitles found")
             shot("tv-23-subtitle-results", wait: 1)
@@ -162,7 +164,7 @@ final class Walkthrough: XCTestCase {
 
             // The delay: three presses of Later.
             openMenu("Subtitles")
-            choose(app, control("Delay"))
+            chooseInMenu(control("Delay"))
             XCTAssertTrue(app.buttons["delay-later"].waitForExistence(timeout: 10))
             for _ in 0..<3 { choose(app, app.buttons["delay-later"]) }
             until(5, "the delay is +0.3 s") { app.staticTexts["player-delay"].label == "0.3" }
@@ -172,7 +174,7 @@ final class Walkthrough: XCTestCase {
 
             // Removed again, for everyone: the household's titles as they were.
             openMenu("Subtitles")
-            choose(app, control("Download Subtitles"))
+            chooseInMenu(control("Download Subtitles"))
             let remove = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Remove'")).firstMatch
             if remove.waitForExistence(timeout: 30) {
                 choose(app, remove)
@@ -219,9 +221,10 @@ final class Walkthrough: XCTestCase {
         XCTAssertTrue(app.staticTexts["player-exact"].waitForExistence(timeout: 60), "the player didn't open")
         until(120, "the Up next card") { !card.label.isEmpty }
         shot("tv-30-up-next", wait: 1)
-        // The player's own buttons for it (a cell, or its words).
-        XCTAssertTrue(control("Play Next Episode").exists || app.staticTexts["Play Next Episode"].exists, "no Play Next Episode button")
-        dump("tv-30-up-next-tree")
+        // The card's own words; its buttons (Play Next Episode, Cancel) are
+        // the player's contextual buttons, which tvOS keeps out of the
+        // accessibility tree: the screenshot shows them.
+        XCTAssertTrue(app.staticTexts["upnext-card"].exists, "no Up next card")
         until(60, "season 2's first episode playing") { app.staticTexts["player-episode"].label == "S2E1" }
         shot("tv-31-next-episode", wait: 4)
         remote.press(.menu)
@@ -304,6 +307,33 @@ final class Walkthrough: XCTestCase {
             Thread.sleep(forTimeInterval: 0.6)
         }
         dump("tv-dbg-menu-\(name)")
+        remote.press(.select)
+        Thread.sleep(forTimeInterval: 1.5)
+    }
+
+    /// An item of an open menu of the player: the focus starts on its
+    /// first item, and the items' focus isn't in the accessibility tree,
+    /// so it is the number of items above it, pressed down, then OK.
+    private func chooseInMenu(_ item: XCUIElement) {
+        guard item.waitForExistence(timeout: 5) else { XCTFail("no \(item) in the menu"); return }
+        let f = item.frame
+        // One snapshot of the tree (fast), walked here: the labelled items
+        // in the menu's column above this one, one per row.
+        var rows = Set<Int>()
+        func walk(_ e: XCUIElementSnapshot) {
+            let r = e.frame
+            if e.elementType != .staticText, e.elementType != .image, !e.label.isEmpty,
+               r.midX > f.minX, r.midX < f.maxX, r.midY < f.midY - 20, r.midY > f.midY - 700, r.height < 200 {
+                rows.insert(Int((r.midY / 30).rounded()))
+            }
+            e.children.forEach(walk)
+        }
+        if let tree = try? app.snapshot() { walk(tree) }
+        let above = rows.count
+        for _ in 0..<above {
+            remote.press(.down)
+            Thread.sleep(forTimeInterval: 0.4)
+        }
         remote.press(.select)
         Thread.sleep(forTimeInterval: 1.5)
     }
