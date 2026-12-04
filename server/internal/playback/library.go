@@ -21,6 +21,7 @@ import (
 	"movienight/server/internal/images"
 	"movienight/server/internal/jsonx"
 	"movienight/server/internal/libraries"
+	"movienight/server/internal/media/mediaclient"
 	"movienight/server/internal/media/plan"
 	"movienight/server/internal/media/probe"
 	"movienight/server/internal/media/protocol"
@@ -196,13 +197,15 @@ func (s *Service) watchLibrary(ctx context.Context, u store.User, media string, 
 	case prev == nil && ResumeWorth(out.Resume, p.Duration):
 		at = out.Resume
 	}
-	out.Ticket = s.tickets.Sign(ticket.Claims{Member: u.ID, Item: itemOf(f), Source: itemOf(f), Play: out.Play, File: f.Path,
-		Plan: pl.String(), Runtime: int(p.Duration), Credits: credits, At: int(max(at, 0))})
+	claims := ticket.Claims{Member: u.ID, Item: itemOf(f), Source: itemOf(f), Play: out.Play, File: f.Path,
+		Plan: pl.String(), Runtime: int(p.Duration), Credits: credits, At: int(max(at, 0))}
+	out.Ticket = s.tickets.Sign(claims)
 	prefix := stream.LibraryPrefix(s.cfg.Media.PublicURL)
 	if pl.Mode == plan.Direct {
 		out.Mode, out.URL = "direct", stream.FileURL(prefix, out.Ticket, p.Container)
 	} else {
 		out.Mode, out.URL = "hls", stream.LibraryHLSURL(prefix, out.Ticket)
+		s.prepare(ctx, media0, claims)
 	}
 
 	out.Audio, out.Subs = libraryTracks(p, prefix, out.Ticket)
@@ -228,6 +231,30 @@ func (s *Service) watchLibrary(ctx context.Context, u store.User, media string, 
 		}
 	}
 	return out, nil
+}
+
+// prepareWait bounds the call that starts a play's ffmpeg early: it
+// answers as soon as ffmpeg has started (a cold file's probe on spinning
+// disks is the slow part, well under a second).
+const prepareWait = 10 * time.Second
+
+// prepare tells the media service to start the play's ffmpeg now, so the
+// first segment is being made while the player is still being built
+// (engine.Prepare). It runs beside the watch answer, never delaying it;
+// when it fails, the player's own first request starts ffmpeg as it always
+// could, so a failure is only logged.
+func (s *Service) prepare(ctx context.Context, media *mediaclient.Client, c ticket.Claims) {
+	if media == nil {
+		return
+	}
+	ctx = context.WithoutCancel(ctx)
+	go func() {
+		ctx, cancel := context.WithTimeout(ctx, prepareWait)
+		defer cancel()
+		if err := media.Prepare(ctx, stream.HLSQuery(c)); err != nil {
+			s.log.InfoContext(ctx, "starting the play's ffmpeg early failed", "err", err)
+		}
+	}()
 }
 
 // holdsTranscode reports whether the play a restart replaces is itself a

@@ -30,10 +30,19 @@ const (
 	Transcode Mode = "transcode"
 )
 
-// SegmentSeconds is the length of every HLS segment. Six seconds is the
-// common choice: short enough that a seek lands quickly, long enough that
-// a two-hour film is 1,200 requests.
-const SegmentSeconds = 6
+// SegmentSeconds is the length of every HLS segment (a remux's are cut at
+// the file's keyframe nearest each mark, so theirs are about this long).
+//
+// It is what a start or a seek waits for: the player needs the first
+// segment whole before it shows a frame, and a transcode makes it no
+// faster than the CPU encodes it. Measured on the media machine (an
+// 8-thread Xeon E3-1230, 1080p HEVC to H.264 with x264 veryfast), the first
+// segment of a run took 5.1 s at six seconds, 2.4 s at two and 1.9 s at
+// one; ffmpeg's own start (opening the file, the seek, x264's set-up) is
+// most of the rest. Two seconds takes most of that gain while a two-hour
+// film stays at 3,600 small requests; the cost is a keyframe every two
+// seconds in a transcode, a few percent more bytes at the same quality.
+const SegmentSeconds = 2
 
 // Caps is what the browser decodes, in the player's vocabulary (the same
 // as Jellyfin's device profile is built from: jfplay.Caps).

@@ -10,6 +10,17 @@ import (
 	"movienight/server/internal/ticket"
 )
 
+// HLSQuery is what the media service's HLS routes (and Prepare) are told
+// of a play, all from its ticket: the file, the plan, the play and where
+// the player is expected to start.
+func HLSQuery(c ticket.Claims) url.Values {
+	hls := url.Values{protocol.KeyFile: {c.File}, protocol.KeyPlan: {c.Plan}, protocol.KeyPlay: {c.Play}}
+	if c.At > 0 {
+		hls.Set(protocol.KeyAt, strconv.Itoa(c.At))
+	}
+	return hls
+}
+
 // libraryTarget maps a path under a library ticket (protocol.ParsePart,
 // the same shapes the media service's public route takes) to the media
 // service's route for it. The file, the plan and the play come from the
@@ -21,10 +32,7 @@ func (p *Proxy) libraryTarget(c ticket.Claims, rel string, query url.Values) (*u
 		return nil, 0, false
 	}
 	file := url.Values{protocol.KeyFile: {c.File}}
-	hls := url.Values{protocol.KeyFile: {c.File}, protocol.KeyPlan: {c.Plan}, protocol.KeyPlay: {c.Play}}
-	if c.At > 0 {
-		hls.Set(protocol.KeyAt, strconv.Itoa(c.At))
-	}
+	hls := HLSQuery(c)
 	switch part.Kind {
 	case protocol.PartFile:
 		return p.media.Target(protocol.File, file), kindFile, true

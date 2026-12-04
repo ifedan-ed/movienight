@@ -104,11 +104,15 @@ func videoSpan(t *testing.T, initPath, segPath string) (start, end float64, fram
 
 func TestRemuxStartsFollowTheKeyframes(t *testing.T) {
 	starts := remuxStarts(longGOPKeyframes, 0, 90)
-	// The keyframe nearest each six-second mark: 7.3 for 6, 9.8 for 12,
-	// 20.2 for 18, 23.1 for 24, 30.4 for 30, 35.4 for 36, 47.0 for 42 and
-	// 48 (once), 57.4 for 54, 58.6 for 60, 63.8 for 66, 74.2 for 72, 79.9
-	// for 78; 80.4 for 84 is too close to 79.9.
-	want := []float64{0, 7.3, 9.8, 20.2, 23.1, 30.4, 35.4, 47.0, 57.4, 58.6, 63.8, 74.2, 79.9}
+	// The keyframe nearest each two-second mark (plan.SegmentSeconds): 7.3
+	// for 4 to 8, 9.8 for 10 to 14, 20.2 for 16 to 20, 21.9 for 22, 23.1
+	// for 24 and 26, 30.4 for 28 and 30 (30.9 for 32 is too close to it),
+	// 34.9 for 34 (35.4 for 36 too close), 36.8 for 38 and 40, 47.0 for 42
+	// to 52, 57.4 for 54 to 58 (a tie at 58 keeps the earlier), 58.6 for
+	// 60, 62.6 for 62, 63.8 for 64 to 68, 74.2 for 70 to 74, 75.9 for 76,
+	// 79.9 for 78 and 80; 80.4 for 82 on is too close to 79.9. 0 for 2 is
+	// the first start already.
+	want := []float64{0, 7.3, 9.8, 20.2, 21.9, 23.1, 30.4, 34.9, 36.8, 47.0, 57.4, 58.6, 62.6, 63.8, 74.2, 75.9, 79.9}
 	if len(starts) != len(want) {
 		t.Fatalf("starts %v, want %v", starts, want)
 	}
@@ -240,8 +244,8 @@ func TestASegmentIsTheSameWhicheverRunMadeIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The gaps between keyframes (up to 10.4 s) make segments past 11 s.
-	if !strings.Contains(string(list), "#EXT-X-TARGETDURATION:12\n") || strings.Count(string(list), ".m4s") != len(starts) {
+	// The gaps between keyframes (up to 10.4 s) make segments past 10 s.
+	if !strings.Contains(string(list), "#EXT-X-TARGETDURATION:11\n") || strings.Count(string(list), ".m4s") != len(starts) {
 		t.Fatalf("playlist for %v:\n%s", starts, list)
 	}
 

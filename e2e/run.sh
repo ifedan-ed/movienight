@@ -87,9 +87,9 @@ make_libraries() {
     "$films/Big Film (2004) [tmdbid-606]" "$show"
   ffmpeg -v error -f lavfi -i "$src" -f lavfi -i sine=frequency=440:duration=60 -c:v libx264 -preset veryfast \
     -pix_fmt yuv420p -g 50 -b:v 150k -c:a aac -b:a 48k -movflags +faststart "$films/Plain Film (2001) [tmdbid-603]/Plain Film (2001).mp4"
-  # A keyframe every 4 s, against the HLS segments' 6: a remux starting
-  # mid-film begins its first segment away from where the playlist says,
-  # which the subtitle sync check after a resume relies on. A line a
+  # A keyframe every 4 s, against the HLS segments' 2: a remux's segments
+  # follow the keyframes, which the subtitle sync check after a resume
+  # checks against the playlist. A line a
   # second beside it ("Line 0" ... "Line 59") says which second is drawn.
   ffmpeg -v error -f lavfi -i "$src" -f lavfi -i sine=frequency=440:duration=60 -c:v libx264 -preset veryfast \
     -pix_fmt yuv420p -g 100 -keyint_min 100 -sc_threshold 0 -b:v 150k -c:a aac -b:a 48k "$films/Box Film (2002) [tmdbid-604]/Box Film (2002).mkv"

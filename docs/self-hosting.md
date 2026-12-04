@@ -142,6 +142,8 @@ A TMDB, IMDb or TVDB id in a folder or file name (`[tmdbid-949]`, `{imdb-tt01132
 
 Every film or episode plays in the browser with Play here, in the cheapest way the browser allows: the file as it is, the picture copied into HLS when only the container doesn't suit (an MKV, cheap), or converted to H.264 when the browser can't decode the picture (HEVC in Chrome, for example). `MEDIA_MAX_TRANSCODES` caps how many films convert at once (2).
 
+A copy or a conversion starts at once: the media service starts ffmpeg as soon as Play is pressed, while the player is still loading, and cuts the film into two-second segments, so the player waits only for the first two seconds to be made. A seek starts the same way from the segment it lands in. On a CPU without a GPU, a 1080p conversion usually starts in one to three seconds, a little more with a picture subtitle drawn in; a copy in about one.
+
 The player's Quality choice (1080p at 8 Mbps, 720p at 4 Mbps, 480p at 1.5 Mbps) converts the film to that size and bitrate as it plays, to save data on a phone. Each such play is a conversion and counts towards `MEDIA_MAX_TRANSCODES`. When none is free, a change of quality is refused with a message and the film plays on as it was; a play started with a lower quality kept on that device plays at the file's own quality and says so.
 
 ### The media service on another machine
@@ -197,7 +199,7 @@ On the Movie Night machine, set `MEDIA_PUBLIC_URL=https://media.example.com` in 
 
 ### Hardware encoding
 
-Without a GPU, conversions run on the CPU with x264's `veryfast` preset, and 4K is converted to 1080p. With a GPU, pass its device into the `media` container and say which encoder to use:
+Without a GPU, conversions run on the CPU with x264's `veryfast` preset and whole-pixel motion search (`subme=0`, as Jellyfin uses: about a quarter faster for a few percent more data), and 4K is converted to 1080p. With a GPU, pass its device into the `media` container and say which encoder to use:
 
 | GPU | Setting | Device |
 |---|---|---|

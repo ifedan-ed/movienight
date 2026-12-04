@@ -21,11 +21,14 @@ import (
 	"movienight/server/internal/media/probe"
 )
 
-// How a job paces itself.
+// How a job paces itself. The distances are in seconds of film and turned
+// into segments here, so they stay the same whatever plan.SegmentSeconds
+// is.
 const (
 	// lookahead: a segment this far past the last one made is waited for;
-	// further is a seek, and the job restarts there.
-	lookahead = 4
+	// further is a seek, and the job restarts there. Waiting for the
+	// running ffmpeg is quicker than starting another up to about this far.
+	lookahead = 24 / plan.SegmentSeconds
 	// pauseAhead and resumeAhead: ffmpeg is paused when it is this many
 	// segments ahead of the last one the player asked for (ten minutes)
 	// and carries on when the player is within resumeAhead of it (six
@@ -34,12 +37,15 @@ const (
 	// the player never waits on a segment, and a seek within the next ten
 	// minutes finds its segment made. A paused film costs no CPU; its
 	// segments on disk are the price (docs/limits.md).
-	pauseAhead  = 100
-	resumeAhead = 60
+	pauseAhead  = 600 / plan.SegmentSeconds
+	resumeAhead = 360 / plan.SegmentSeconds
 	// segmentWait is the longest a request waits for its segment (a slow
 	// first transcode segment of a 4K file).
 	segmentWait = 90 * time.Second
-	pollEvery   = 100 * time.Millisecond
+	// pollEvery is how often a waiting request looks for its segment: a
+	// segment is served at most this long after ffmpeg finished it (a stat
+	// each time, which costs nothing next to the wait itself).
+	pollEvery = 20 * time.Millisecond
 )
 
 // job is one play's HLS: its folder and the ffmpeg run writing into it.
@@ -49,7 +55,7 @@ type job struct {
 	probe           *probe.Probe
 	dir             string
 	// starts is where each segment begins on the segments' clock, as the
-	// playlist lists them: every six seconds for a transcode, the file's
+	// playlist lists them: every plan.SegmentSeconds for a transcode, the file's
 	// own keyframes for a remux (keyframes.go). firstKey is the remux's
 	// first keyframe on that clock, where a run from the start begins.
 	starts   []float64
@@ -209,6 +215,34 @@ func (e *Engine) Init(ctx context.Context, r Request) (string, error) {
 	return "", errors.New("the play kept moving")
 }
 
+// Prepare starts the play's job ahead of the player, where it is expected
+// to start (r.At), and returns without waiting for a segment. The API
+// calls it the moment it answers a watch request, so ffmpeg is already
+// making the first segment while the page builds the player, loads hls.js
+// and reads the playlist (on the web player, about a third of a second
+// of the start). The probe and a remux's keyframes are read here too, so
+// the playlist that follows finds them kept.
+//
+// A job that already has a run is left alone (the player came first, or
+// the play was prepared twice); one the player never asks of ends after
+// IdleAfter, as any other. ErrBusy when a transcode has no free slot: the
+// player's own requests then answer the same.
+func (e *Engine) Prepare(ctx context.Context, r Request) error {
+	j, err := e.jobFor(ctx, r)
+	if err != nil {
+		return err
+	}
+	defer j.mu.Unlock()
+	if j.run != nil {
+		return nil
+	}
+	if err := e.start(j, segmentAt(j.starts, r.At)); err != nil {
+		e.forgetIdle(j)
+		return err
+	}
+	return nil
+}
+
 // Segment is the path of segment n of the play, made when needed: waited
 // for when the running ffmpeg is about to write it, otherwise ffmpeg is
 // (re)started at n.
@@ -233,7 +267,7 @@ func (e *Engine) Segment(ctx context.Context, r Request, n int) (string, error) 
 	}
 	rn := j.run
 	running := rn != nil && !closed(rn.done)
-	if !running || n < rn.start || n > j.madeLocked()+lookahead {
+	if !running || n < rn.start || n > j.madeLocked()+e.lookahead {
 		if err := e.start(j, n); err != nil {
 			e.forgetIdle(j)
 			j.mu.Unlock()
@@ -355,7 +389,7 @@ func (e *Engine) start(j *job, n int) error {
 			_ = os.Remove(f)
 		}
 	}
-	// Where the run starts: a transcode at the segment's six-second mark;
+	// Where the run starts: a transcode at the segment's grid mark;
 	// a remux at the segment's keyframe. ffmpeg's -ss counts from the
 	// file's start time, as the segments' clock does, and seeks to the
 	// keyframe at or before it: a millisecond past the keyframe lands on

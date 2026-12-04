@@ -35,6 +35,7 @@ const (
 	SegmentDir  = "/v1/hls/"         // + "<n>.m4s"
 	SubtitleDir = "/v1/subtitles/"   // + "<stream index>.<vtt|ass>"; ?name= for an external file
 	FontDir     = "/v1/attachments/" // + "<stream index>"
+	Prepare     = "/v1/prepare"      // POST with Playlist's query: start the play's ffmpeg before the player asks
 	Stop        = "/v1/stop"         // POST ?play=: end the play's ffmpeg jobs
 	Status      = "/v1/status"       // GET engine.Status
 

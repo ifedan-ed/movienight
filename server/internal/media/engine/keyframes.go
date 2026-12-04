@@ -3,7 +3,7 @@ package engine
 // Where a remux's segments begin.
 //
 // A remux copies the picture, so a segment can only begin at one of the
-// file's own keyframes. ffmpeg's HLS muxer picks those itself, counting six
+// file's own keyframes. ffmpeg's HLS muxer picks those itself, counting
 // seconds from wherever its run started, so a run started at a later
 // segment (a seek, or a resume after the play's job was ended by a long
 // pause) numbered the same stretch of film differently from the run before
@@ -15,8 +15,8 @@ package engine
 // subtitles that many seconds off the picture.
 //
 // So the segments of a remux are fixed once per file, from its keyframes:
-// segment n begins at the keyframe nearest to n x 6 s (two segments never
-// share one), its length in the playlist is exactly the stretch to the
+// segment n begins at the keyframe nearest to n x plan.SegmentSeconds
+// (two segments never share one), its length in the playlist is exactly the stretch to the
 // next, and every run, wherever it starts, cuts the film at those same
 // keyframes (jobs.go). A segment is then the same film with the same
 // times whichever run made it, and the playlist's times are the segments'
@@ -26,7 +26,7 @@ package engine
 // Matroska file's Cues or an MP4's moov (mp4keyframes.go), each one read of
 // a few hundred kilobytes to a few megabytes. For any other container
 // (AVI, a file whose index can't be read here) ffprobe seeks to every
-// six-second mark and reports the keyframe it lands on, which on a large
+// probeEvery mark and reports the keyframe it lands on, which on a large
 // file on spinning disks takes half a minute: WarmKeyframes does those
 // when the media service starts. They are kept on disk (CacheDir/keyframes), keyed
 // by the file's path, size and time, so each file is read once.
@@ -67,6 +67,12 @@ const (
 	// a few frames apart (a scene cut) would otherwise make a segment of a
 	// fraction of a second.
 	minSegment = 1.0
+	// probeEvery is how far apart ffprobe's seeks are in a file whose index
+	// is not read here (an AVI): one keyframe per six seconds, so those
+	// files' segments are about six seconds long. Seeking every
+	// plan.SegmentSeconds instead would triple a walk that already takes
+	// half a minute on spinning disks, for files that are rare.
+	probeEvery = 6.0
 	// keyframesTimeout bounds ffprobe's walk through a file without Cues.
 	keyframesTimeout = 10 * time.Minute
 )
@@ -191,7 +197,7 @@ func (c *keyframeCache) read(ctx context.Context, file string, pr *probe.Probe) 
 	return kf, "ffprobe", nil
 }
 
-// probeKeyframes asks ffprobe for the keyframe at every six-second mark:
+// probeKeyframes asks ffprobe for the keyframe at every probeEvery mark:
 // it seeks there (by the container's index) and reports the first packet
 // of the picture, which a seek always lands on a keyframe for. One process
 // for the whole file; only the packets at the marks are read.
@@ -199,7 +205,7 @@ func (c *keyframeCache) probeKeyframes(ctx context.Context, file string, stream 
 	ctx, cancel := context.WithTimeout(ctx, keyframesTimeout)
 	defer cancel()
 	var iv strings.Builder
-	for t := 0.0; t < duration; t += plan.SegmentSeconds {
+	for t := 0.0; t < duration; t += probeEvery {
 		if iv.Len() > 0 {
 			iv.WriteByte(',')
 		}
@@ -259,7 +265,7 @@ func uniqueSorted(v []float64) []float64 {
 
 // remuxStarts is where each segment of a remux begins, in seconds on the
 // segments' clock (the file's timestamps minus StartTime, as
-// -start_at_zero makes them): 0 first, then for every six-second mark the
+// -start_at_zero makes them): 0 first, then for every SegmentSeconds mark the
 // keyframe nearest to it, skipping one that is not at least minSegment
 // past the last start or that leaves less than minSegment before the end.
 // The playlist lists these, and every run cuts there.
@@ -288,8 +294,8 @@ func remuxStarts(keyframes []float64, startTime, duration float64) []float64 {
 	return starts
 }
 
-// gridStarts is where each segment of a transcode begins: every six
-// seconds, where ffmpeg forces a keyframe.
+// gridStarts is where each segment of a transcode begins: every
+// plan.SegmentSeconds, where ffmpeg forces a keyframe.
 func gridStarts(duration float64) []float64 {
 	n := Segments(duration)
 	starts := make([]float64, n)

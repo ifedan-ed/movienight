@@ -54,6 +54,7 @@ var (
 // Engine plays files.
 type Engine struct {
 	cfg       Config
+	lookahead int // the jobs.go constant; a test lowers it to seek within a short clip
 	probes    *probeCache
 	keyframes *keyframeCache // where a remux's segments begin (keyframes.go)
 	log       *slog.Logger
@@ -92,7 +93,7 @@ func New(cfg Config) (*Engine, error) {
 	if err := clearDir(filepath.Join(cfg.CacheDir, jobsDir)); err != nil {
 		return nil, err
 	}
-	e := &Engine{cfg: cfg, probes: newProbeCache(cfg.Prober, 512), keyframes: newKeyframeCache(cfg.CacheDir, cfg.Log), log: cfg.Log, jobs: map[string]*job{},
+	e := &Engine{cfg: cfg, lookahead: lookahead, probes: newProbeCache(cfg.Prober, 512), keyframes: newKeyframeCache(cfg.CacheDir, cfg.Log), log: cfg.Log, jobs: map[string]*job{},
 		stop: make(chan struct{})}
 	e.wg.Add(1)
 	go e.housekeeping()

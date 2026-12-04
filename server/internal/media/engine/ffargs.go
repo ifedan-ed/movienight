@@ -27,6 +27,15 @@ var HWKinds = []string{"none", "vaapi", "qsv", "nvenc"}
 const (
 	x264Preset = "veryfast"
 	x264CRF    = "23"
+	// x264Params lowers veryfast's subpixel motion search to whole pixels,
+	// as Jellyfin does with the same preset (its x264opts subme=0; the
+	// rest of its options are veryfast's own). Measured on the media
+	// machine here, 30 s of 1080p HEVC to H.264: 15.1 s instead of 20.4 s
+	// to encode (about a quarter faster), for 7% more bytes at the same
+	// CRF. A conversion's first segment and every seek wait on the
+	// encoder, and a film converted 1.9x faster than it plays instead of
+	// 1.5x stays ahead with a second conversion running.
+	x264Params = "subme=0"
 	maxRate    = 10_000_000
 	// maxWidth x maxHeight: a 4K source is scaled to fit 1080p when
 	// transcoded. Encoding 4K on a CPU is several times slower than
@@ -148,8 +157,14 @@ func videoFilter(v probe.Stream, p plan.Plan, t target, hw HW) string {
 	var b strings.Builder
 	if p.Burn >= 0 {
 		// The subtitle drawn over the picture; eof_action=pass keeps the
-		// picture going after the last subtitle.
-		fmt.Fprintf(&b, "[0:%d][0:%d]overlay=eof_action=pass", v.Index, p.Burn)
+		// picture going after the last subtitle. The subtitle's pictures go
+		// through a scale of their own size first (as Jellyfin's burn-in
+		// does): the picture is the same to the pixel, but the conversion
+		// for the overlay then happens on the subtitle's few pictures
+		// rather than holding up the film's. Measured on the media machine
+		// (1080p, a seek to 38:38): the first segment in 4.2 s instead of
+		// 7.7 s, the first twelve seconds in 13.1 s instead of 16.7 s.
+		fmt.Fprintf(&b, "[0:%d]scale[sub];[0:%d][sub]overlay=eof_action=pass", p.Burn, v.Index)
 	} else {
 		fmt.Fprintf(&b, "[0:%d]null", v.Index)
 	}
@@ -215,8 +230,8 @@ func videoEncoder(hw HW, t target, capped bool) []string {
 		return []string{"-c:v", "h264_nvenc", "-preset", "p4", "-rc", "vbr", "-cq", "23", "-b:v", "0",
 			"-maxrate", maxrate, "-bufsize", bufsize, "-profile:v", "high", "-forced-idr", "1"}
 	}
-	return []string{"-c:v", "libx264", "-preset", x264Preset, "-crf", x264CRF, "-maxrate", maxrate, "-bufsize", bufsize,
-		"-profile:v", "high", "-sc_threshold", "0"}
+	return []string{"-c:v", "libx264", "-preset", x264Preset, "-x264-params", x264Params, "-crf", x264CRF,
+		"-maxrate", maxrate, "-bufsize", bufsize, "-profile:v", "high", "-sc_threshold", "0"}
 }
 
 // PlaylistOf is the HLS playlist of a file of duration seconds whose
@@ -226,7 +241,7 @@ func videoEncoder(hw HW, t target, capped bool) []string {
 // length is the stretch to the next start, rounded to the millisecond from
 // the rounded starts, so the lengths add up to the starts exactly. The
 // target duration is the longest segment, rounded up (a remux's segments
-// run past six seconds where the film has few keyframes).
+// run past plan.SegmentSeconds where the film has few keyframes).
 func PlaylistOf(starts []float64, duration float64) []byte {
 	ms := func(t float64) int64 { return int64(math.Round(t * 1000)) }
 	lens := make([]int64, len(starts))

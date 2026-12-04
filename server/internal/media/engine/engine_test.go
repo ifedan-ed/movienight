@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -74,9 +75,10 @@ func TestRemuxSegmentsAndSeek(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(list), "hls/3.m4s") || strings.Contains(string(list), "hls/4.m4s") ||
+	last := Segments(20) - 1
+	if !strings.Contains(string(list), fmt.Sprintf("hls/%d.m4s", last)) || strings.Contains(string(list), fmt.Sprintf("hls/%d.m4s", last+1)) ||
 		!strings.Contains(string(list), `#EXT-X-MAP:URI="hls/init.mp4"`) {
-		t.Fatalf("a 20 s file is 4 segments:\n%s", list)
+		t.Fatalf("a 20 s file is %d segments:\n%s", last+1, list)
 	}
 	init, err := e.Init(ctx, r)
 	if err != nil {
@@ -89,16 +91,18 @@ func TestRemuxSegmentsAndSeek(t *testing.T) {
 	if pts, codecs := segmentInfo(t, init, seg); pts > 0.2 || codecs != "h264 aac,1" {
 		t.Fatalf("segment 0: pts %v codecs %q", pts, codecs)
 	}
-	// A remux copies the picture: ffmpeg is far ahead at once, so segment 3
-	// is already there or about to be.
-	seg3, err := e.Segment(ctx, r, 3)
+	// A remux copies the picture: ffmpeg is far ahead at once, so the last
+	// segment is already there or about to be. The clip has a keyframe
+	// every two seconds, so every segment starts on its grid mark.
+	segLast, err := e.Segment(ctx, r, last)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pts, _ := segmentInfo(t, init, seg3); pts < 17.9 || pts > 18.1 {
-		t.Fatalf("segment 3 starts at %v, want 18", pts)
+	want := float64(last * plan.SegmentSeconds)
+	if pts, _ := segmentInfo(t, init, segLast); pts < want-0.1 || pts > want+0.1 {
+		t.Fatalf("segment %d starts at %v, want %v", last, pts, want)
 	}
-	if _, err := e.Segment(ctx, r, 4); !errors.Is(err, ErrNotFound) {
+	if _, err := e.Segment(ctx, r, last+1); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("past the end: %v", err)
 	}
 	// Remuxes are not counted against the transcode limit.
@@ -233,18 +237,22 @@ func TestTranscodeSeekRestartsAndLimit(t *testing.T) {
 
 	// Seeking to the last segment restarts ffmpeg there: its first
 	// timestamp is that segment's start, exactly (a keyframe is forced on
-	// every boundary).
-	seg3, err := e.Segment(ctx, r, 3)
+	// every boundary). The clip is shorter than a real seek's distance
+	// (lookahead), so the distance is lowered for it.
+	e.lookahead = 1
+	last := Segments(20) - 1
+	segLast, err := e.Segment(ctx, r, last)
 	if err != nil {
 		t.Fatal(err)
 	}
 	init, _ = e.Init(ctx, r)
-	if pts, _ := segmentInfo(t, init, seg3); pts < 17.99 || pts > 18.2 {
-		t.Fatalf("segment 3 after a seek starts at %v, want 18", pts)
+	want := float64(last * plan.SegmentSeconds)
+	if pts, _ := segmentInfo(t, init, segLast); pts < want-0.01 || pts > want+0.2 {
+		t.Fatalf("segment %d after a seek starts at %v, want %v", last, pts, want)
 	}
 
 	// Stopping the play ends ffmpeg, frees the slot and removes the folder.
-	dir := filepath.Dir(seg3)
+	dir := filepath.Dir(segLast)
 	if n := e.Stop("p1"); n != 1 {
 		t.Fatalf("stopped %d jobs", n)
 	}
@@ -266,7 +274,7 @@ func TestBurnInArgs(t *testing.T) {
 	p := &probe.Probe{Duration: 60, Streams: []probe.Stream{{Index: 0, Type: "video", Codec: "h264", Height: 1080},
 		{Index: 1, Type: "audio", Codec: "aac", Channels: 2}, {Index: 2, Type: "subtitle", Codec: "hdmv_pgs_subtitle"}}}
 	args := strings.Join(hlsArgs("/media/f.mkv", p, plan.Plan{Mode: plan.Transcode, Audio: 1, AudioCopy: true, Burn: 2}, 0, 0, "/tmp/j", HW{Kind: "none"}), " ")
-	if !strings.Contains(args, "[0:0][0:2]overlay=eof_action=pass,format=yuv420p[v]") || !strings.Contains(args, "-map [v]") ||
+	if !strings.Contains(args, "[0:2]scale[sub];[0:0][sub]overlay=eof_action=pass,format=yuv420p[v]") || !strings.Contains(args, "-map [v]") ||
 		!strings.Contains(args, "-sn") {
 		t.Fatalf("burn-in args %s", args)
 	}
@@ -345,12 +353,12 @@ func TestSubtitlesAndFonts(t *testing.T) {
 }
 
 func TestPlaylistLengths(t *testing.T) {
-	if Segments(18) != 3 || Segments(18.5) != 4 || Segments(0.5) != 1 {
+	if Segments(18) != 9 || Segments(18.5) != 10 || Segments(0.5) != 1 || Segments(18.04) != 9 {
 		t.Fatal("segment counts")
 	}
 	list := string(PlaylistOf(gridStarts(13), 13))
-	if !strings.Contains(list, "#EXTINF:1.000,\nhls/2.m4s") || !strings.HasSuffix(list, "#EXT-X-ENDLIST\n") ||
-		!strings.Contains(list, "#EXT-X-TARGETDURATION:6\n") {
+	if !strings.Contains(list, "#EXTINF:1.000,\nhls/6.m4s") || !strings.HasSuffix(list, "#EXT-X-ENDLIST\n") ||
+		!strings.Contains(list, "#EXTINF:2.000,\nhls/5.m4s") || !strings.Contains(list, "#EXT-X-TARGETDURATION:2\n") {
 		t.Fatalf("playlist:\n%s", list)
 	}
 }
@@ -363,7 +371,7 @@ func TestArgsChooseTheEncoder(t *testing.T) {
 		hw   HW
 		want []string
 	}{
-		{HW{Kind: "none"}, []string{"libx264", "format=yuv420p", "tonemap=tonemap=hable", "scale=-2:1080", "-ac 6", "-ss 30",
+		{HW{Kind: "none"}, []string{"libx264 -preset veryfast -x264-params subme=0", "format=yuv420p", "tonemap=tonemap=hable", "scale=-2:1080", "-ac 6", "-ss 30",
 			"-maxrate 10000k -bufsize 20000k", "-b:a 384k"}},
 		{HW{Kind: "vaapi", Device: "/dev/dri/renderD128"}, []string{"h264_vaapi", "vaapi=hw:/dev/dri/renderD128", "hwupload"}},
 		{HW{Kind: "qsv", Device: "/dev/dri/renderD128"}, []string{"h264_qsv", "qsv=hw@va", "extra_hw_frames"}},
@@ -569,6 +577,7 @@ func TestInitStartsAtTheResumePoint(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "film.mkv")
 	mediatest.H264MKV(t, file)
 	ctx := context.Background()
+	// 13 s is in segment 6 (12 s to 14 s).
 	r := Request{File: file, Plan: plan.Plan{Mode: plan.Remux, Audio: 1, AudioCopy: true, Burn: -1}, Play: "p-resume", At: 13}
 
 	if _, err := e.Playlist(ctx, r); err != nil {
@@ -578,18 +587,18 @@ func TestInitStartsAtTheResumePoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seg2, err := e.Segment(ctx, r, 2)
+	seg6, err := e.Segment(ctx, r, 6)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pts, _ := segmentInfo(t, init, seg2); pts < 11.9 || pts > 12.1 {
-		t.Fatalf("segment 2 starts at %v, want 12", pts)
+	if pts, _ := segmentInfo(t, init, seg6); pts < 11.9 || pts > 12.1 {
+		t.Fatalf("segment 6 starts at %v, want 12", pts)
 	}
-	if _, err := e.Segment(ctx, r, 3); err != nil {
+	if _, err := e.Segment(ctx, r, 7); err != nil {
 		t.Fatal(err)
 	}
 	dir := filepath.Dir(init)
-	for _, n := range []string{"0.m4s", "1.m4s"} {
+	for _, n := range []string{"0.m4s", "5.m4s"} {
 		if exists(filepath.Join(dir, n)) {
 			t.Fatalf("%s was made: the run started before the resume point", n)
 		}
@@ -616,5 +625,81 @@ func TestSegmentAt(t *testing.T) {
 	}
 	if segmentAt(nil, 10) != 0 {
 		t.Error("no segments: 0")
+	}
+}
+
+// Prepare starts a play's ffmpeg before the player asks for anything (the
+// API calls it with the watch answer), at the segment holding the expected
+// start: the first segment is then on disk by the time the player's request
+// comes, and is served without another run. Preparing again, or the
+// player's own requests, leave that run alone; a transcode with no free
+// slot is refused and leaves no job behind.
+func TestPrepareStartsTheRunBeforeThePlayer(t *testing.T) {
+	e := newEngine(t, 1)
+	// The wrapper keeps the run alive after its work, as a long film's
+	// transcode would be, so its slot stays taken (as in
+	// TestTranscodeSeekRestartsAndLimit).
+	wrapper := filepath.Join(t.TempDir(), "ffmpeg")
+	if err := os.WriteFile(wrapper, []byte("#!/bin/sh\nffmpeg \"$@\" || exit $?\nexec sleep 60\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e.cfg.FFmpeg = wrapper
+	file := filepath.Join(t.TempDir(), "film.mkv")
+	mediatest.H264MKV(t, file)
+	ctx := context.Background()
+	// 9 s is in segment 4 (8 s to 10 s).
+	r := Request{File: file, Plan: plan.Plan{Mode: plan.Transcode, Audio: 1, Channels: 2, Burn: -1}, Play: "early", At: 9}
+	if err := e.Prepare(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	e.mu.Lock()
+	j := e.jobs[jobKey(r.Play, r.Plan)]
+	e.mu.Unlock()
+	if j == nil {
+		t.Fatal("no job prepared")
+	}
+	j.mu.Lock()
+	first := j.run
+	j.mu.Unlock()
+	if first == nil || first.start != 4 {
+		t.Fatalf("prepared run %+v", first)
+	}
+	// No request yet, and the segment appears all the same.
+	deadline := time.Now().Add(30 * time.Second)
+	for !exists(filepath.Join(j.dir, "4.m4s")) {
+		if time.Now().After(deadline) {
+			t.Fatal("the prepared run made no segment")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := e.Prepare(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	init, err := e.Init(ctx, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seg, err := e.Segment(ctx, r, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pts, _ := segmentInfo(t, init, seg); pts < 7.99 || pts > 8.2 {
+		t.Fatalf("segment 4 starts at %v, want 8", pts)
+	}
+	j.mu.Lock()
+	same := j.run == first
+	j.mu.Unlock()
+	if !same {
+		t.Fatal("the player's requests started another run")
+	}
+
+	// The only transcode slot is this play's.
+	other := r
+	other.Play = "second"
+	if err := e.Prepare(ctx, other); !errors.Is(err, ErrBusy) {
+		t.Fatalf("over the limit: %v", err)
+	}
+	if st := e.Status(); st.Jobs != 1 || st.Transcodes != 1 {
+		t.Fatalf("after a refused prepare: %+v", st)
 	}
 }

@@ -419,8 +419,8 @@ export class Player {
         this.streamFailed(d.response && d.response.code);
       });
       // hls.js places the first segment it reads at the playlist's time,
-      // but the media service's playlist lists every segment as 6 s while a
-      // remux cuts at the file's own keyframes: a resume (or a fresh stream
+      // but a segment can begin a little off the playlist's time (a remux
+      // cuts at the file's own keyframes): a resume (or a fresh stream
       // from the same second) can start a segment ~2 s from where the
       // playlist says, and every frame then plays that far from its own
       // time. The segments carry the file's own times (-copyts), so the

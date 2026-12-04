@@ -290,25 +290,30 @@ async function member(page, name) {
     if (name === "phone") await page.setViewportSize(devices["Pixel 7"].viewport);
   });
 
-  // A resume of a remuxed film: the media service's playlist lists every
-  // segment as 6 s, but a remux cuts at the file's keyframes (every 4 s
-  // here), so the first segment read starts away from where the playlist
-  // says and hls.js plays every frame that far from its own time. The
-  // subtitles must follow the picture: the line drawn is the one at the
+  // A resume of a remuxed film whose keyframes are 4 s apart, against the
+  // HLS segments' 2: a remux cuts only at keyframes, so the media service
+  // lists each segment from the keyframe it begins at, and a run started
+  // mid-film must begin its first segment exactly where the playlist says.
+  // The subtitles must follow the picture: the line drawn is the one at the
   // frame's own time. That time is read here from the first segment
-  // itself (its first decode time), not from the player.
+  // itself (its first decode time), not from the player, and checked
+  // against the playlist's own start for that segment.
   await step("after a resume the subtitles keep to the picture", async () => {
+    const list = page.waitForResponse((r) => /\/main\.m3u8$/.test(r.url()) && r.status() === 200, { timeout: 30000 });
     const first = page.waitForResponse((r) => /\/hls\/\d+\.m4s$/.test(r.url()) && r.status() === 200, { timeout: 30000 });
     const init = page.waitForResponse((r) => /\/hls\/init\.mp4$/.test(r.url()) && r.status() === 200, { timeout: 30000 });
-    first.catch(() => {}); init.catch(() => {});
+    list.catch(() => {}); first.catch(() => {}); init.catch(() => {});
     await page.goto(`${BASE}/title/movie/604`, { waitUntil: "networkidle" });
     await page.locator(".d-primary .btn-play").click();
     await page.locator(".pl-resume button", { hasText: /Resume from 0:3/ }).click();
     const seg = await first;
     const n = Number(seg.url().match(/\/hls\/(\d+)\.m4s$/)[1]);
+    // Where the playlist says segment n begins: the lengths before it.
+    const lengths = [...(await (await list).text()).matchAll(/#EXTINF:([\d.]+),/g)].map((m) => Number(m[1]));
+    const listed = lengths.slice(0, n).reduce((a, b) => a + b, 0);
     const ts = mdhdTimescale(await (await init).body());
-    const shift = tfdt(await seg.body()) / ts - n * 6;
-    expect(Math.abs(shift) > 0.5, `segment ${n} starts where the playlist says (shift ${shift.toFixed(3)} s): nothing to check`);
+    const shift = tfdt(await seg.body()) / ts - listed;
+    expect(n > 0 && Math.abs(shift) < 0.05, `segment ${n} begins ${shift.toFixed(3)} s from where the playlist says (${listed.toFixed(3)} s)`);
     await until(page, "playing", async () => !(await video(page, (v) => v.paused)) && (await at(page)) > 0, 30000);
     await pick(page, "Subtitles", "English");
     await page.keyboard.press("Escape");

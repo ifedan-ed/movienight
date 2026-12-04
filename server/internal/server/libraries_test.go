@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"movienight/server/internal/media/mediatest"
 	"movienight/server/internal/subtitles"
@@ -379,6 +380,42 @@ func TestLibraryPlaysDirectRemuxAndTranscode(t *testing.T) {
 	info := alice.Do(t, "GET", "/api/v1/title/movie/603/play", nil).Map(t)
 	if info["available"] != true || info["in_library"] != true || info["in_jellyfin"] != false {
 		t.Fatalf("play info %v", info)
+	}
+}
+
+// The watch answer of an HLS play has the media service start ffmpeg at
+// once (Prepare), before the player asks for the playlist: the media
+// service has the play's job running with no stream request made. A
+// direct play starts nothing.
+func TestLibraryWatchStartsFfmpegBeforeThePlayerAsks(t *testing.T) {
+	f := startLibraries(t)
+	alice := f.s.Client("alice", true)
+	media := f.s.App.RW.Libraries.Media()
+	jobs := func() int {
+		st, err := media.Status(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st.Jobs
+	}
+
+	if w := watchLib(t, alice, "/api/v1/title/movie/603/watch", ""); w.Mode != "direct" {
+		t.Fatalf("direct %+v", w)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if n := jobs(); n != 0 {
+		t.Fatalf("a direct play started %d jobs", n)
+	}
+
+	if w := watchLib(t, alice, "/api/v1/title/movie/604/watch", ""); w.Mode != "hls" {
+		t.Fatalf("remux %+v", w)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for jobs() != 1 {
+		if time.Now().After(deadline) {
+			t.Fatal("the remux's ffmpeg did not start before the player asked")
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }
 

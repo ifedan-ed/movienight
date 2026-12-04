@@ -119,6 +119,26 @@ func (c *Client) Scan(ctx context.Context, req scan.Request, each func(scan.Even
 	return nil
 }
 
+// Prepare asks the media service to start a play's ffmpeg now, before the
+// player's first request (engine.Prepare). hls is the play's query, as the
+// stream routes send it (file, plan, play and at).
+func (c *Client) Prepare(ctx context.Context, hls url.Values) error {
+	r, err := http.NewRequestWithContext(ctx, http.MethodPost, c.Target(protocol.Prepare, hls).String(), nil)
+	if err != nil {
+		return err
+	}
+	c.Authorize(r)
+	resp, err := c.http.Do(r)
+	if err != nil {
+		return &Error{Msg: err.Error()}
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		return answerError(resp)
+	}
+	return nil
+}
+
 // Stop ends a play's ffmpeg jobs.
 func (c *Client) Stop(ctx context.Context, play string) error {
 	r, err := http.NewRequestWithContext(ctx, http.MethodPost, c.Target(protocol.Stop, url.Values{protocol.KeyPlay: {play}}).String(), nil)

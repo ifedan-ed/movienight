@@ -115,6 +115,7 @@ func (s *Server) Handler() http.Handler {
 		index, _ := strconv.Atoi(m[1])
 		s.font(w, r, queryCall(r), index)
 	}))
+	mux.HandleFunc("POST "+protocol.Prepare, s.auth(func(w http.ResponseWriter, r *http.Request) { s.prepare(w, r, queryCall(r)) }))
 	mux.HandleFunc("POST "+protocol.Stop, s.auth(s.stop))
 	mux.HandleFunc("GET "+protocol.Status, s.auth(func(w http.ResponseWriter, _ *http.Request) {
 		// The folders too: the Libraries page offers them when adding one.
@@ -325,6 +326,21 @@ func (s *Server) font(w http.ResponseWriter, r *http.Request, c call, index int)
 		return
 	}
 	serveFile(w, r, path, mime)
+}
+
+// prepare starts a play's ffmpeg before its player asks (engine.Prepare):
+// the API calls it as it hands out the ticket. It answers once ffmpeg has
+// started, never waiting for a segment.
+func (s *Server) prepare(w http.ResponseWriter, r *http.Request, c call) {
+	req, ok := s.request(w, c)
+	if !ok {
+		return
+	}
+	if err := s.Engine.Prepare(r.Context(), req); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) stop(w http.ResponseWriter, r *http.Request) {

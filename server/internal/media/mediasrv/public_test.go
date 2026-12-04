@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -279,5 +280,29 @@ func TestPublicWriterCachesSuccessOnly(t *testing.T) {
 		if got := rec.Header().Get("Cache-Control"); got != want {
 			t.Errorf("%d: %q, want %q", code, got, want)
 		}
+	}
+}
+
+// POST /v1/prepare starts the play's ffmpeg for the API (behind the
+// secret, as every /v1/ route) and answers at once with 204; the job is
+// then running before any HLS request came. A direct plan has no ffmpeg
+// and is refused.
+func TestPrepareRoute(t *testing.T) {
+	f := newFixture(t, "")
+	q := "?file=" + url.QueryEscape(f.mkv) + "&plan=" + url.QueryEscape(remux) + "&play=early&at=7"
+	if resp, _ := do(t, "POST", f.srv.URL+protocol.Prepare+q); resp.StatusCode != 401 {
+		t.Fatalf("prepare without the secret: %d", resp.StatusCode)
+	}
+	resp, _ := do(t, "POST", f.srv.URL+protocol.Prepare+q, "Authorization", "Bearer "+testSecret)
+	if resp.StatusCode != 204 {
+		t.Fatalf("prepare: %d", resp.StatusCode)
+	}
+	_, st := do(t, "GET", f.srv.URL+protocol.Status, "Authorization", "Bearer "+testSecret)
+	if !strings.Contains(st, `"jobs":1`) {
+		t.Fatalf("status after prepare: %s", st)
+	}
+	direct := "?file=" + url.QueryEscape(f.mp4) + "&plan=m%3Ddirect&play=d"
+	if resp, _ := do(t, "POST", f.srv.URL+protocol.Prepare+direct, "Authorization", "Bearer "+testSecret); resp.StatusCode != 400 {
+		t.Fatalf("prepare of a direct plan: %d", resp.StatusCode)
 	}
 }
