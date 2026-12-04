@@ -22,18 +22,18 @@ History, ratings, lists, requests and what to watch next, on the web, iPhone, An
 
 ## Get started
 
-You need a Linux server with Docker and Compose, a free [TMDB API key](https://www.themoviedb.org/settings/api), and a domain with a reverse proxy for TLS. The image runs on amd64 and arm64.
+You need a Linux server with Docker and Compose (on Debian or Ubuntu: `curl -fsSL https://get.docker.com | sh`), a free [TMDB API key](https://www.themoviedb.org/settings/api), and a domain with a reverse proxy for TLS. The image runs on amd64 and arm64. A server with only IPv6 needs [two more settings](https://ifedan-ed.github.io/movienight/self-hosting/#ipv6-only-servers) before the first start.
 
 ```sh
 mkdir movienight && cd movienight
 curl -fsSLO https://raw.githubusercontent.com/ifedan-ed/movienight/main/compose/docker-compose.yml
 curl -fsSL -o .env https://raw.githubusercontent.com/ifedan-ed/movienight/main/compose/.env.example
-chmod 600 .env && nano .env    # your address, username, TMDB key, media folder and four secrets
+chmod 600 .env && nano .env    # your address, username, TMDB key, media folder and four secrets (openssl rand -hex 32)
 docker compose up -d
 docker compose exec api admin user add yourname --name "Your Name"   # your OWNER_USERNAME: the admin
 ```
 
-Point your reverse proxy at `127.0.0.1:8137`, open your address and sign in. Under Profile, Libraries, add your film and show folders (`/media/...`).
+Point your reverse proxy at `127.0.0.1:8137`, open your address and sign in. To try it without a domain first, see [step 3 of the guide](https://ifedan-ed.github.io/movienight/self-hosting/#3-put-it-behind-your-reverse-proxy). Under Profile, Libraries, add your film and show folders (`/media/...`).
 
 Optional parts, each switched on in `.env`: [Jellyfin](https://ifedan-ed.github.io/movienight/jellyfin/), [the media service on another machine](https://ifedan-ed.github.io/movienight/self-hosting/#the-media-service-on-another-machine), [OIDC sign-in](https://ifedan-ed.github.io/movienight/sign-in/), [requests to Radarr and Sonarr](https://ifedan-ed.github.io/movienight/requests/), and iPhone notifications ([configuration](docs/configuration.md#notifications)). The [self-hosting guide](https://ifedan-ed.github.io/movienight/self-hosting/) has every step.
 

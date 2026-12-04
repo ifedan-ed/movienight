@@ -17,12 +17,37 @@ Then put your reverse proxy in front (step 3), open your address, sign in and ad
 
 ## What you need
 
-- A Linux server with Docker and the Compose plugin (`docker compose version`). 2 CPUs and 2 GB of RAM are plenty for a household; Meilisearch likes a little more for a big library. Converting a film the browser can't play takes about one CPU core per film playing at 1080p; most films play without it.
-- A domain name pointing at the server, and a reverse proxy for TLS (Caddy, nginx, Traefik...).
+- A Linux server with Docker and the Compose plugin (`docker compose version`). Without them, Docker's script installs both on Debian (testing too) and Ubuntu: `curl -fsSL https://get.docker.com | sh` ([Docker's install guide](https://docs.docker.com/engine/install/) has the other ways). 2 CPUs and 2 GB of RAM are plenty for a household; Meilisearch likes a little more for a big library. Converting a film the browser can't play takes about one CPU core per film playing at 1080p; most films play without it.
+- A domain name pointing at the server, and a reverse proxy for TLS (Caddy, nginx, Traefik...). To try it first without one, see the end of step 3.
+- An IPv4 connection to the internet, or the two settings in [IPv6-only servers](#ipv6-only-servers).
 - Your films and shows in a folder on the server, or on another machine (step 5). Jellyfin is optional: Movie Night plays the files itself.
 - A free TMDB API key: <https://www.themoviedb.org/settings/api>.
 - About 30 GB of disk for TMDB's posters and backdrops, which Movie Night keeps and serves itself, filling them in over the first couple of days (at most `IMAGE_STORE_MAX_GB`, 50 GB by default).
 - Optional: Radarr and Sonarr (requests), MDBList (lists and outside scores), an OpenAI-compatible AI endpoint (AI rows and search guesses) and SMTP (digest emails).
+
+## IPv6-only servers
+
+A server with only IPv6 needs two things set up before the first `docker compose up -d`. If TMDB can't be reached at that first start, the search catalog, which is first built then, waits for its weekly run (Sundays at 03:00).
+
+The image registry, `ghcr.io`, has no IPv6 address, so the pull fails with `network is unreachable`, and so does `docker compose pull` on every upgrade. Docker Hub (Postgres, Meilisearch, Valkey), `raw.githubusercontent.com`, TMDB and IMDb all answer over IPv6. Any of these gets the image:
+
+- your provider's NAT64 and DNS64, if it has them;
+- a public NAT64 service: in `/etc/hosts`, map `ghcr.io` to the NAT64 form of its IPv4 address (the service's prefix followed by that address);
+- pull on a machine with IPv4 and copy the image over: `docker save ghcr.io/ifedan-ed/movienight:latest | ssh yourserver docker load`.
+
+Docker's own networks have only IPv4 unless asked, so the containers can't reach TMDB: the site starts and looks healthy, but titles never match and no posters come. Next to `docker-compose.yml`, write a `docker-compose.override.yml` (Compose reads it by itself):
+
+```yaml
+networks:
+  default:
+    enable_ipv6: true
+    ipam:
+      config:
+        - subnet: ${MOVIENIGHT_SUBNET}
+        - subnet: fd00:137::/64
+```
+
+Docker 27 and later send this network's IPv6 traffic out through the host on their own. A network's settings change only when it is made again: if the stack has started already, run `docker compose down`, then `docker compose up -d`.
 
 ## 1. Get the compose file and settings
 
@@ -90,6 +115,8 @@ docker network inspect movienight_default --format '{{(index .IPAM.Config 0).Gat
 
 If `docker compose up` said the range overlaps another network, pick a free one and change both lines. For a proxy running as a container on that network, put its own address in `TRUSTED_PROXY`; with nothing in front, `none`. Run `docker compose up -d` after a change.
 
+To try Movie Night before you have a domain, skip the proxy: set `PUBLIC_URL=http://localhost:8137`, run `docker compose up -d`, and from your own computer open a tunnel with `ssh -L 8137:127.0.0.1:8137 you@yourserver`. Then open <http://localhost:8137> there. Set your real address in `PUBLIC_URL` once the proxy is in place.
+
 ## 4. Make your accounts
 
 ```sh
@@ -101,7 +128,7 @@ Each command asks for the password twice. Open your address and sign in. People 
 
 ## 5. Media libraries
 
-`MEDIA_FOLDER` is mounted read-only into the `media` container as `/media`. Sign in as the owner, open Profile → Libraries and add a library: a name, films or shows, and its folders as the container sees them, such as `/media/Films`. A library can have several folders. The scan starts at once, runs again every 30 minutes and within a minute or so of Radarr or Sonarr importing a file, and Scan now runs it whenever you like. Only new and changed files are read again; a file that is gone leaves the library.
+`MEDIA_FOLDER` is mounted read-only into the `media` container as `/media`. The media service runs as uid 1000, so the folders and files must be readable by that user (readable by everyone is enough). Sign in as the owner, open Profile → Libraries and add a library: a name, films or shows, and its folders as the container sees them, such as `/media/Films`. A library can have several folders. The scan starts at once, runs again every 30 minutes and within a minute or so of Radarr or Sonarr importing a file, and Scan now runs it whenever you like. Only new and changed files are read again; a file that is gone leaves the library.
 
 Name files the way Radarr, Sonarr, Plex or Jellyfin do and they match on their own:
 
