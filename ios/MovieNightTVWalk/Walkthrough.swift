@@ -280,23 +280,27 @@ final class Walkthrough: XCTestCase {
     }
 
     /// One of the player's own menus in the transport bar (Subtitles,
-    /// Speed...): OK shows the bar, down reaches its buttons.
+    /// Speed...), opened as a person does: OK shows the bar (and pauses),
+    /// down goes from the scrubber to the bar's buttons, right along them
+    /// to the one named, OK opens it. The bar's buttons are a collection
+    /// whose focus the accessibility tree doesn't always report, so the
+    /// presses are the fixed ones, checked where it does.
     private func openMenu(_ name: String) {
-        let button = control(name)
-        if !button.exists {
-            // OK shows the transport bar (and pauses); its buttons are below the bar.
-            remote.press(.select)
-            Thread.sleep(forTimeInterval: 1.5)
-            dump("tv-dbg-after-select")
-        }
-        if !button.exists {
-            remote.press(.down)
-            Thread.sleep(forTimeInterval: 1.5)
-            dump("tv-dbg-after-down")
-        }
-        XCTAssertTrue(button.waitForExistence(timeout: 10), "no \(name) menu in the transport bar")
-        choose(app, button)
+        remote.press(.select)
+        Thread.sleep(forTimeInterval: 1.5)
+        remote.press(.down)
         Thread.sleep(forTimeInterval: 1)
+        let button = control(name)
+        XCTAssertTrue(button.waitForExistence(timeout: 5), "no \(name) menu in the transport bar")
+        for _ in 0..<5 where !button.hasFocus {
+            let now = focused(app)
+            guard now.exists, button.exists else { break }
+            remote.press(button.frame.midX > now.frame.midX ? .right : .left)
+            Thread.sleep(forTimeInterval: 0.6)
+        }
+        dump("tv-dbg-menu-\(name)")
+        remote.press(.select)
+        Thread.sleep(forTimeInterval: 1.5)
     }
 
     /// Play/Pause when the position stands still (a menu opened with OK paused it).
@@ -307,11 +311,12 @@ final class Walkthrough: XCTestCase {
     }
 
     /// A control of the system player by its name: its menus and buttons
-    /// are cells in the accessibility tree (a transport bar's items are a
-    /// collection), the app's own are buttons.
+    /// are cells or other elements in the accessibility tree (a transport
+    /// bar's items are a collection), the app's own are buttons; never the
+    /// words of a label.
     private func control(_ name: String) -> XCUIElement {
-        app.descendants(matching: .any).matching(NSPredicate(format: "label == %@ AND (elementType == %d OR elementType == %d)",
-                                                             name, XCUIElement.ElementType.cell.rawValue, XCUIElement.ElementType.button.rawValue)).firstMatch
+        app.descendants(matching: .any).matching(NSPredicate(format: "label == %@ AND elementType != %d",
+                                                             name, XCUIElement.ElementType.staticText.rawValue)).firstMatch
     }
 
     /// The app's accessibility tree as text, kept with the screenshots (to
