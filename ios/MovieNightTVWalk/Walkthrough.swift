@@ -37,7 +37,11 @@ final class Walkthrough: XCTestCase {
     func test1SignInWithACode() throws {
         app.launchEnvironment["MN_E2E_RESET"] = "1"
         app.launch()
-        XCTAssertTrue(app.buttons["address-next"].waitForExistence(timeout: 30))
+        // The address is known (the test's, as one typed before), so the
+        // code shows first; Change Address goes back to the address.
+        XCTAssertTrue(app.buttons["change-address"].waitForExistence(timeout: 30))
+        choose(app, app.buttons["change-address"])
+        XCTAssertTrue(app.buttons["address-next"].waitForExistence(timeout: 10))
         shot("tv-01-address")
         choose(app, app.buttons["address-next"])
         let code = app.staticTexts["tv-code"]
@@ -140,6 +144,8 @@ final class Walkthrough: XCTestCase {
         shot("tv-21-controls", wait: 0.5)
 
         // Subtitles: the transport bar's own menu, then Download Subtitles.
+        // First the controls the jump showed fade away.
+        Thread.sleep(forTimeInterval: 6)
         openMenu("Subtitles")
         shot("tv-22-subtitles-menu", wait: 1)
         let download = app.buttons["Download Subtitles"]
@@ -177,15 +183,16 @@ final class Walkthrough: XCTestCase {
         }
 
         // The info panel (swipe down: the title, the plot, the chapters, Details).
-        remote.press(.menu)
-        Thread.sleep(forTimeInterval: 1)
-        remote.press(.down)
-        shot("tv-27-info", wait: 2)
-        remote.press(.menu)
+        if exact.exists {
+            remote.press(.down)
+            shot("tv-27-info", wait: 2)
+            dump("tv-27-info-tree")
+        }
 
-        // Menu leaves the player: the title's page again.
-        Thread.sleep(forTimeInterval: 1)
-        for _ in 0..<3 where !app.staticTexts["title-name"].exists {
+        // Menu leaves the player: the title's page again. One press at a
+        // time, never one more than it takes (a press too many on the
+        // title page would go on to the tab bar).
+        for _ in 0..<4 where exact.exists {
             remote.press(.menu)
             Thread.sleep(forTimeInterval: 1.5)
         }
@@ -279,7 +286,13 @@ final class Walkthrough: XCTestCase {
         if !button.exists {
             // OK shows the transport bar (and pauses); its buttons are below the bar.
             remote.press(.select)
-            Thread.sleep(forTimeInterval: 1)
+            Thread.sleep(forTimeInterval: 1.5)
+            dump("tv-dbg-after-select")
+        }
+        if !button.exists {
+            remote.press(.down)
+            Thread.sleep(forTimeInterval: 1.5)
+            dump("tv-dbg-after-down")
         }
         XCTAssertTrue(button.waitForExistence(timeout: 10), "no \(name) menu in the transport bar")
         choose(app, button)
@@ -293,6 +306,15 @@ final class Walkthrough: XCTestCase {
         if abs(seconds(exact) - a) < 0.5 { remote.press(.playPause) }
     }
 
+    /// The app's accessibility tree as text, kept with the screenshots (to
+    /// see what the system player shows where a screenshot can't name it).
+    private func dump(_ name: String) {
+        let a = XCTAttachment(string: app.debugDescription)
+        a.name = name
+        a.lifetime = .keepAlways
+        add(a)
+    }
+
     /// The test build's exact position, in seconds.
     private func seconds(_ exact: XCUIElement) -> Double { Double(exact.label) ?? 0 }
 
@@ -300,6 +322,13 @@ final class Walkthrough: XCTestCase {
     /// a player paused there would: a watch is started for it and reported
     /// paused at that second.
     private func setResume(_ show: Int, season: Int, episode: Int, secondsBeforeEnd: Double) throws {
+        // As the grown-up, whose profile the TV plays as: a resume point
+        // is each profile's own. The test's token is the account's own
+        // device, so it switches as a phone of the household would.
+        let profiles = try walk.call("GET", "/api/v1/profiles")["items"] as? [[String: Any]] ?? []
+        if let grown = profiles.first(where: { $0["name"] as? String == "Grown-up" })?["id"] as? Int {
+            try walk.call("POST", "/api/v1/profiles/\(grown)/select", ["pin": "1234"])
+        }
         let caps: [String: Any] = ["direct_containers": ["mp4"], "direct_video": ["h264"], "direct_audio": ["aac"],
                                    "hls_video": ["h264"], "hls_audio": ["aac"], "audio_channels": 2]
         let w = try walk.call("POST", "/api/v1/title/tv/\(show)/watch", ["caps": caps, "season": season, "episode": episode])

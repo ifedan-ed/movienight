@@ -89,7 +89,7 @@ struct WalkServer {
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.setValue("movienight", forHTTPHeaderField: "X-Requested-With")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try JSONSerialization.data(withJSONObject: body ?? [:])
+        if method != "GET" { req.httpBody = try JSONSerialization.data(withJSONObject: body ?? [:]) }
         let done = DispatchSemaphore(value: 0)
         var out: (Data?, URLResponse?, Error?)
         URLSession.shared.dataTask(with: req) { d, r, e in out = (d, r, e); done.signal() }.resume()

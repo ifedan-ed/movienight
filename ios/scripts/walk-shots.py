@@ -30,6 +30,9 @@ def main(raw: Path, out: Path) -> None:
             human = a.get("suggestedHumanReadableName") or src.name
             # Xcode adds "_<n>_<UUID>" before the extension.
             step = re.sub(r"_\d+_[0-9A-Fa-f-]{36}(?=\.\w+$)", "", human)
+            # A tree dump named by the test keeps its name (".txt").
+            if step.startswith("tv-") and "." not in step:
+                step += src.suffix or ".txt"
             if not step.startswith("tv-"):
                 failures += 1
                 step = f"{name}-failure-{failures}{src.suffix}"
