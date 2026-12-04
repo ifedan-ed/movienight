@@ -1,10 +1,14 @@
+#if os(iOS)
 import AuthenticationServices
 import CryptoKit
+#endif
 import Foundation
 import UIKit
 import MovieNightKit
 
-/// Signing in: three ways to the same device token (mn_app_...).
+/// Signing in: three ways to the same device token (mn_app_...). Shared
+/// by the iPhone app and the Apple TV app (ios/Shared/); a TV has no
+/// browser, so it signs in by code or password only.
 ///
 /// - The browser: Movie Night's own page (/app/connect, behind the site's
 ///   sign-in, so OIDC or the password page) opens in a private sign-in
@@ -17,10 +21,11 @@ import MovieNightKit
 ///   someone signed in enters or scans it elsewhere (the website's /link, or
 ///   another phone's Sign in a TV), and the phone is in.
 enum Auth {
-    /// The name this phone shows under the account's signed-in devices.
+    /// The name this phone or TV shows under the account's signed-in
+    /// devices: "Movie Night on iPhone", "Movie Night on Apple TV".
     static var deviceName: String {
-        // iOS gives apps only the model's name ("iPhone"), never the
-        // person's own name for the phone.
+        // The system gives apps only the model's name ("iPhone", "Apple
+        // TV"), never the person's own name for the device.
         "Movie Night on \(UIDevice.current.model)"
     }
 
@@ -53,6 +58,7 @@ enum Auth {
         return token
     }
 
+    #if os(iOS)
     // ------------------------------------------------------------ browser
 
     /// The browser sign-in, in a private sheet (no cookies shared with
@@ -100,6 +106,7 @@ enum Auth {
         data.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: "=", with: "")
     }
+    #endif
 
     // ------------------------------------------------------------ code
 
@@ -120,6 +127,7 @@ enum Auth {
     }
 }
 
+#if os(iOS)
 /// Where the sign-in sheet shows (the app's window).
 final class AnchorProvider: NSObject, ASWebAuthenticationPresentationContextProviding {
     let anchor: ASPresentationAnchor
@@ -134,3 +142,4 @@ extension UIApplication {
             ?? connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).first
     }
 }
+#endif

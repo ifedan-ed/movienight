@@ -5611,7 +5611,7 @@
       "type": "array"
      },
      "direct_containers": {
-      "description": "containers the player plays as a file (mkv: the phone app's mpv and the Android TV app's Media3)",
+      "description": "containers the player plays as a file (mkv: the phone app's mpv)",
       "items": {
        "enum": [
         "mp4",

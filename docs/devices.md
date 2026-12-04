@@ -1,10 +1,11 @@
-# Apps, Android TV and Kodi
+# Apps, Android TV, Apple TV and Kodi
 
 | Device | App | Code |
 |---|---|---|
 | iPhone and iPad | Native, SwiftUI, played with AVPlayer | [`ios/`](https://github.com/ifedan-ed/movienight/tree/main/ios) |
 | Android phones | Expo (React Native), played with mpv | [`mobile/`](https://github.com/ifedan-ed/movienight/tree/main/mobile) |
 | Android TV | Native, Kotlin with Compose for TV, played with Media3 | [`tv-android/`](https://github.com/ifedan-ed/movienight/tree/main/tv-android) |
+| Apple TV | Native, SwiftUI, played with tvOS's own player | [`ios/MovieNightTV`](https://github.com/ifedan-ed/movienight/tree/main/ios/MovieNightTV) |
 | Kodi | An add-on that reports what you watch | [`kodi/`](https://github.com/ifedan-ed/movienight/tree/main/kodi) |
 
 All of them talk only to your Movie Night server. Profile → Signed-in devices lists every phone and TV of the account and signs any of them out; an app's own Sign out also signs its token out on the server. A phone or TV sign-in ends after 90 days unused, or a year after it was made. Every app shows "Who's watching?" with the PIN pad on an account with more than one profile ([Profiles](profiles.md)).
@@ -86,6 +87,17 @@ cd tv-android
 ```
 
 Without the `MN_TV_KEYSTORE`, `MN_TV_KEYSTORE_PASSWORD`, `MN_TV_KEY_ALIAS` and `MN_TV_KEY_PASSWORD` environment variables the APK is signed with the debug key. Install it on the TV with `adb install`. Details: [tv-android/README.md](https://github.com/ifedan-ed/movienight/blob/main/tv-android/README.md).
+
+## Apple TV
+
+- Sign in with a code and its QR code, or with a username and password.
+- Home with the focused title's picture behind the rows, Movies and Shows, Search with tvOS's own keyboard, My lists, and Profile.
+- Title, season and person pages; Watchlist, Favorite, Add to list; requests for a film, a season or one episode.
+- tvOS's own player, with Movie Night's Subtitles menu (tracks, subtitles found online, the delay, Download subtitles), audio for a converted stream, speed, chapters, Skip intro, and Up next at the end of an episode.
+
+It is the tvOS side of the iPhone app (the same bundle id and App Store app). Signing in works as on Android TV below the address step.
+
+Building it yourself: on a Mac with Xcode, `ios/scripts/xcodegen.sh`, then open `ios/MovieNight.xcodeproj` and run the `MovieNightTV` scheme on an Apple TV or its simulator, with your own team and bundle id in `ios/project.yml`.
 
 ## Kodi
 

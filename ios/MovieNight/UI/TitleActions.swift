@@ -43,12 +43,7 @@ struct PlayArea: View {
     }
 
     /// The resume point applies to the episode Play starts (a show) or the film.
-    private var resume: Resume? {
-        guard let r = detail.resume, r.positionS >= 30 else { return nil }
-        if let d = r.durationS, d > 0, Double(r.positionS) >= Double(d) * 0.95 { return nil }
-        if detail.media == .tv { return r.season == next?.season && r.episode == next?.episode ? r : nil }
-        return r
-    }
+    private var resume: Resume? { ResumeRule.of(detail, next: next) }
 
     @ViewBuilder private var playButtons: some View {
         let label = detail.media == .tv ? (next.map { "Play S\($0.season) · E\($0.episode)" } ?? "Play") : "Play"

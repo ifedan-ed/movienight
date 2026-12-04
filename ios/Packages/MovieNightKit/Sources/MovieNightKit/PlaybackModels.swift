@@ -26,6 +26,14 @@ public struct WatchCaps: Codable, Hashable, Sendable {
     }
 }
 
+/// A subtitle chosen in the player: one of the file's (by the server's
+/// index) or one found online (by its id). Here, not in MovieNightPlayback,
+/// so the menus built from it (PlayerChoices) are tested on Linux too.
+public enum SubChoice: Hashable, Sendable {
+    case track(Int)
+    case online(Int)
+}
+
 public struct WatchIn: Codable, Hashable, Sendable {
     public var caps: WatchCaps
     public var season: Int?

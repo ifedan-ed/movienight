@@ -94,17 +94,7 @@ since their links carry a ticket of their own and may be on another host.
 
 The app tells the server which codecs this TV decodes or passes through to a
 receiver (`player/Caps.kt`), so the server sends the file as it is when the
-TV can play it and converts only what it can't. MP4, WebM and MKV files are
-played as they are (Media3 reads each itself), so most plays start at once
-with nothing to convert. The server sends HLS instead when the file's
-default sound is one the TV can't decode or pass through (DTS or TrueHD
-without a receiver), or when a picture subtitle is burnt in. In a file
-played as it is, picking another audio track switches it in the player, or
-asks the server for HLS with that track when the TV can't play it. A file
-without an index (a few MKVs) can't seek, so the player swaps it for HLS
-from the same second. A file played as it is has an HTTP/1.1 connection of
-its own: on the media host's shared HTTP/2 connection, the paused read of
-the film held up the subtitle file behind it.
+TV can play it and converts only what it can't.
 
 Two timing rules keep subtitles on the picture (`player/HlsTimeline.kt`,
 `player/Subtitles.kt`):
@@ -239,8 +229,7 @@ about fifteen seconds, then `native-return.yaml`.
 
 The unit tests (`app/src/test`, run by every release and test build before it packs:
 `:app:testReleaseUnitTest`) cover the player's words and numbers, which
-subtitle lines show at a moment, the timestamp rule above, the codec caps
-and which audio tracks play in the player (`CapsTest`), and which saved
+subtitle lines show at a moment, the timestamp rule above, and which saved
 screens come back (`SavedNavTest`), and Search's keyboard: its layout, what
 each key types and where the D-pad goes from each key (`SearchKeysTest`).
 
@@ -283,16 +272,6 @@ afterwards:
 cd mobile && npx eas-cli@latest workflow:run .eas/workflows/tv-walk-rerun.yml \
   -F build_id=<tv-native-release build> -F flow=native-release [-F device=tv_720p]
 ```
-
-`mobile/.maestro/tv/mkv.yaml` (flow=mkv, a tv-native-e2e build, as a
-temporary test user: the commands are at the top of the flow) plays MKV files as they are: Rain Man (a 23 GB file with
-its index at the end, FLAC, an E-AC-3 track and SubRip subtitles) starts as
-the file (the info screen says Direct), seeks an hour in by a chapter and
-plays on, shows the file's own subtitle, goes to HLS for the E-AC-3 track
-(the emulator can't play it) and back to the file for FLAC, and offers
-Resume at the right second on the title page; Hail, Caesar! shows the
-subtitle file beside it over the file played as it is. The log's `mn-play`
-lines name each stream's mode and file type.
 
 `mobile/.maestro/tv/crash.yaml` (flow=crash, a tv-native-e2e build) crashes
 the app on purpose and opens it again, which sends the report; the event

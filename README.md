@@ -4,7 +4,7 @@
 
 <p align="center">
 A self-hosted film and TV tracker that plays your own films and shows.<br>
-History, ratings, lists, requests and what to watch next, on the web, iPhone, Android, Android TV, Kodi and Jellyfin.
+History, ratings, lists, requests and what to watch next, on the web, iPhone, Android, Android TV, Apple TV, Kodi and Jellyfin.
 </p>
 
 <p align="center">
@@ -51,9 +51,10 @@ To upgrade: `docker compose pull && docker compose up -d`.
 - Subtitles from OpenSubtitles, SubDL, SubSource, Jimaku, Podnapisi and Addic7ed (through Gestdown), searched from the player. The one made for your file comes first, and a picked one stays as a track for everyone. These sites hold subtitles their users uploaded, and each has its own terms.
 - Jellyfin, and Infuse or Kodi connected to it, stay in step both ways: their plays and resume points come into Movie Night, and what you watch in Movie Night reaches Jellyfin.
 - Requests straight to Radarr and Sonarr (a film, a whole show, a season or single episodes), followed from requested to downloading to available.
-- A website you can install as an app, a native iPhone app, an Android app, a native Android TV app, a Kodi add-on and a Jellyfin plugin, all talking to your server.
+- A website you can install as an app, a native iPhone app, an Android app, a native Android TV app, a native Apple TV app, a Kodi add-on and a Jellyfin plugin, all talking to your server.
 - The iPhone app: its own player with picture in picture and AirPlay, Up next at the end of an episode, requests down to single episodes, and notifications sent by your server straight to Apple (a request ready, a new episode, a kid asking for a title, a TV asking to sign in), each switched off per profile.
 - The Android TV app: its own on-screen search keyboard (the D-pad moves between keys and results), Back returning where you were and the player resuming, Up next at the end of an episode, favourites and lists, requests, profiles, and subtitle search.
+- The Apple TV app: tvOS's own player with the app's subtitle menu (tracks, subtitles found online, the delay, Download subtitles), chapters and Up next; Home, Movies, Shows, Search with tvOS's keyboard, My lists, requests and profiles; sign-in with a code and its QR code.
 - Sign-in with a username and password, any OIDC provider (Authentik, Keycloak, Pocket ID and others), or both. The phone apps offer the same, with password autofill on iPhone, and a TV signs in with a code. Sessions live on the server, so signing out ends them.
 - Each person's own time zone, reported by their browser or phone or picked in Profile. Their days, "this year", Home's rows and their digest emails follow it.
 - No ads, analytics or tracking. The data stays on your server, and everyone can download theirs.
@@ -98,7 +99,7 @@ Postgres holds everyone's data and the sign-in sessions. Meilisearch holds the s
 |---|---|
 | `server/` | The server: commands in `cmd/`, packages in `internal/`, SQL and migrations in `db/`. See [server/README.md](server/README.md) |
 | `web/` | The website: plain JavaScript, no build step |
-| `ios/` | The iPhone and iPad app (Swift, SwiftUI). See [ios/README.md](ios/README.md) |
+| `ios/` | The iPhone and iPad app and the Apple TV app (Swift, SwiftUI). See [ios/README.md](ios/README.md) |
 | `mobile/` | The Android phone app (Expo, React Native). See [mobile/README.md](mobile/README.md) |
 | `tv-android/` | The Android TV app (Kotlin, Compose for TV, Media3). See [tv-android/README.md](tv-android/README.md) |
 | `kodi/` | The Kodi add-on |
@@ -115,7 +116,7 @@ server/scripts/go.sh build ./...
 server/scripts/test.sh     # starts a throwaway Postgres and Valkey and runs every Go test
 ```
 
-The tests are behaviour tests over real HTTP against a real database. TMDB, Jellyfin, Radarr, Sonarr, Meilisearch, MDBList and the AI are fakes. The website is plain JavaScript in `web/static/`: edit and reload. For the Android app, run `cd mobile && npm install && npx expo start`. The iPhone app is built from `ios/` (XcodeGen, then Xcode) and the TV app from `tv-android/` (Gradle).
+The tests are behaviour tests over real HTTP against a real database. TMDB, Jellyfin, Radarr, Sonarr, Meilisearch, MDBList and the AI are fakes. The website is plain JavaScript in `web/static/`: edit and reload. For the Android app, run `cd mobile && npm install && npx expo start`. The iPhone and Apple TV apps are built from `ios/` (XcodeGen, then Xcode) and the TV app from `tv-android/` (Gradle).
 
 After an API change, regenerate the API description that the Android app's types come from:
 

@@ -85,7 +85,7 @@ type PlayInfo struct {
 // WatchCaps is what the browser can decode, as it measured it: the file
 // itself in a <video> element, and HLS through hls.js or Safari.
 type WatchCaps struct {
-	DirectContainers []string `json:"direct_containers" enum:"mp4,webm,mkv" maxItems:"4" doc:"containers the player plays as a file (mkv: the phone app's mpv and the Android TV app's Media3)"`
+	DirectContainers []string `json:"direct_containers" enum:"mp4,webm,mkv" maxItems:"4" doc:"containers the player plays as a file (mkv: the phone app's mpv)"`
 	DirectVideo      []string `json:"direct_video" enum:"h264,hevc,av1,vp9,vp8" maxItems:"8"`
 	DirectAudio      []string `json:"direct_audio" enum:"aac,mp3,opus,flac,ac3,eac3,vorbis,alac,dts,truehd" maxItems:"12"`
 	HLSVideo         []string `json:"hls_video" enum:"h264,hevc,av1,vp9,vp8" maxItems:"8"`

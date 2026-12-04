@@ -57,8 +57,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.ConnectionPool
-import okhttp3.Protocol
 import okhttp3.Request
 import kotlin.math.roundToLong
 
@@ -104,20 +102,16 @@ val SPEEDS = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
  * other, and the state the screen draws (Compose state).
  *
  * The stream is what POST /watch gives, the same path the website's and the
- * phone's players use: the media service's file as it is (MP4, WebM or MKV)
- * when this TV plays everything in it (Caps), or HLS. HLS from the media
- * service is read on the file's own clock (FileClockHlsExtractorFactory),
- * so the position is the file's time wherever playback started. A file
- * that turns out not to seek (no index) is swapped for HLS from the same
- * second ([checkSeekable]).
+ * phone's players use: the media service's file as it is when this TV plays
+ * everything in it (Caps), or HLS. HLS from the media service is read on
+ * the file's own clock (FileClockHlsExtractorFactory), so the position is
+ * the file's time wherever playback started.
  *
  * Text subtitles are drawn by the player itself ([SubtitleTrack]): the file
  * is fetched and parsed once, and the lines on screen are chosen from the
  * player's position every [CUE_TICK_MS], with the delay. A picture subtitle
  * in an HLS stream is burnt in by the server (a fresh stream from the same
  * second), as is another audio track of an HLS stream (HLS carries one).
- * In a file played as it is, another audio track is picked here, unless
- * this TV can't play it ([playsHere]): then the server sends HLS with it.
  *
  * Subtitles found online (Download subtitles, as on the website): the
  * search, adding one (it shows at once, the film plays on), removing one,
@@ -151,24 +145,12 @@ class PlaySession(
     private val onNext: (season: Int, episode: Int, carry: Carry) -> Unit,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    /** What this TV plays (Caps); [withoutFiles] for the rest of a play
-     * whose file can't seek. */
-    private var caps = Caps.of(context)
+    private val caps = Caps.of(context)
     private val prefs = context.getSharedPreferences("player", Context.MODE_PRIVATE)
     private val base = "/api/v1/title/$media/$tmdbId"
     // The stream's own client: its links carry a ticket; the device token
     // goes only to the server's API (Api.linkHttp), never the media host.
     private val dataSource = OkHttpDataSource.Factory(api.linkHttp)
-    // A file played as it is gets a connection of its own, over HTTP/1.1.
-    // Media3 reads it as one long response and stops reading whenever its
-    // buffer is full; on a shared HTTP/2 connection the unread picture then
-    // fills the connection's flow-control window and every other request
-    // on it (a subtitle file, say) waits behind it, so subtitles never came
-    // during a direct MKV play. HLS reads each segment to its end, so it
-    // keeps the shared client.
-    private val fileSource = OkHttpDataSource.Factory(
-        api.linkHttp.newBuilder().protocols(listOf(Protocol.HTTP_1_1)).connectionPool(ConnectionPool()).build(),
-    )
 
     val player: ExoPlayer = ExoPlayer.Builder(context)
         // Media3's own decoders as a fallback where the TV has none.
@@ -251,11 +233,6 @@ class PlaySession(
     var priming by mutableStateOf(false); private set
     /** Where a paused load opens (for the log). */
     private var primeAt = 0L
-    /** Where the stream now playing was asked to start: a file that can't
-     * seek ignored it, and its HLS replacement starts there instead. */
-    private var loadAt = 0L
-    /** The stream now playing has been checked for seeking ([checkSeekable]). */
-    private var seekChecked = false
 
     private val listener = object : Player.Listener {
         // Opening paused: the first frame is on screen, at the second asked
@@ -275,10 +252,7 @@ class PlaySession(
         override fun onPlaybackStateChanged(state: Int) {
             if (priming) Log.i("mn-restore", "opening paused: state $state at ${player.currentPosition} ms")
             buffering = state == Player.STATE_BUFFERING
-            if (state == Player.STATE_READY) {
-                duration = player.duration.coerceAtLeast(0)
-                checkSeekable()
-            }
+            if (state == Player.STATE_READY) duration = player.duration.coerceAtLeast(0)
 
             if (state == Player.STATE_ENDED) {
                 ended = true
@@ -386,7 +360,7 @@ class PlaySession(
             if (w.source != "jellyfin") f.setExtractorFactory(FileClockHlsExtractorFactory(BuildConfig.E2E))
             f.createMediaSource(MediaItem.Builder().setUri(uri).setMimeType(MimeTypes.APPLICATION_M3U8).build())
         } else {
-            ProgressiveMediaSource.Factory(fileSource).createMediaSource(MediaItem.fromUri(uri))
+            ProgressiveMediaSource.Factory(dataSource).createMediaSource(MediaItem.fromUri(uri))
         }
     }
 
@@ -394,11 +368,6 @@ class PlaySession(
     private fun load(w: WatchOut, atMs: Long, play: Boolean = true) {
         reports.again()
         ended = false
-        loadAt = atMs
-        seekChecked = false
-        // How the stream comes (the walk's log shows an MKV played as the
-        // file); the address's last part only, never its ticket.
-        Log.i("mn-play", "${w.mode} ${w.url.substringBefore('?').substringAfterLast('/')} from $atMs ms")
         player.setMediaSource(source(w), atMs)
         player.prepare()
         priming = !play
@@ -423,25 +392,6 @@ class PlaySession(
             for (i in 0 until g.length) if (g.isTrackSelected(i)) return g.getTrackFormat(i)
         }
         return null
-    }
-
-    /**
-     * A file played as it is that can't seek: Media3 found no index (cues)
-     * in it, which a few MKV and WebM files lack. Seeking, resuming and
-     * coming back would all start from the beginning, so the play goes on
-     * as HLS (which seeks by the file's own clock) from the second it was
-     * asked to start at, and stays HLS until the player closes. Once per
-     * stream, on its first ready state, when Media3 has read the file's head.
-     */
-    private fun checkSeekable() {
-        val w = watch ?: return
-        if (seekChecked || w.mode == "hls") return
-        seekChecked = true
-        if (player.isCurrentMediaItemSeekable) return
-        Log.i("mn-play", "the file can't seek: HLS from ${loadAt} ms instead")
-        caps = caps.withoutFiles()
-        // Opening paused stays paused; the new stream primes itself again.
-        restart(audio = audio, burn = null, from = loadAt, play = if (priming) false else null)
     }
 
     /** The file itself (not HLS): its audio tracks in the file's order, as the server lists them. */
@@ -638,29 +588,17 @@ class PlaySession(
 
     // ------------------------------------------------------- the rest
 
-    /**
-     * Another audio track. In a file played as it is, the switch is made
-     * here when this TV plays the track ([playsHere]); otherwise, and always
-     * in HLS (which carries one track), the server sends a fresh stream with
-     * it from the same second, converting it if it must. Back on a track the
-     * TV plays, that stream may be the file itself again.
-     */
     fun chooseAudio(index: Int) {
         val w = watch ?: return
         if (index == audio) return
         audio = index
-        val track = w.audio.firstOrNull { it.index == index }
-        if (w.mode != "hls" && track != null && playsHere(track, caps)) applyAudio(player.currentTracks)
-        else restart(audio = index, burn = w.burntSubtitle)
+        if (w.mode == "hls") restart(audio = index, burn = w.burntSubtitle) else applyAudio(player.currentTracks)
     }
 
     fun chooseSpeed(x: Float) { speed = x; player.setPlaybackSpeed(x) }
 
     /** A fresh stream of the same play from the same second (another audio
-     * track or burnt-in subtitle for HLS, or after a failure). [audio] null
-     * keeps the track chosen when the new stream is HLS for sure (the old
-     * one was, or a picture subtitle is burnt in); a file played as it is
-     * again asks for none and its track is picked here ([applyAudio]). */
+     * track or burnt-in subtitle for HLS, or after a failure). */
     private fun restart(audio: Int?, burn: Int?, from: Long? = null, play: Boolean? = null) {
         val w = watch ?: return
         val at = from ?: player.currentPosition
@@ -670,7 +608,7 @@ class PlaySession(
         scope.launch {
             try {
                 val fresh = api.post<WatchOut, WatchIn>("$base/watch",
-                    WatchIn(caps, season, episode, audio = audio ?: this@PlaySession.audio.takeIf { w.mode == "hls" || burn != null }, burnSubtitle = burn, replace = w.ticket))
+                    WatchIn(caps, season, episode, audio = if (w.mode == "hls") (audio ?: this@PlaySession.audio) else null, burnSubtitle = burn, replace = w.ticket))
                 watch = fresh
                 online = fresh.onlineSubtitles
                 load(fresh, at, play = playing)

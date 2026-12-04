@@ -3731,7 +3731,7 @@ export interface components {
              */
             audio_channels?: number;
             direct_audio: ("aac" | "mp3" | "opus" | "flac" | "ac3" | "eac3" | "vorbis" | "alac" | "dts" | "truehd")[];
-            /** @description containers the player plays as a file (mkv: the phone app's mpv and the Android TV app's Media3) */
+            /** @description containers the player plays as a file (mkv: the phone app's mpv) */
             direct_containers: ("mp4" | "webm" | "mkv")[];
             direct_video: ("h264" | "hevc" | "av1" | "vp9" | "vp8")[];
             hls_audio: ("aac" | "mp3" | "opus" | "flac" | "ac3" | "eac3" | "vorbis" | "alac" | "dts" | "truehd")[];

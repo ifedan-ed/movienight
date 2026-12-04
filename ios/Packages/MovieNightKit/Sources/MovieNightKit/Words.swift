@@ -141,6 +141,27 @@ public enum Words {
         label.replacingOccurrences(of: #" - (Default|SUBRIP|SRT|ASS|SSA|WEBVTT|PGSSUB)\b"#, with: "", options: [.regularExpression, .caseInsensitive])
     }
 
+    /// A request's state in a few words, as the Requests pages say it: its
+    /// own end first (declined, failed, a test), then where the title is.
+    public static func requestStatus(_ card: Card) -> String {
+        switch card.requestStatus {
+        case "declined": return "Declined"
+        case "failed": return "Failed"
+        case "dry_run": return "Test only (nothing sent)"
+        default: break
+        }
+        switch card.request {
+        case "available": return "Available"
+        case "partial": return "Partly here"
+        case "processing":
+            if let p = card.progress { return "Downloading \(p.percent)%" }
+            return "Downloading"
+        case "approval": return "Asked a grown-up"
+        case "pending": return "Requested · waiting for a release"
+        default: return card.inLibrary ? "In your library" : "Requested"
+        }
+    }
+
     /// "3 changes made on this phone weren't saved: ..."
     public static func lostChanges(_ n: Int) -> String {
         n == 1
@@ -249,5 +270,17 @@ public enum RequestButton: Equatable, Sendable {
     /// Whether the title page keeps asking for the request's state.
     public static func isWaiting(_ s: TitleState) -> Bool {
         ["pending", "processing", "partial", "approval"].contains(s.request ?? "") || (s.request == "available" && !s.inLibrary)
+    }
+}
+
+/// Where a title page's Resume starts: the last play's position, when it
+/// stopped part way (at least 30 s in, short of the last 5 %), and for a
+/// show only when it is the episode Play starts (the next one to watch).
+public enum ResumeRule {
+    public static func of(_ detail: TitleDetail, next: NextEpisode?) -> Resume? {
+        guard let r = detail.resume, r.positionS >= 30 else { return nil }
+        if let d = r.durationS, d > 0, Double(r.positionS) >= Double(d) * 0.95 { return nil }
+        if detail.media == .tv { return r.season == next?.season && r.episode == next?.episode ? r : nil }
+        return r
     }
 }

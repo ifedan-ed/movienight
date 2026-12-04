@@ -8,7 +8,7 @@ hide: [navigation, toc]
 # Movie Night
 
 A self-hosted movie and TV tracker that plays your own films and shows.
-Watch history, ratings, lists, requests and "what's next", on the web, iPhone, Android, Android TV, Kodi and Jellyfin.
+Watch history, ratings, lists, requests and "what's next", on the web, iPhone, Android, Android TV, Apple TV, Kodi and Jellyfin.
 
 [Self-host it](self-hosting.md){ .md-button .md-button--primary } [View on GitHub](https://github.com/ifedan-ed/movienight){ .md-button }
 </div>
@@ -58,7 +58,7 @@ Watch history, ratings, lists, requests and "what's next", on the web, iPhone, A
 
 -   Apps for every screen
 
-    A native iPhone app with notifications, an Android app, and a native Android TV app with its own search keyboard and Up next.
+    A native iPhone app with notifications, an Android app, a native Android TV app with its own search keyboard and Up next, and a native Apple TV app.
 
 -   Private
 

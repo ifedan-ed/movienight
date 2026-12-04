@@ -5,13 +5,6 @@ import Observation
 import UIKit
 import MovieNightKit
 
-/// A subtitle chosen in the player: one of the file's (by the server's
-/// index) or one found online (by its id).
-public enum SubChoice: Equatable, Sendable {
-    case track(Int)
-    case online(Int)
-}
-
 /// One play of a title or episode: the watch API on one side, AVPlayer on
 /// the other, and the state the screen draws.
 ///
@@ -158,7 +151,13 @@ public final class PlayerModel {
 
     private func configureAudioSession() {
         let s = AVAudioSession.sharedInstance()
+        #if os(tvOS)
+        // A TV plays to its own screen and speakers (or a receiver): no
+        // long-form route sharing as on a phone handing a film to AirPlay.
+        try? s.setCategory(.playback, mode: .moviePlayback)
+        #else
         try? s.setCategory(.playback, mode: .moviePlayback, policy: .longFormVideo)
+        #endif
         try? s.setActive(true)
     }
 
@@ -713,6 +712,19 @@ public final class PlayerModel {
     public var posterURL: URL? { api.image(info?.poster, size: "w342") }
 }
 
+#if os(tvOS)
+/// On an Apple TV the system's player keeps the remote's commands, Control
+/// Center and Now Playing itself (from the item's metadata), so the
+/// lock-screen controls below have nothing to do there, and are not made:
+/// on tvOS's simulator making them crashed the player as it opened
+/// (EXC_BAD_ACCESS in their init, 2026-12-04).
+@MainActor
+final class RemoteControls {
+    func attach(_ p: PlayerModel) {}
+    func update(_ p: PlayerModel) {}
+    func detach() {}
+}
+#else
 /// The lock screen, Control Center and headphones: what is playing, its
 /// picture and position, and play, pause, ±10 s and dragging the position.
 @MainActor
@@ -771,3 +783,4 @@ final class RemoteControls {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
 }
+#endif

@@ -1,0 +1,318 @@
+import XCTest
+
+/// The Apple TV app walked with the remote on an Apple TV simulator,
+/// against a real Movie Night server, as the walkthrough's household (a
+/// temporary account with the profiles "Grown-up", PIN 1234, and "Kid":
+/// mobile/scripts/ios-family.sh with FAMILY_USER). Every screen gets a
+/// screenshot (tv-NN-name); the checks are the ones a person makes by
+/// looking: the code signs the TV in, the PIN lets the profile in, the
+/// film plays and moves, the remote's right arrow jumps ahead, a subtitle
+/// found online shows and moves with the delay, and an episode's credits
+/// bring Up next, which runs into the next season's first episode.
+///
+/// Run by the Apple apps workflow on GitHub (apple.yml, the job tv-walk);
+/// the tests run in their names' order, each from a fresh launch.
+final class Walkthrough: XCTestCase {
+    private var app: XCUIApplication!
+    private var walk: WalkServer!
+
+    /// The film of the player's checks: The Martian, from the library (an
+    /// MKV with DTS: HLS, the picture copied and the sound converted).
+    private let film = "The Martian"
+    /// The show of the Up next check: its season 1 ends with episode 8 and
+    /// season 2 is in the library too.
+    private let show = (id: 11204, name: "The Sketch Show", lastOfSeason: 8)
+
+    override func setUpWithError() throws {
+        continueAfterFailure = true
+        walk = try WalkServer.fromEnvironment()
+        app = XCUIApplication()
+        app.launchEnvironment["MN_E2E_SERVER"] = walk.server
+    }
+
+    // ------------------------------------------------------------ signing in
+
+    /// A new TV: the address, the code (entered here as a phone enters
+    /// it), "Who's watching?", the PIN pad, Home.
+    func test1SignInWithACode() throws {
+        app.launchEnvironment["MN_E2E_RESET"] = "1"
+        app.launch()
+        XCTAssertTrue(app.buttons["address-next"].waitForExistence(timeout: 30))
+        shot("tv-01-address")
+        choose(app, app.buttons["address-next"])
+        let code = app.staticTexts["tv-code"]
+        XCTAssertTrue(code.waitForExistence(timeout: 30), "no sign-in code")
+        shot("tv-02-code")
+        try walk.call("POST", "/api/v1/me/devices/pair", ["code": code.label])
+        XCTAssertTrue(app.buttons["profile-Grown-up"].waitForExistence(timeout: 30), "the TV didn't sign in")
+        shot("tv-03-who")
+        choose(app, app.buttons["profile-Grown-up"])
+        XCTAssertTrue(app.buttons["pin-1"].waitForExistence(timeout: 10))
+        shot("tv-04-pin")
+        // A wrong PIN first: it says so and empties the pad.
+        for d in ["9", "9", "9", "9"] { choose(app, app.buttons["pin-\(d)"]) }
+        until(10, "the wrong PIN refused") { app.staticTexts["pin-message"].label != "Enter PIN" }
+        shot("tv-05-pin-wrong", wait: 0.5)
+        for d in ["1", "2", "3", "4"] { choose(app, app.buttons["pin-\(d)"]) }
+        XCTAssertTrue(app.staticTexts["spotlight"].waitForExistence(timeout: 30) || app.tabBars.firstMatch.waitForExistence(timeout: 5), "Home didn't open")
+        shot("tv-06-home", wait: 4)
+    }
+
+    // ------------------------------------------------------------ the pages
+
+    func test2Pages() throws {
+        enter()
+        // Down into the rows: the spotlight follows the focus.
+        remote.press(.down)
+        remote.press(.down)
+        shot("tv-07-home-rows", wait: 3)
+        remote.press(.right)
+        remote.press(.right)
+        shot("tv-08-home-spotlight", wait: 2)
+
+        tab("Movies")
+        shot("tv-09-movies", wait: 4)
+        tab("Shows")
+        shot("tv-10-shows", wait: 4)
+
+        tab("My Lists")
+        shot("tv-11-lists", wait: 4)
+
+        tab("Grown-up")
+        XCTAssertTrue(app.staticTexts["profile-name"].waitForExistence(timeout: 20))
+        shot("tv-12-profile", wait: 3)
+
+        // A title from Search, its page, the Watchlist button, a person.
+        search(film)
+        shot("tv-13-search", wait: 3)
+        openFirst(film)
+        XCTAssertTrue(app.staticTexts["title-name"].waitForExistence(timeout: 30))
+        shot("tv-14-title", wait: 3)
+        let watchlist = app.buttons["title-watchlist"]
+        let before = watchlist.value as? String
+        choose(app, watchlist)
+        until(10, "Watchlist changed") { (watchlist.value as? String) != before }
+        shot("tv-15-watchlist", wait: 1)
+        choose(app, watchlist) // back as it was
+        let person = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'person-'")).firstMatch
+        if person.waitForExistence(timeout: 10) {
+            choose(app, person)
+            XCTAssertTrue(app.staticTexts["person-name"].waitForExistence(timeout: 30))
+            shot("tv-16-person", wait: 3)
+            remote.press(.menu)
+        }
+
+        // A show's season page.
+        search(show.name)
+        openFirst(show.name)
+        XCTAssertTrue(app.staticTexts["title-name"].waitForExistence(timeout: 30))
+        shot("tv-17-show", wait: 3)
+        choose(app, app.buttons["season-1"])
+        XCTAssertTrue(app.staticTexts["season-name"].waitForExistence(timeout: 30))
+        shot("tv-18-season", wait: 3)
+    }
+
+    // ------------------------------------------------------------ the player
+
+    func test3Player() throws {
+        enter()
+        search(film)
+        openFirst(film)
+        // Start Over, so the subtitle check lands on the film's dialogue.
+        let over = app.buttons["title-start-over"]
+        let play = over.waitForExistence(timeout: 15) ? over : app.buttons["title-play"]
+        choose(app, play)
+        let exact = app.staticTexts["player-exact"]
+        XCTAssertTrue(exact.waitForExistence(timeout: 60), "the player didn't open")
+        // It plays: the position moves.
+        until(60, "the film started") { seconds(exact) > 2 }
+        let a = seconds(exact)
+        Thread.sleep(forTimeInterval: 5)
+        XCTAssertGreaterThan(seconds(exact), a + 3, "the position didn't move")
+        shot("tv-20-playing", wait: 0)
+
+        // Right on the remote: 10 seconds ahead.
+        let b = seconds(exact)
+        remote.press(.right)
+        Thread.sleep(forTimeInterval: 2)
+        let jumped = seconds(exact) - b
+        XCTAssertTrue((9...16).contains(jumped), "right arrow moved \(jumped) s, not about 10 + 2")
+        shot("tv-21-controls", wait: 0.5)
+
+        // Subtitles: the transport bar's own menu, then Download Subtitles.
+        openMenu("Subtitles")
+        shot("tv-22-subtitles-menu", wait: 1)
+        let download = app.buttons["Download Subtitles"]
+        if download.waitForExistence(timeout: 5) {
+            choose(app, download)
+            let result = app.buttons["sub-result"].firstMatch
+            XCTAssertTrue(result.waitForExistence(timeout: 60), "no subtitles found")
+            shot("tv-23-subtitle-results", wait: 1)
+            choose(app, result)
+            until(30, "the sheet closed") { !app.buttons["sub-result"].firstMatch.exists }
+            keepPlaying(exact)
+            until(90, "a subtitle line on screen") { !app.staticTexts["player-cue-text"].label.isEmpty }
+            shot("tv-24-subtitle-shown", wait: 0)
+
+            // The delay: three presses of Later.
+            openMenu("Subtitles")
+            choose(app, app.buttons["Delay"])
+            XCTAssertTrue(app.buttons["delay-later"].waitForExistence(timeout: 10))
+            for _ in 0..<3 { choose(app, app.buttons["delay-later"]) }
+            until(5, "the delay is +0.3 s") { app.staticTexts["player-delay"].label == "0.3" }
+            shot("tv-25-delay", wait: 0.5)
+            choose(app, app.buttons["delay-done"])
+            keepPlaying(exact)
+
+            // Removed again, for everyone: the household's titles as they were.
+            openMenu("Subtitles")
+            choose(app, app.buttons["Download Subtitles"])
+            let remove = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Remove'")).firstMatch
+            if remove.waitForExistence(timeout: 30) {
+                choose(app, remove)
+                Thread.sleep(forTimeInterval: 2)
+            }
+            remote.press(.menu)
+            shot("tv-26-subtitle-removed", wait: 2)
+        }
+
+        // The info panel (swipe down: the title, the plot, the chapters, Details).
+        remote.press(.menu)
+        Thread.sleep(forTimeInterval: 1)
+        remote.press(.down)
+        shot("tv-27-info", wait: 2)
+        remote.press(.menu)
+
+        // Menu leaves the player: the title's page again.
+        Thread.sleep(forTimeInterval: 1)
+        for _ in 0..<3 where !app.staticTexts["title-name"].exists {
+            remote.press(.menu)
+            Thread.sleep(forTimeInterval: 1.5)
+        }
+        XCTAssertTrue(app.staticTexts["title-name"].waitForExistence(timeout: 10), "Menu didn't leave the player")
+        shot("tv-28-back-to-title", wait: 2)
+    }
+
+    // ------------------------------------------------------------ up next
+
+    /// The last episode of season 1, from 80 s before its end (its resume
+    /// point is set first, as another player would leave it): the Up next
+    /// card at the credits counts down, and season 2's first episode starts.
+    func test4UpNext() throws {
+        try setResume(show.id, season: 1, episode: show.lastOfSeason, secondsBeforeEnd: 80)
+        enter()
+        search(show.name)
+        openFirst(show.name)
+        choose(app, app.buttons["season-1"])
+        XCTAssertTrue(app.staticTexts["season-name"].waitForExistence(timeout: 30))
+        choose(app, app.buttons["episode-\(show.lastOfSeason)"])
+        let card = app.staticTexts["upnext-countdown"]
+        XCTAssertTrue(app.staticTexts["player-exact"].waitForExistence(timeout: 60), "the player didn't open")
+        until(120, "the Up next card") { !card.label.isEmpty }
+        shot("tv-30-up-next", wait: 1)
+        XCTAssertTrue(app.buttons["Play Next Episode"].exists, "no Play Next Episode button")
+        until(60, "season 2's first episode playing") { app.staticTexts["player-episode"].label == "S2E1" }
+        shot("tv-31-next-episode", wait: 4)
+        remote.press(.menu)
+        remote.press(.menu)
+    }
+
+    // ------------------------------------------------------------ steps
+
+    /// A fresh launch, signed in already: "Who's watching?" and the
+    /// grown-up's PIN.
+    private func enter() {
+        app.launch()
+        let grownUp = app.buttons["profile-Grown-up"]
+        if grownUp.waitForExistence(timeout: 30) {
+            choose(app, grownUp)
+            if app.buttons["pin-1"].waitForExistence(timeout: 10) {
+                for d in ["1", "2", "3", "4"] { choose(app, app.buttons["pin-\(d)"]) }
+            }
+        }
+        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), "Home didn't open")
+        Thread.sleep(forTimeInterval: 2)
+    }
+
+    /// The tab bar's tab named `name`: Menu brings the focus up to the
+    /// tab bar from any page, then left or right to it.
+    private func tab(_ name: String) {
+        let button = app.tabBars.buttons[name]
+        // Menu on a page goes back a page, then up to the tab bar; once the
+        // bar has the focus another Menu would leave the app, so it stops.
+        for _ in 0..<5 {
+            if app.tabBars.buttons.matching(NSPredicate(format: "hasFocus == true")).count > 0 { break }
+            remote.press(.menu)
+            Thread.sleep(forTimeInterval: 0.8)
+        }
+        focus(app, button)
+        Thread.sleep(forTimeInterval: 1.5)
+    }
+
+    /// Search's keyboard with `words` typed.
+    private func search(_ words: String) {
+        tab("Search")
+        // Down from the tab bar into the search keyboard.
+        remote.press(.down)
+        Thread.sleep(forTimeInterval: 1)
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "no search field")
+        // Clear what an earlier search left (backspaces), then type.
+        if let old = field.value as? String, !old.isEmpty, old != field.placeholderValue {
+            field.typeText(String(repeating: "\u{8}", count: old.count))
+        }
+        field.typeText(words)
+        Thread.sleep(forTimeInterval: 3)
+    }
+
+    /// The first poster in the results named `title`, opened.
+    private func openFirst(_ title: String) {
+        let poster = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier BEGINSWITH 'poster-'", title)).firstMatch
+        XCTAssertTrue(poster.waitForExistence(timeout: 30), "\(title) isn't in the results")
+        choose(app, poster)
+    }
+
+    /// One of the player's own menus in the transport bar (Subtitles,
+    /// Speed...): OK shows the bar, down reaches its buttons.
+    private func openMenu(_ name: String) {
+        let button = app.buttons[name]
+        if !button.exists {
+            // OK shows the transport bar (and pauses); its buttons are below the bar.
+            remote.press(.select)
+            Thread.sleep(forTimeInterval: 1)
+        }
+        XCTAssertTrue(button.waitForExistence(timeout: 10), "no \(name) menu in the transport bar")
+        choose(app, button)
+        Thread.sleep(forTimeInterval: 1)
+    }
+
+    /// Play/Pause when the position stands still (a menu opened with OK paused it).
+    private func keepPlaying(_ exact: XCUIElement) {
+        let a = seconds(exact)
+        Thread.sleep(forTimeInterval: 1.5)
+        if abs(seconds(exact) - a) < 0.5 { remote.press(.playPause) }
+    }
+
+    /// The test build's exact position, in seconds.
+    private func seconds(_ exact: XCUIElement) -> Double { Double(exact.label) ?? 0 }
+
+    /// Leaves a resume point `secondsBeforeEnd` before an episode's end, as
+    /// a player paused there would: a watch is started for it and reported
+    /// paused at that second.
+    private func setResume(_ show: Int, season: Int, episode: Int, secondsBeforeEnd: Double) throws {
+        let caps: [String: Any] = ["direct_containers": ["mp4"], "direct_video": ["h264"], "direct_audio": ["aac"],
+                                   "hls_video": ["h264"], "hls_audio": ["aac"], "audio_channels": 2]
+        let w = try walk.call("POST", "/api/v1/title/tv/\(show)/watch", ["caps": caps, "season": season, "episode": episode])
+        guard let ticket = w["ticket"] as? String, let duration = w["duration_s"] as? Double, duration > secondsBeforeEnd else {
+            XCTFail("no watch ticket for the episode"); return
+        }
+        // Paused, not stopped: a stop this near the end records the episode
+        // as watched (the server's end rule, 90 %) and drops the resume
+        // point. Short of the last 5 %, where a title page's Resume ends.
+        let at = min(duration - secondsBeforeEnd, duration * 0.94)
+        for event in ["start", "pause"] {
+            try walk.call("POST", "/api/v1/watch/report", ["ticket": ticket, "event": event, "position_s": event == "start" ? 0 : at,
+                                                          "duration_s": duration, "paused": event == "pause", "transcoded": w["mode"] as? String == "hls"])
+        }
+    }
+}
