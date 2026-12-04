@@ -23,7 +23,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = tvVersionCode
-        versionName = "2.1.5"
+        versionName = "2.2.0"
         // Test builds (-Pe2e=true) take movienight://e2e-signin, which the
         // emulator walkthroughs sign in with; release builds never do.
         buildConfigField("boolean", "E2E", ((findProperty("e2e") as String?) == "true").toString())

@@ -22,9 +22,10 @@ type Caps struct {
 }
 
 // The vocabulary of Caps. MKV, DTS and TrueHD are for players that are not
-// browsers: the phone app's mpv plays an MKV file as it is (and seeks in it
-// exactly, by the file's own index), and a TV passes DTS to a receiver. A
-// browser never lists them (web/static/js/player/caps.js).
+// browsers: the phone app's mpv and the Android TV app's Media3 play an MKV
+// file as it is (and seek in it exactly, by the file's own index), and a TV
+// passes DTS to a receiver. A browser never lists them
+// (web/static/js/player/caps.js).
 var (
 	Containers  = []string{"mp4", "webm", "mkv"}
 	VideoCodecs = []string{"h264", "hevc", "av1", "vp9", "vp8"}

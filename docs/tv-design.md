@@ -52,12 +52,41 @@ resumes, also after Android ends the app), Up next at the end of an
 episode, favourites and lists, and requests for a film, a whole season or
 single episodes.
 
+2.2.0 (built, not yet released) plays MKV files as they are, as the
+phone's mpv does and as Jellyfin's TV app does. Media3 reads Matroska
+itself, so a play or a seek starts at once: no ffmpeg run on the media
+service, no first segment to wait for. Until then every MKV, which is
+most of the library, was copied into HLS. MKV had been kept on HLS because
+Media3 was thought to seek badly in files whose index (cues) is at the
+end. That is where mkvmerge and ffmpeg put it, but they point to it from
+the file's head, and Media3 reads it from there: the walk seeks an hour
+into Rain Man, a 23 GB file with its index at the end, and lands on the
+second. The server still sends HLS when the TV can't take something in the
+file: a default sound it can't decode or pass through (DTS or TrueHD
+without a receiver, converted to AAC), another audio track it can't play
+(asked for in the player), or a picture subtitle to burn in. A file with
+no index at all can't seek, so the player swaps it for HLS from the same
+second. Text subtitles, from the file or beside it, are drawn by the app
+as before. Each Media3 read of a file has its own HTTP/1.1 connection: on
+the media host's shared HTTP/2 connection the paused read of the film held
+up the subtitle file behind it, and no line ever showed.
+
+Walked on the Android TV emulator by `mobile/.maestro/tv/mkv.yaml`
+(2026-12-04, a temporary test user):
+
+| | |
+|---|---|
+| ![Seek](tv/mkv-03-after-seek.jpg) | ![Subtitle](tv/mkv-04-file-subtitle.jpg) |
+| Rain Man played as the file, an hour in by a chapter | The file's own SubRip track over the file |
+| ![HLS](tv/mkv-05-eac3-hls.jpg) | ![Beside](tv/mkv-10-external-info.jpg) |
+| The E-AC-3 track the emulator can't play: HLS, converted to AAC | Hail, Caesar!: the subtitle file beside it, the stream Direct |
+
 ### Google Play and the package name
 
 the owner chose (2026-11-28): the native app replaces the TV app under the same
 package, `com.example.movienight`, and `/tv` points at it. How it is set up
 is in [tv-android/README.md](https://github.com/ifedan-ed/movienight/blob/main/tv-android/README.md#google-play). 2.1.5 is
-the APK at `/tv` and is in Google Play review on the Android TV track. The
+the APK at `/tv` and on Google Play's Android TV track; 2.2.0 is next. The
 options as they were weighed:
 
 The Play listing `com.example.movienight` has a TV form factor with the

@@ -317,7 +317,7 @@ background and return, audio focus, and the D-pad on a TV.
 
 TVs have the native Android TV app in [`../tv-android`](../tv-android)
 (Jetpack Compose for TV and Media3; [docs/tv-design.md](../docs/tv-design.md)),
-released as 2.1.5: the APK at `/tv` and Google Play's Android TV track. It
+released as 2.1.5 (2.2.0 next): the APK at `/tv` and Google Play's Android TV track. It
 installs over this app's TV build, which is no longer released. What
 follows describes that build, whose code is still here.
 

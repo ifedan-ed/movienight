@@ -7,17 +7,28 @@ import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.audio.AudioCapabilities
 import com.example.movienight.tv.api.WatchCaps
+import com.example.movienight.tv.api.WatchTrack
 
 /**
  * What this TV plays without the server converting anything, in the
  * server's vocabulary (POST /watch `caps`). The server then sends the file
- * as it is when everything in it is listed, copies the streams into HLS
- * when only the container is the problem (MKV), and converts only what
- * isn't listed: a TV that decodes HEVC gets HEVC, and one connected to an
- * AV receiver gets AC-3 and E-AC-3 untouched (passthrough). MKV stays
- * HLS on purpose: Media3 seeks badly in MKV files whose index (cues) is
- * at the end, and HLS on the file's own clock (HlsTimeline.kt) seeks
- * exactly.
+ * as it is when its container, its picture and its default sound are all
+ * listed (server/internal/media/plan, Decide), copies the streams into HLS
+ * when only something else is the problem, and converts only what isn't
+ * listed: a TV that decodes HEVC gets HEVC, and one connected to an AV
+ * receiver gets AC-3, E-AC-3, DTS and TrueHD untouched (passthrough).
+ *
+ * MKV is played as the file, as the phone app's mpv plays it: Media3 has
+ * its own Matroska reader, so a play starts at once, with no ffmpeg run on
+ * the media service and no first segment to wait for. Media3 reads an
+ * MKV's index (cues) from the end of the file when the file's head points
+ * to it, which every muxer in use writes, so seeks land where asked. A
+ * file without an index can't seek at all: PlaySession sees that and asks
+ * the server for HLS instead ([withoutFiles]).
+ *
+ * What still goes through the server: a picture subtitle (burnt in), a
+ * default sound this TV can't decode or pass through (converted to AAC in
+ * HLS), and another audio track this TV can't play ([playsHere]).
  *
  * Read from the TV itself: its decoders (MediaCodecList) and what its audio
  * output takes as a bitstream (Media3's AudioCapabilities). Nothing is
@@ -44,11 +55,10 @@ object Caps {
         "eac3" to "audio/eac3",
     )
     // Formats an AV receiver can take as they are, when the TV passes them
-    // through. The server takes "dts" and "truehd" in caps since it plays
-    // MKV files as they are for the phone; for this TV they only matter for
-    // a file it plays as it is: MP4 and WebM hold neither, and HLS segments
-    // (fMP4) carry neither, so the server converts them for the TV today.
-    // DTS-HD has no name of its own in the server's vocabulary ("dts").
+    // through. They matter for an MKV played as the file (MP4, WebM and
+    // HLS segments hold neither DTS nor TrueHD, so for those the server
+    // converts them). DTS-HD has no name of its own in the server's
+    // vocabulary ("dts"); Media3 reads it from an MKV as DTS.
     private val PASSTHROUGH = listOf(
         "ac3" to C.ENCODING_AC3,
         "eac3" to C.ENCODING_E_AC3,
@@ -61,21 +71,49 @@ object Caps {
             .filter { !it.isEncoder }
             .flatMap { it.supportedTypes.map(String::lowercase) }
             .toSet()
-        val video = VIDEO.filter { it.second in decoders }.map { it.first }
         val audioOut = AudioCapabilities.getCapabilities(context)
         val passthrough = PASSTHROUGH.filter { audioOut.supportsEncoding(it.second) }.map { it.first }
+        return from(decoders, passthrough, audioOut.maxChannelCount)
+    }
+
+    /**
+     * The caps from what was found: [decoders] (MIME types of the TV's
+     * decoders), [passthrough] (server codec names the audio output takes
+     * as a bitstream) and the output's channel count. Apart from [of] so
+     * the rule is tested without a TV.
+     */
+    fun from(decoders: Set<String>, passthrough: List<String>, maxChannels: Int): WatchCaps {
+        val video = VIDEO.filter { it.second in decoders }.map { it.first }.ifEmpty { listOf("h264") }
         // AAC is always there (every Android TV decodes it); the rest as found.
         val audio = (listOf("aac") + AUDIO.filter { it.second in decoders }.map { it.first } + passthrough).distinct()
         return WatchCaps(
-            // The server's vocabulary has only these two as containers; an
-            // MKV is copied into HLS (cheap, no conversion).
-            directContainers = listOf("mp4", "webm"),
-            directVideo = video.ifEmpty { listOf("h264") },
+            directContainers = CONTAINERS,
+            directVideo = video,
             directAudio = audio,
-            hlsVideo = video.ifEmpty { listOf("h264") },
+            hlsVideo = video,
             hlsAudio = audio,
             // Surround only when it can reach a receiver as it is, or the TV mixes it down itself.
-            audioChannels = if (passthrough.isNotEmpty()) 8 else audioOut.maxChannelCount.coerceAtLeast(2),
+            audioChannels = if (passthrough.isNotEmpty()) 8 else maxChannels.coerceAtLeast(2),
         )
     }
+
+    /** Every container of the server's vocabulary: Media3 reads all three as files. */
+    val CONTAINERS = listOf("mp4", "webm", "mkv")
 }
+
+/**
+ * The same caps with no container played as a file: the server sends HLS
+ * whatever the file is. For the rest of a play whose file can't seek (an
+ * MKV or WebM written without an index), where HLS on the file's own clock
+ * seeks exactly (HlsTimeline.kt).
+ */
+fun WatchCaps.withoutFiles(): WatchCaps = copy(directContainers = emptyList())
+
+/**
+ * Whether one of a file's audio tracks plays on this TV as it is, so that
+ * picking it in a file played as it is only switches tracks here. One that
+ * doesn't (DTS without a receiver that takes it, say) needs a stream from
+ * the server that carries it converted. A track whose codec the server
+ * didn't name is not assumed to play.
+ */
+fun playsHere(track: WatchTrack, caps: WatchCaps): Boolean = track.codec.isNotEmpty() && track.codec in caps.directAudio
