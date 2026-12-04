@@ -4,7 +4,8 @@ package jobs_test
 // promises against a real Postgres: a due run happens once however many
 // runners claim it, a missed run is caught up at start within its window or
 // when what it makes is missing, a failing or panicking job is recorded and
-// never takes the others down.
+// never takes the others down, and a failed run of a job with Retry is tried
+// again until it works, without moving its schedule.
 
 import (
 	"context"
@@ -15,6 +16,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"movienight/server/internal/jobs"
 	"movienight/server/internal/testbase"
@@ -172,7 +175,8 @@ func TestAMissedRunIsCaughtUpAtStartOnlyWithinItsWindowOrWhenMissing(t *testing.
 		{Name: "too-old", Schedule: jobs.Weekly(time.Weekday((int(time.Now().UTC().Weekday())+1)%7), 0, 0, utc), MaxLate: time.Hour,
 			Run: func(context.Context) error { old.Add(1); return nil }},
 		{Name: "missing", Schedule: jobs.Weekly(time.Weekday((int(time.Now().UTC().Weekday())+1)%7), 0, 0, utc),
-			Missing: func(context.Context) (bool, error) { return true, nil },
+			// Missing until made, as the IMDb load and the catalog are.
+			Missing: func(context.Context) (bool, error) { return missing.Load() == 0, nil },
 			Run:     func(context.Context) error { missing.Add(1); return nil }},
 		{Name: "not-missing", Schedule: jobs.Weekly(time.Weekday((int(time.Now().UTC().Weekday())+1)%7), 0, 0, utc),
 			Missing: func(context.Context) (bool, error) { return false, nil },
@@ -217,5 +221,201 @@ func TestJobsOfOneGroupNeverOverlap(t *testing.T) {
 	wg.Wait()
 	if most.Load() != 1 {
 		t.Fatalf("%d digest jobs ran at once", most.Load())
+	}
+}
+
+// fastRetry is a Retry ladder for tests: tries milliseconds apart, the
+// last wait repeated.
+var fastRetry = []time.Duration{10 * time.Millisecond, 20 * time.Millisecond}
+
+// weeklyNotToday is a weekly, catalog-like schedule that is never due while
+// a test runs: tomorrow at 03:00 UTC.
+func weeklyNotToday() jobs.Schedule {
+	return jobs.Weekly(time.Weekday((int(time.Now().UTC().Weekday())+1)%7), 3, 0, time.UTC)
+}
+
+// runRow is a job's latest job_runs row.
+type runRow struct {
+	due      time.Time
+	attempts int32
+	err      *string
+	finished *time.Time
+	retryAt  *time.Time
+}
+
+func latestRun(t *testing.T, pool *pgxpool.Pool, job string) runRow {
+	t.Helper()
+	var row runRow
+	if err := pool.QueryRow(context.Background(), `SELECT due_at, attempts, error, finished_at, retry_at FROM job_runs
+		WHERE job = $1 ORDER BY due_at DESC LIMIT 1`, job).Scan(&row.due, &row.attempts, &row.err, &row.finished, &row.retryAt); err != nil {
+		t.Fatal(err)
+	}
+	return row
+}
+
+// The bug this guards: a first start that could not reach TMDB built no
+// catalog, recorded the run as failed, and nothing tried again until
+// Sunday. Now the failed start-up run is tried again (same row, attempts
+// counted) until it works, and then left alone.
+func TestAFailedRunIsRetriedUntilItWorks(t *testing.T) {
+	pool, _ := testbase.Conns(t)
+	var tries, built atomic.Int32
+	j := jobs.Job{Name: "catalog", Schedule: weeklyNotToday(), Retry: fastRetry,
+		Missing: func(context.Context) (bool, error) { return built.Load() == 0, nil },
+		Run: func(context.Context) error {
+			if tries.Add(1) < 3 {
+				return errors.New("TMDB unreachable")
+			}
+			built.Add(1)
+			return nil
+		}}
+	runFor(t, jobs.NewRunner(pool, quiet), []jobs.Job{j}, 500*time.Millisecond)
+	if tries.Load() != 3 {
+		t.Fatalf("%d tries, want 2 failures then the one that works", tries.Load())
+	}
+	row := latestRun(t, pool, "catalog")
+	if row.attempts != 3 || row.err != nil || row.finished == nil || row.retryAt != nil {
+		t.Fatalf("recorded %+v", row)
+	}
+	var rows int
+	_ = pool.QueryRow(context.Background(), "SELECT count(*) FROM job_runs WHERE job = 'catalog'").Scan(&rows)
+	if rows != 1 {
+		t.Fatalf("%d rows: retries must re-take the due run's own row", rows)
+	}
+	// Done: a new start runs nothing (no early re-run of a success).
+	runFor(t, jobs.NewRunner(pool, quiet), []jobs.Job{j}, 200*time.Millisecond)
+	if tries.Load() != 3 {
+		t.Fatalf("a run that worked was run again: %d tries", tries.Load())
+	}
+}
+
+func TestASuccessIsNotRunAgainEarly(t *testing.T) {
+	pool, _ := testbase.Conns(t)
+	var runs atomic.Int32
+	j := jobs.Job{Name: "imdb", Schedule: weeklyNotToday(), Retry: fastRetry,
+		Missing: func(context.Context) (bool, error) { return runs.Load() == 0, nil },
+		Run:     func(context.Context) error { runs.Add(1); return nil }}
+	runFor(t, jobs.NewRunner(pool, quiet), []jobs.Job{j}, 300*time.Millisecond)
+	if runs.Load() != 1 {
+		t.Fatalf("ran %d times, want once", runs.Load())
+	}
+	if row := latestRun(t, pool, "imdb"); row.attempts != 1 || row.err != nil || row.retryAt != nil {
+		t.Fatalf("recorded %+v", row)
+	}
+}
+
+// Retries never move the schedule: the waits run from the failure, and when
+// the next one would come at or after the next scheduled run, that run is
+// the next try (retry_at says so) and no retry is queued.
+func TestRetriesLeaveTheWeeklyScheduleAsItIs(t *testing.T) {
+	pool, _ := testbase.Conns(t)
+	ny := must(t, "America/New_York")
+	sunday := jobs.Weekly(time.Sunday, 3, 0, ny)
+	var tries atomic.Int32
+	fail := func(context.Context) error { tries.Add(1); return errors.New("TMDB unreachable") }
+	before := time.Now()
+
+	// The real ladder: first retry a minute on, long before Sunday.
+	r := jobs.NewRunner(pool, quiet)
+	due := sunday.Prev(before)
+	r.RunOnce(context.Background(), jobs.Job{Name: "catalog", Schedule: sunday, Retry: jobs.Backoff, Run: fail}, due)
+	row := latestRun(t, pool, "catalog")
+	if row.retryAt == nil || row.retryAt.Sub(before) < time.Minute || row.retryAt.Sub(before) > time.Minute+5*time.Second {
+		t.Fatalf("first retry at %v, want a minute after %v", row.retryAt, before)
+	}
+	if !row.due.Equal(due) {
+		t.Fatalf("due %v, want the schedule's %v", row.due, due)
+	}
+
+	// A wait longer than the week: the Sunday run takes over, unmoved.
+	long := jobs.Job{Name: "long", Schedule: sunday, Retry: []time.Duration{8 * 24 * time.Hour},
+		Missing: func(context.Context) (bool, error) { return true, nil }, Run: fail}
+	runFor(t, jobs.NewRunner(pool, quiet), []jobs.Job{long}, 300*time.Millisecond)
+	row = latestRun(t, pool, "long")
+	next := sunday.Next(time.Now())
+	if tries.Load() != 2 || row.retryAt == nil || !row.retryAt.Equal(next) || row.attempts != 1 {
+		t.Fatalf("tries %d, recorded %+v; want one try and the next try at Sunday's %v", tries.Load(), row, next)
+	}
+	if l := next.In(ny); l.Weekday() != time.Sunday || l.Hour() != 3 || l.Minute() != 0 {
+		t.Fatalf("the schedule moved: next run %v", l)
+	}
+}
+
+// A worker that stopped while a failed run waited for its retry (a deploy,
+// a crash) tries it again at its next start, the attempts carried on, and
+// two runners starting at once retry it only once.
+func TestARestartRetriesAFailedRunOnce(t *testing.T) {
+	pool, _ := testbase.Conns(t)
+	var tries atomic.Int32
+	j := jobs.Job{Name: "catalog", Schedule: weeklyNotToday(), Retry: []time.Duration{time.Hour},
+		Missing: func(context.Context) (bool, error) { return true, nil },
+		Run: func(context.Context) error {
+			if tries.Add(1) == 1 {
+				return errors.New("TMDB unreachable")
+			}
+			time.Sleep(20 * time.Millisecond)
+			return nil
+		}}
+	// First start: fails, its retry an hour off; the worker stops.
+	runFor(t, jobs.NewRunner(pool, quiet), []jobs.Job{j}, 200*time.Millisecond)
+	if row := latestRun(t, pool, "catalog"); tries.Load() != 1 || row.err == nil || row.retryAt == nil {
+		t.Fatalf("tries %d, recorded %+v", tries.Load(), row)
+	}
+	// Next start, two runners at once: one retry, which works.
+	j.Missing = func(context.Context) (bool, error) { return false, nil }
+	var wg sync.WaitGroup
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() { defer wg.Done(); runFor(t, jobs.NewRunner(pool, quiet), []jobs.Job{j}, 300*time.Millisecond) }()
+	}
+	wg.Wait()
+	row := latestRun(t, pool, "catalog")
+	if tries.Load() != 2 || row.attempts != 2 || row.err != nil || row.retryAt != nil {
+		t.Fatalf("tries %d, recorded %+v", tries.Load(), row)
+	}
+}
+
+// A job without Retry keeps the old behaviour: one failure, recorded, and
+// nothing until its next due time.
+func TestAJobWithoutRetryIsNotRetried(t *testing.T) {
+	pool, _ := testbase.Conns(t)
+	var tries atomic.Int32
+	j := jobs.Job{Name: "titles", Schedule: weeklyNotToday(),
+		Missing: func(context.Context) (bool, error) { return tries.Load() == 0, nil },
+		Run:     func(context.Context) error { tries.Add(1); return errors.New("TMDB down") }}
+	runFor(t, jobs.NewRunner(pool, quiet), []jobs.Job{j}, 200*time.Millisecond)
+	runFor(t, jobs.NewRunner(pool, quiet), []jobs.Job{j}, 200*time.Millisecond)
+	if row := latestRun(t, pool, "titles"); tries.Load() != 1 || row.retryAt != nil {
+		t.Fatalf("tries %d, recorded %+v", tries.Load(), row)
+	}
+}
+
+// An install whose start-up build "worked" yet left nothing (a catalog
+// build that read no title, from before that counted as a failure) builds
+// it again at its next start; a run still under way is never doubled.
+func TestARunThatLeftNothingIsMadeAgainAtStart(t *testing.T) {
+	pool, _ := testbase.Conns(t)
+	s := weeklyNotToday()
+	prev := s.Prev(time.Now())
+	var runs atomic.Int32
+	j := jobs.Job{Name: "catalog", Schedule: s, Retry: fastRetry,
+		Missing: func(context.Context) (bool, error) { return runs.Load() == 0, nil },
+		Run:     func(context.Context) error { runs.Add(1); return nil }}
+	// Under way elsewhere: left alone.
+	if _, err := pool.Exec(context.Background(), `INSERT INTO job_runs (job, due_at, worker) VALUES ('catalog', $1, 'old')`, prev); err != nil {
+		t.Fatal(err)
+	}
+	runFor(t, jobs.NewRunner(pool, quiet), []jobs.Job{j}, 200*time.Millisecond)
+	if runs.Load() != 0 {
+		t.Fatal("a run under way was doubled")
+	}
+	// Finished clean, yet missing: made again, once.
+	if _, err := pool.Exec(context.Background(), `UPDATE job_runs SET finished_at = now() WHERE job = 'catalog'`); err != nil {
+		t.Fatal(err)
+	}
+	runFor(t, jobs.NewRunner(pool, quiet), []jobs.Job{j}, 200*time.Millisecond)
+	runFor(t, jobs.NewRunner(pool, quiet), []jobs.Job{j}, 200*time.Millisecond)
+	if runs.Load() != 1 {
+		t.Fatalf("made %d times, want once", runs.Load())
 	}
 }

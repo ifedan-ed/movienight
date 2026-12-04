@@ -281,7 +281,9 @@ func (s *Service) Notices(ctx context.Context, loc *time.Location) ([]string, er
 	var cat Value
 	if found, err := s.settings.App(ctx, CatalogKey, &cat); err != nil {
 		return nil, err
-	} else if found && cat.num("failed_pages") > 0 {
+	} else if found && cat.num("failed_pages") > 0 && cat.num("titles") > 0 {
+		// A partly read build. One that read nothing is a failed run,
+		// tried again by itself: the retries' notice below says so.
 		n := cat.num("failed_pages")
 		reads := "reads"
 		if n == 1 {
@@ -290,6 +292,13 @@ func (s *Service) Notices(ctx context.Context, loc *time.Location) ([]string, er
 		out = append(out, fmt.Sprintf("The search catalog's refresh at %s couldn't read everything from TMDB (%s %s failed; "+
 			"the log says which). New and changed titles were added; none was removed. It runs again on Sunday at 03:00.",
 			When(cat.str("at"), loc), thousands(n), reads))
+	}
+	retrying, err := s.settings.Queries().JobRunsRetrying(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range retrying {
+		out = append(out, RetryNotice(r.Job, *r.Error, r.FinishedAt, r.Attempts, *r.RetryAt, loc))
 	}
 	refused, err := s.mdblist().Refusal(ctx)
 	if err != nil {
@@ -301,6 +310,41 @@ func (s *Service) Notices(ctx context.Context, loc *time.Location) ([]string, er
 			"10 minutes by itself; this goes away once MDBList answers.", When(refused["at"], loc), refused["why"]))
 	}
 	return out, nil
+}
+
+// jobLabels name the worker jobs whose failures are retried (cmd/worker,
+// jobs.Job.Retry) the way an admin knows them; another job is named as is.
+var jobLabels = map[string]string{
+	"catalog": "The search catalog build (search finds nothing beyond the library until it works)",
+	"imdb":    "The IMDb ratings load",
+}
+
+// RetryNotice is the admins' sentence for a job whose latest run failed and
+// is tried again by itself: what failed, when, and the next try. finished
+// is nil while a try is under way. Its times are in loc.
+func RetryNotice(job, problem string, finished *time.Time, attempts int32, next time.Time, loc *time.Location) string {
+	label := jobLabels[job]
+	if label == "" {
+		label = fmt.Sprintf("The %q job", job)
+	}
+	// attempts counts a try under way too; only finished tries failed.
+	failed := attempts
+	if finished == nil {
+		failed--
+	}
+	times := "once"
+	if failed > 1 {
+		times = fmt.Sprintf("%d times", failed)
+	}
+	// The log has the whole error (a panic's stack among them).
+	if r := []rune(problem); len(r) > 300 {
+		problem = string(r[:300]) + "…"
+	}
+	if finished == nil {
+		return fmt.Sprintf("%s has failed %s (%s). It is being tried again now.", label, times, problem)
+	}
+	return fmt.Sprintf("%s has failed %s, last at %s (%s). Movie Night tries again by itself at %s; this goes away once it works.",
+		label, times, finished.In(loc).Format("Jan 2, 15:04"), problem, next.In(loc).Format("Jan 2, 15:04"))
 }
 
 // thousands writes 5000 as "5,000".

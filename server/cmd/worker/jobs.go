@@ -206,9 +206,12 @@ func common(cfg *config.Config, s *services, log *slog.Logger) []jobs.Job {
 	off := func(name, why string) { log.Info("job not scheduled", "job", name, "why", why) }
 
 	// Daily 02:30: IMDb's ratings. Run at start-up when none are loaded, or
-	// when the night's load was missed within the day.
+	// when the night's load was missed within the day. A failed load (IMDb
+	// not reachable yet at a first start) is tried again after 1, 5, 15 and
+	// 60 minutes, then hourly, until it works or the next night's load.
 	if cfg.ImdbRatingsEnabled {
 		list = append(list, jobs.Job{Name: "imdb", Schedule: jobs.Daily(2, 30, loc), MaxLate: 20 * time.Hour,
+			Retry:   jobs.Backoff,
 			Missing: func(ctx context.Context) (bool, error) { ok, err := s.imdb.Loaded(ctx); return !ok, err },
 			Run: func(ctx context.Context) error {
 				n, err := s.imdb.Refresh(ctx)
@@ -281,9 +284,15 @@ func common(cfg *config.Config, s *services, log *slog.Logger) []jobs.Job {
 			return err
 		}})
 
-	// Sunday 03:00: the search catalog. Built at start-up when it never was.
+	// Sunday 03:00: the search catalog. Built at start-up when it never was
+	// (or its last build read no title). A failed build, one that read
+	// nothing from TMDB among them (catalog.ErrNothingRead), is tried again
+	// after 1, 5, 15 and 60 minutes, then hourly, until it works: without
+	// it search finds nothing. A build that read most of TMDB is kept and
+	// not retried (status shows the admins its failed reads).
 	if cfg.CatalogEnabled {
 		list = append(list, jobs.Job{Name: "catalog", Schedule: jobs.Weekly(time.Sunday, 3, 0, loc), MaxLate: 12 * time.Hour,
+			Retry:   jobs.Backoff,
 			Missing: func(ctx context.Context) (bool, error) { ok, err := s.catalog.Built(ctx); return !ok, err },
 			Run: func(ctx context.Context) error {
 				sum, err := s.catalog.Sync(ctx)

@@ -15,7 +15,7 @@ const jobRunClaim = `-- name: JobRunClaim :one
 INSERT INTO job_runs (job, due_at, worker)
 VALUES ($1, $2, $3)
 ON CONFLICT (job, due_at) DO NOTHING
-RETURNING started_at
+RETURNING attempts
 `
 
 type JobRunClaimParams struct {
@@ -24,42 +24,54 @@ type JobRunClaimParams struct {
 	Worker string
 }
 
-// The worker's run records (migration 0018).
+// The worker's run records (migration 0018, retries 0037).
 // JobRunClaim takes one due run of a job. No row back: another worker (or an
 // earlier start of this one) already has it, and this one must not run it.
-func (q *Queries) JobRunClaim(ctx context.Context, arg JobRunClaimParams) (time.Time, error) {
+func (q *Queries) JobRunClaim(ctx context.Context, arg JobRunClaimParams) (int32, error) {
 	row := q.db.QueryRow(ctx, jobRunClaim, arg.Job, arg.DueAt, arg.Worker)
-	var started_at time.Time
-	err := row.Scan(&started_at)
-	return started_at, err
+	var attempts int32
+	err := row.Scan(&attempts)
+	return attempts, err
 }
 
 const jobRunFinish = `-- name: JobRunFinish :exec
-UPDATE job_runs SET finished_at = now(), error = $3 WHERE job = $1 AND due_at = $2
+UPDATE job_runs SET finished_at = now(), error = $3, retry_at = $4 WHERE job = $1 AND due_at = $2
 `
 
 type JobRunFinishParams struct {
-	Job   string
-	DueAt time.Time
-	Error *string
+	Job     string
+	DueAt   time.Time
+	Error   *string
+	RetryAt *time.Time
 }
 
 func (q *Queries) JobRunFinish(ctx context.Context, arg JobRunFinishParams) error {
-	_, err := q.db.Exec(ctx, jobRunFinish, arg.Job, arg.DueAt, arg.Error)
+	_, err := q.db.Exec(ctx, jobRunFinish,
+		arg.Job,
+		arg.DueAt,
+		arg.Error,
+		arg.RetryAt,
+	)
 	return err
 }
 
 const jobRunLatest = `-- name: JobRunLatest :one
-SELECT due_at FROM job_runs WHERE job = $1 ORDER BY due_at DESC LIMIT 1
+SELECT due_at, finished_at, error FROM job_runs WHERE job = $1 ORDER BY due_at DESC LIMIT 1
 `
 
-// JobRunLatest is the latest due time recorded for a job, finished or not;
+type JobRunLatestRow struct {
+	DueAt      time.Time
+	FinishedAt *time.Time
+	Error      *string
+}
+
+// JobRunLatest is the latest due run recorded for a job, finished or not;
 // no row when the job never ran under the Go worker.
-func (q *Queries) JobRunLatest(ctx context.Context, job string) (time.Time, error) {
+func (q *Queries) JobRunLatest(ctx context.Context, job string) (JobRunLatestRow, error) {
 	row := q.db.QueryRow(ctx, jobRunLatest, job)
-	var due_at time.Time
-	err := row.Scan(&due_at)
-	return due_at, err
+	var i JobRunLatestRow
+	err := row.Scan(&i.DueAt, &i.FinishedAt, &i.Error)
+	return i, err
 }
 
 const jobRunPrune = `-- name: JobRunPrune :execrows
@@ -72,4 +84,74 @@ func (q *Queries) JobRunPrune(ctx context.Context, startedAt time.Time) (int64, 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const jobRunRetry = `-- name: JobRunRetry :one
+UPDATE job_runs
+SET started_at = now(), finished_at = NULL, attempts = attempts + 1, worker = $3
+WHERE job = $1 AND due_at = $2 AND finished_at IS NOT NULL AND error IS NOT NULL
+RETURNING attempts
+`
+
+type JobRunRetryParams struct {
+	Job    string
+	DueAt  time.Time
+	Worker string
+}
+
+// JobRunRetry takes a due run that finished with an error again, for one
+// more try. Only a finished, failed run can be taken, so two workers never
+// retry it at once: no row back means another has it (or it worked). The
+// last error and retry_at stay until this try finishes, so the admins'
+// notice stays up while it runs.
+func (q *Queries) JobRunRetry(ctx context.Context, arg JobRunRetryParams) (int32, error) {
+	row := q.db.QueryRow(ctx, jobRunRetry, arg.Job, arg.DueAt, arg.Worker)
+	var attempts int32
+	err := row.Scan(&attempts)
+	return attempts, err
+}
+
+const jobRunsRetrying = `-- name: JobRunsRetrying :many
+SELECT job, finished_at, error, attempts, retry_at FROM (
+    SELECT DISTINCT ON (job) job, finished_at, error, attempts, retry_at
+    FROM job_runs ORDER BY job, due_at DESC
+) latest
+WHERE error IS NOT NULL AND retry_at IS NOT NULL
+ORDER BY job
+`
+
+type JobRunsRetryingRow struct {
+	Job        string
+	FinishedAt *time.Time
+	Error      *string
+	Attempts   int32
+	RetryAt    *time.Time
+}
+
+// JobRunsRetrying is each job whose latest run failed and is tried again by
+// itself: what the admins' notices list. DISTINCT ON walks the primary key.
+func (q *Queries) JobRunsRetrying(ctx context.Context) ([]JobRunsRetryingRow, error) {
+	rows, err := q.db.Query(ctx, jobRunsRetrying)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []JobRunsRetryingRow
+	for rows.Next() {
+		var i JobRunsRetryingRow
+		if err := rows.Scan(
+			&i.Job,
+			&i.FinishedAt,
+			&i.Error,
+			&i.Attempts,
+			&i.RetryAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

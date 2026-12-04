@@ -91,8 +91,10 @@ func New(cfg *config.Config, pool *pgxpool.Pool, cl *clients.Set, log *slog.Logg
 	return &Service{cfg: cfg, pool: pool, cl: cl, log: log, firstYear: FirstYear, maxPeople: MaxPeople}
 }
 
-// Built reports whether the catalog was ever built (a run's status is kept;
-// the worker builds it soon after its first start when not).
+// Built reports whether the catalog was ever built with titles in it (a
+// run's status is kept; the worker builds it soon after its start when
+// not). A run that read no title from TMDB (no network yet at a first
+// start) does not count: its status says 0 titles.
 func (s *Service) Built(ctx context.Context) (bool, error) {
 	raw, err := store.New(s.pool).GetAppSetting(ctx, status.CatalogKey)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -101,9 +103,14 @@ func (s *Service) Built(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	var v map[string]any
-	return json.Unmarshal([]byte(raw), &v) == nil, nil
+	var v Summary
+	return json.Unmarshal([]byte(raw), &v) == nil && v.Titles > 0, nil
 }
+
+// ErrNothingRead is a build that could read no title from TMDB at all (no
+// network, a refused key): the worker's catalog job takes it for a failure
+// and tries again, where a partly read build (some pages failed) is kept.
+var ErrNothingRead = errors.New("no title could be read from TMDB")
 
 // Sync brings the catalog index in step with TMDB: new and changed titles
 // are sent (Meilisearch embeds them in the background), titles that left
@@ -210,6 +217,11 @@ func (s *Service) Sync(ctx context.Context) (Summary, error) {
 	}
 	if err := q.SetAppSetting(ctx, store.SetAppSettingParams{Key: status.CatalogKey, Value: string(raw)}); err != nil {
 		return Summary{}, err
+	}
+	// Kept as the status (Built reads its 0 titles), then failed: a build
+	// that read nothing is tried again, not counted as done.
+	if sum.Titles == 0 && failed > 0 {
+		return sum, fmt.Errorf("search catalog: %w (%d reads failed; the log says why)", ErrNothingRead, failed)
 	}
 	return sum, nil
 }

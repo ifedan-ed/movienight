@@ -8,6 +8,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -400,11 +401,17 @@ func TestADayPast500PagesCountsAsFailedSoNothingIsRemoved(t *testing.T) {
 	}
 }
 
+// TMDB unreachable: nothing is removed, and the build is a failure (the
+// worker tries it again) that does not count as built.
 func TestTMDBDownRemovesNothing(t *testing.T) {
 	s, fm, _ := setup(t, env(t), &fakeTMDB{failAll: true}, 2024)
 	fm.docs["m1"] = map[string]any{"id": "m1", "h": "old"}
-	res, err := s.Sync(context.Background())
-	if err != nil || res.FailedPages == 0 || res.Removed != 0 || fm.docs["m1"] == nil {
+	ctx := context.Background()
+	res, err := s.Sync(ctx)
+	if !errors.Is(err, catalog.ErrNothingRead) || res.FailedPages == 0 || res.Removed != 0 || fm.docs["m1"] == nil {
 		t.Fatal(res, err)
+	}
+	if built, err := s.Built(ctx); built || err != nil {
+		t.Fatal("a build that read nothing counts as built:", built, err)
 	}
 }

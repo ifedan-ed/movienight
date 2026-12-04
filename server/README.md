@@ -124,7 +124,8 @@ alike:
 - `internal/settings` holds per-person and install settings as JSON values.
   `MergeApp` merges into a JSON record in one statement.
 - `internal/status` records what Movie Night did by itself: the library and
-  plays syncs, the catalog, MDBList refusing. Profile shows it to admins and
+  plays syncs, the catalog, MDBList refusing, a job being retried after a
+  failure. Profile shows it to admins and
   to the person.
 - `internal/subprefs` has each person's subtitle language and mode, for
   `/me/subtitles` and the subtitle a play starts with.
@@ -481,6 +482,12 @@ How several workers share the work:
 - Every run is claimed in `job_runs` under its job and due time before it
   starts, so no due run is made twice, even during a leader change. The
   table also records how each run ended.
+- A job with `Retry` (the catalog and the IMDb ratings: `jobs.Backoff`, 1,
+  5, 15, 60 minutes, then hourly) tries a failed run again by taking the
+  same `job_runs` row back (`JobRunRetry`, only a finished, failed row), so
+  a retry is claimed like the first try. `attempts` counts the tries and
+  `retry_at` says when the next comes; `internal/status` shows such a job
+  to admins until a run works.
 - The queues (webhook plays syncs, Jellyfin marks, AI rows, library scans)
   run on every worker. Exactly one worker takes each request.
 

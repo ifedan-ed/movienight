@@ -27,7 +27,7 @@ Then put your reverse proxy in front (step 3), open your address, sign in and ad
 
 ## IPv6-only servers
 
-A server with only IPv6 needs two things set up before the first `docker compose up -d`. If TMDB can't be reached at that first start, the search catalog, which is first built then, waits for its weekly run (Sundays at 03:00).
+A server with only IPv6 needs two things set up before the first `docker compose up -d`. If TMDB can't be reached at that first start, the search catalog, which is first built then, is tried again by itself (after 1, 5, 15 and 60 minutes, then hourly) until it can, and admins see the failure at the top of Profile until then.
 
 The image registry, `ghcr.io`, has no IPv6 address, so the pull fails with `network is unreachable`, and so does `docker compose pull` on every upgrade. Docker Hub (Postgres, Meilisearch, Valkey), `raw.githubusercontent.com`, TMDB and IMDb all answer over IPv6. Any of these gets the image:
 

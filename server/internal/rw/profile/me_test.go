@@ -174,3 +174,38 @@ func TestTheRatePromptAsksOnceAndNotNowIsKept(t *testing.T) {
 		t.Fatal(r.StatusCode)
 	}
 }
+
+// A job retried by itself (the search catalog, the IMDb ratings) whose
+// latest run failed is a notice until a run works; an older failure under
+// a run that since worked, a job never retried, and a partly read catalog
+// build that the retry notice covers are not repeated.
+func TestAdminsSeeAJobBeingRetried(t *testing.T) {
+	s, _ := testenv.StartFaked(t, testbase.BaseEnv(t))
+	s.Exec(t, `INSERT INTO job_runs (job, due_at, finished_at, error, worker, attempts, retry_at) VALUES
+		('catalog', '2026-11-29T03:00:00Z', '2026-12-04T10:00:00Z', 'search catalog: no title could be read from TMDB', 'w', 3, '2026-12-04T10:15:00Z'),
+		('imdb', '2026-12-03T02:30:00Z', '2026-12-03T02:31:00Z', 'IMDb down', 'w', 1, '2026-12-03T02:32:00Z'),
+		('imdb', '2026-12-04T02:30:00Z', '2026-12-04T02:31:00Z', NULL, 'w', 1, NULL),
+		('plays', '2026-12-04T10:00:00Z', '2026-12-04T10:00:01Z', 'Jellyfin down', 'w', 1, NULL)`)
+	s.Exec(t, `INSERT INTO app_settings (key, value) VALUES ('catalog_status', '{"at": "2026-12-04T10:00:00Z", "titles": 0, "failed_pages": 90}')`)
+	notices := s.Client("owner", true).Do(t, "GET", "/api/v1/me", nil).Map(t)["admin_notices"].([]any)
+	if len(notices) != 1 {
+		t.Fatal(notices)
+	}
+	n := notices[0].(string)
+	for _, want := range []string{"search catalog build", "failed 3 times", "no title could be read from TMDB", "tries again by itself at"} {
+		if !strings.Contains(n, want) {
+			t.Fatalf("%q lacks %q", n, want)
+		}
+	}
+	// A try under way: said so, and only finished tries count as failed.
+	s.Exec(t, `UPDATE job_runs SET finished_at = NULL, attempts = 4 WHERE job = 'catalog'`)
+	n = s.Client("owner", true).Do(t, "GET", "/api/v1/me", nil).Map(t)["admin_notices"].([]any)[0].(string)
+	if !strings.Contains(n, "failed 3 times") || !strings.Contains(n, "being tried again now") {
+		t.Fatal(n)
+	}
+	// It worked: the notice goes.
+	s.Exec(t, `UPDATE job_runs SET finished_at = now(), error = NULL, retry_at = NULL WHERE job = 'catalog'`)
+	if n := s.Client("owner", true).Do(t, "GET", "/api/v1/me", nil).Map(t)["admin_notices"].([]any); len(n) != 0 {
+		t.Fatal(n)
+	}
+}

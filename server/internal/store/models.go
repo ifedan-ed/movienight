@@ -43,6 +43,42 @@ type AppToken struct {
 	ProfileID  *int32
 }
 
+type AppUpdate struct {
+	ID             pgtype.UUID
+	Channel        string
+	Platform       string
+	RuntimeVersion string
+	Kind           string
+	Body           []byte
+	Signature      string
+	Message        string
+	GitCommit      string
+	CreatedAt      time.Time
+}
+
+type AppUpdateAsset struct {
+	Hash        string
+	ContentType string
+	Size        int64
+	Body        []byte
+	BodyGzip    []byte
+	BodyBr      []byte
+	CreatedAt   time.Time
+}
+
+type AppUpdateFile struct {
+	UpdateID pgtype.UUID
+	Hash     string
+}
+
+type AppUpdateRuntime struct {
+	Channel        string
+	Platform       string
+	RuntimeVersion string
+	FirstSeen      time.Time
+	LastSeen       time.Time
+}
+
 type Digest struct {
 	ID           int32
 	UserID       int32
@@ -125,6 +161,8 @@ type JobRun struct {
 	FinishedAt *time.Time
 	Error      *string
 	Worker     string
+	Attempts   int32
+	RetryAt    *time.Time
 }
 
 type LibraryItem struct {
@@ -292,9 +330,9 @@ type Request struct {
 	UserID         int32
 	Seasons        []int32
 	ApprovedBy     *int32
-	NotifiedAt     *time.Time
 	Episodes       []byte
 	DoneAt         *time.Time
+	NotifiedAt     *time.Time
 }
 
 type RequestApproval struct {
@@ -304,8 +342,8 @@ type RequestApproval struct {
 	TmdbID     int32
 	Seasons    []int32
 	CreatedAt  time.Time
-	NotifiedAt *time.Time
 	Episodes   []byte
+	NotifiedAt *time.Time
 }
 
 type SeerrUserMap struct {
