@@ -153,7 +153,7 @@ final class Walkthrough: XCTestCase {
         let download = control("Download Subtitles")
         XCTAssertTrue(download.waitForExistence(timeout: 5), "no Download Subtitles in the Subtitles menu")
         if download.exists {
-            chooseInMenu(download)
+            chooseInMenu(fromBottom: 0)
             let result = app.buttons["sub-result"].firstMatch
             XCTAssertTrue(result.waitForExistence(timeout: 60), "no subtitles found")
             shot("tv-23-subtitle-results", wait: 1)
@@ -166,11 +166,11 @@ final class Walkthrough: XCTestCase {
             // The delay: its submenu, +0.5 s, then +0.1 s from it again.
             let before = Double(app.staticTexts["player-delay"].label) ?? 0
             openMenu("Subtitles")
-            chooseInMenu(control("Delay"))
-            chooseInMenu(control("+0.5 s"))
+            chooseInMenu(fromBottom: 1)   // Delay, above Download Subtitles
+            chooseInMenu(fromBottom: 1)   // +0.5 s, above +1.0 s (no Reset at 0)
             openMenu("Subtitles")
-            chooseInMenu(control("Delay"))
-            chooseInMenu(control("+0.1 s"))
+            chooseInMenu(fromBottom: 1)   // Delay
+            chooseInMenu(fromBottom: 3)   // +0.1 s, above +0.5 s, +1.0 s and Reset
             until(5, "the delay is +0.6 s") { abs((Double(app.staticTexts["player-delay"].label) ?? 0) - before - 0.6) < 0.05 }
             openMenu("Subtitles")
             shot("tv-25-delay", wait: 0.5)
@@ -183,7 +183,7 @@ final class Walkthrough: XCTestCase {
 
             // Removed again, for everyone: the household's titles as they were.
             openMenu("Subtitles")
-            chooseInMenu(control("Download Subtitles"))
+            chooseInMenu(fromBottom: 0)
             let remove = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Remove'")).firstMatch
             XCTAssertTrue(remove.waitForExistence(timeout: 30), "no Remove for the subtitle found online")
             choose(app, remove)
@@ -334,28 +334,19 @@ final class Walkthrough: XCTestCase {
         Thread.sleep(forTimeInterval: 1.5)
     }
 
-    /// An item of an open menu of the player: the focus starts on its
-    /// first item, and the items' focus isn't in the accessibility tree,
-    /// so it is the number of items above it, pressed down, then OK.
-    private func chooseInMenu(_ item: XCUIElement) {
-        guard item.waitForExistence(timeout: 5) else { XCTFail("no \(item) in the menu"); return }
-        let f = item.frame
-        // One snapshot of the tree (fast), walked here: the labelled items
-        // in the menu's column above this one, one per row.
-        var rows = Set<Int>()
-        func walk(_ e: XCUIElementSnapshot) {
-            let r = e.frame
-            if e.elementType != .staticText, e.elementType != .image, !e.label.isEmpty,
-               r.midX > f.minX, r.midX < f.maxX, r.midY < f.midY - 20, r.midY > f.midY - 700, r.height < 200 {
-                rows.insert(Int((r.midY / 30).rounded()))
-            }
-            e.children.forEach(walk)
-        }
-        if let tree = try? app.snapshot() { walk(tree) }
-        let above = rows.count
-        for _ in 0..<above {
+    /// An item of an open menu of the player, counted from the bottom:
+    /// the menu's items keep their focus out of the accessibility tree, so
+    /// the remote goes down past the last item (the focus stops there) and
+    /// up `fromBottom` items, then OK. The menus' orders are fixed
+    /// (SystemPlayer.menus), so the count is too.
+    private func chooseInMenu(fromBottom: Int) {
+        for _ in 0..<10 {
             remote.press(.down)
-            Thread.sleep(forTimeInterval: 0.4)
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+        for _ in 0..<fromBottom {
+            remote.press(.up)
+            Thread.sleep(forTimeInterval: 0.3)
         }
         remote.press(.select)
         Thread.sleep(forTimeInterval: 1.5)
