@@ -34,6 +34,10 @@ struct SearchView: View {
     /// to the results being shown, read by the walkthrough
     /// (test6SearchTiming) to check that search is not slower.
     @State private var timings: [String] = []
+    /// Test builds started with MN_E2E_NO_GUESS=1 never ask for the guess:
+    /// the walkthrough times search with and without it in one run, on
+    /// the same simulator and network (test6SearchTiming).
+    private static let e2eNoGuess = ProcessInfo.processInfo.environment["MN_E2E_NO_GUESS"] == "1"
     #endif
 
     /// The AI's answer for `words` (nil when the call failed), and where its
@@ -135,6 +139,9 @@ struct SearchView: View {
         try? await Task.sleep(nanoseconds: 350_000_000)
         if Task.isCancelled { return }
         guard let out = await results(q), out.ai else { return }
+        #if E2E
+        if Self.e2eNoGuess { return }
+        #endif
         try? await Task.sleep(nanoseconds: UInt64(BestGuess.pauseMs(said: said)) * 1_000_000)
         if Task.isCancelled { return }
         // The model may think as long as the server waits (the iPhone app

@@ -261,22 +261,26 @@ final class Walkthrough: XCTestCase {
 
     // ------------------------------------------------------------ search's speed
 
-    /// How long Search takes to show its results: two titles and two
-    /// described plots, each typed three times, 2.5 s apart once the
-    /// results show (so a described plot's best guess, where there is one,
-    /// is often still being asked when the next search goes). The test
-    /// build's readout has each search's milliseconds from asking to the
-    /// results being shown; they go to the log as "mn-search-timing" lines,
-    /// for comparing the build before the best guess with the one after.
+    /// How long Search takes to show its results, with the best guess and
+    /// without it, in turns in one run (same simulator, same network): six
+    /// launches, every other one with MN_E2E_NO_GUESS=1 (the test build
+    /// then never asks for the guess, as before it existed). Each launch
+    /// searches two titles and two described plots, 2.5 s apart once the
+    /// results show (so a guess is often still being asked when the next
+    /// search goes). The test build's readout has each search's
+    /// milliseconds from asking to the results being shown; they go to the
+    /// log as "mn-search-timing guess=on|off words=ms" lines.
     func test6SearchTiming() throws {
-        enter()
-        tab("Search")
-        remote.press(.down)
-        Thread.sleep(forTimeInterval: 1)
-        let field = app.searchFields.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 10), "no search field")
-        let readout = app.staticTexts["search-timing"]
-        for _ in 0..<3 {
+        for round in 0..<6 {
+            let guess = round % 2 == 1
+            app.launchEnvironment["MN_E2E_NO_GUESS"] = guess ? "0" : "1"
+            enter()
+            tab("Search")
+            remote.press(.down)
+            Thread.sleep(forTimeInterval: 1)
+            let field = app.searchFields.firstMatch
+            XCTAssertTrue(field.waitForExistence(timeout: 10), "no search field")
+            let readout = app.staticTexts["search-timing"]
             for words in ["martian", "astronaut stranded on mars grows potatoes", "the office", "kids with a treasure map save their homes"] {
                 let before = readout.exists ? readout.label : ""
                 if let old = field.value as? String, !old.isEmpty, old != field.placeholderValue {
@@ -290,9 +294,10 @@ final class Walkthrough: XCTestCase {
                 }
                 Thread.sleep(forTimeInterval: 2.5)
             }
+            if round == 1 { shot("tv-40-search-timing", wait: 0) }
+            for entry in readout.label.split(separator: ";") { print("mn-search-timing guess=\(guess ? "on" : "off") \(entry)") }
         }
-        shot("tv-40-search-timing", wait: 0)
-        for entry in readout.label.split(separator: ";") { print("mn-search-timing \(entry)") }
+        app.launchEnvironment["MN_E2E_NO_GUESS"] = nil
     }
 
     // ------------------------------------------------------------ best guess
