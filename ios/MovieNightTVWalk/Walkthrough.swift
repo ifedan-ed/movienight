@@ -164,17 +164,19 @@ final class Walkthrough: XCTestCase {
             shot("tv-24-subtitle-shown", wait: 0)
 
             // The delay: its submenu, +0.5 s, then +0.1 s from it again.
+            let before = Double(app.staticTexts["player-delay"].label) ?? 0
             openMenu("Subtitles")
             chooseInMenu(control("Delay"))
             chooseInMenu(control("+0.5 s"))
             openMenu("Subtitles")
             chooseInMenu(control("Delay"))
             chooseInMenu(control("+0.1 s"))
-            until(5, "the delay is +0.6 s") { app.staticTexts["player-delay"].label == "0.6" }
+            until(5, "the delay is +0.6 s") { abs((Double(app.staticTexts["player-delay"].label) ?? 0) - before - 0.6) < 0.05 }
             openMenu("Subtitles")
             shot("tv-25-delay", wait: 0.5)
-            XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '+0.6 s'")).firstMatch.exists,
-                          "the Delay menu doesn't show +0.6 s")
+            let shown = menuWords(app.staticTexts["player-delay"].label)
+            XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", shown)).firstMatch.exists,
+                          "the Delay menu doesn't show \(shown)")
             remote.press(.menu)
             Thread.sleep(forTimeInterval: 1)
             keepPlaying(exact)
@@ -183,10 +185,9 @@ final class Walkthrough: XCTestCase {
             openMenu("Subtitles")
             chooseInMenu(control("Download Subtitles"))
             let remove = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Remove'")).firstMatch
-            if remove.waitForExistence(timeout: 30) {
-                choose(app, remove)
-                Thread.sleep(forTimeInterval: 2)
-            }
+            XCTAssertTrue(remove.waitForExistence(timeout: 30), "no Remove for the subtitle found online")
+            choose(app, remove)
+            until(15, "the subtitle removed") { !remove.exists }
             remote.press(.menu)
             shot("tv-26-subtitle-removed", wait: 2)
         }
@@ -367,6 +368,12 @@ final class Walkthrough: XCTestCase {
         a.name = name
         a.lifetime = .keepAlways
         add(a)
+    }
+
+    /// "0.6" (the test build's readout) as the menu writes it: "+0.6 s".
+    private func menuWords(_ readout: String) -> String {
+        let v = Double(readout) ?? 0
+        return v > 0.0001 ? String(format: "+%.1f s", v) : v < -0.0001 ? String(format: "\u{2212}%.1f s", -v) : "0.0 s"
     }
 
     /// The test build's exact position, in seconds.
