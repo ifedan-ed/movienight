@@ -8,7 +8,7 @@
 | Apple TV | Native, SwiftUI, played with tvOS's own player | [`ios/MovieNightTV`](https://github.com/ifedan-ed/movienight/tree/main/ios/MovieNightTV) |
 | Kodi | An add-on that reports what you watch | [`kodi/`](https://github.com/ifedan-ed/movienight/tree/main/kodi) |
 
-All of them talk only to your Movie Night server. Profile → Signed-in devices lists every phone and TV of the account and signs any of them out; an app's own Sign out also signs its token out on the server. A phone or TV sign-in ends after 90 days unused, or a year after it was made. Every app shows "Who's watching?" with the PIN pad on an account with more than one profile ([Profiles](profiles.md)).
+The iPhone, Apple TV, Android TV and Android phone apps are called Reelwise on screen. All of them talk only to your Movie Night server. Profile → Signed-in devices lists every phone and TV of the account and signs any of them out; an app's own Sign out also signs its token out on the server. A phone or TV sign-in ends after 90 days unused, or a year after it was made. Every app shows "Who's watching?" with the PIN pad on an account with more than one profile ([Profiles](profiles.md)).
 
 The apps report the device's time zone to your server when they start and when they come back to the front, so your days, "this year" and digest weeks follow where you are. To keep another zone whatever your devices are set to, pick it in Profile → Time zone; "Automatic (this device)" there follows the device again.
 
@@ -29,7 +29,7 @@ Building it yourself needs an Apple Developer account. On a Mac, run `ios/script
 - Play in the app's own player (mpv, on Android 8 and later; older phones play on the website), with Download subtitles.
 - Offline: changes wait on the phone until your server has them.
 
-Signing in: type your Movie Night address on the first screen. Where the server has password sign-in on, the app shows username and password fields; otherwise, or with the browser button under them, your sign-in page opens, and after you sign in you confirm "Sign in the app?" and you're back in the app. More in [Sign-in](sign-in.md#in-the-phone-app).
+Signing in: type your server's address on the first screen ("Your Reelwise address"). Where the server has password sign-in on, the app shows username and password fields; otherwise, or with the browser button under them, your sign-in page opens, and after you sign in you confirm "Sign in the app?" and you're back in the app. More in [Sign-in](sign-in.md#in-the-phone-app).
 
 Building it yourself, with no Expo account: a quick APK on your own machine (signed with the debug key),
 
@@ -78,7 +78,7 @@ into it.
 - Requests for a film, a whole season or single episodes.
 - The player: audio and subtitle tracks, Download subtitles, subtitle delay, chapters, speed, an info screen, and Up next at the end of an episode.
 
-Signing in: the first time, the TV asks for your Movie Night address (https only). It then shows a code, like `ABCD-2345`, and a QR code. Scan the QR code with a phone signed in to the website and press Sign in, or type the code on the website at `/link` (Profile → Sign in a TV) or in a phone app (Profile → Sign in a TV). The TV signs in to that account a few seconds later. A code lasts 5 minutes and works once; the TV shows a new one by itself.
+Signing in: the first time, the TV asks for your server's address ("Reelwise address", https only). It then shows a code, like `ABCD-2345`, and a QR code. Scan the QR code with a phone signed in to the website and press Sign in, or type the code on the website at `/link` (Profile → Sign in a TV) or in a phone app (Profile → Sign in a TV). The TV signs in to that account a few seconds later. A code lasts 5 minutes and works once; the TV shows a new one by itself.
 
 Building it yourself (JDK 17 and the Android SDK):
 

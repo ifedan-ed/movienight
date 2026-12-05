@@ -22,7 +22,7 @@ settings:
     # The version people see. Above the Expo app's 1.0.0 in the App Store,
     # so this ships as its update. The build number comes from EAS's count
     # (the same count the Expo app's builds used), set at build time.
-    MARKETING_VERSION: "1.1.0"
+    MARKETING_VERSION: "1.1.1"
     CURRENT_PROJECT_VERSION: "1"
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     DEAD_CODE_STRIPPING: YES

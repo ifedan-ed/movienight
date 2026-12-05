@@ -4,7 +4,9 @@ The iPhone and iPad app for Movie Night, written in Swift and SwiftUI, and
 beside it the Apple TV app ([Apple TV](#apple-tv) below). It
 replaces the Expo app on iOS under the same bundle id
 (`com.example.movienight`, App Store Connect app 0000000000, team
-YOURTEAMID), as version 1.1.0, so it ships as an update of the store app.
+YOURTEAMID), as version 1.1.0 (1.1.1 since the Reelwise names on every
+screen; both apps share the version in `project.yml`), so it ships as an
+update of the store app.
 On the App Store it is called Reelwise (since 2026-12-02), and every screen,
 message and device name in the iPhone and Apple TV apps says Reelwise (the
 server is Reelwise too; folders, targets and bundle ids keep the old name).
