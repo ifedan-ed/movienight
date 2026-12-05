@@ -35,7 +35,7 @@ struct ListsView: View {
     @ViewBuilder
     private func row(key: String, title: String, source: GridSource, empty: String, caption: ((Card) -> String?)? = nil) -> some View {
         let items = rows[key]
-        CardRow(title: title, more: (items?.count ?? 0) >= 20 ? Route.grid(source, title: title) : nil, id: key) {
+        CardRow(title: title, more: (items ?? []).isEmpty ? nil : Route.grid(source, title: title), id: key) {
             if let items, !items.isEmpty {
                 ForEach(items) { PosterButton(card: $0, caption: caption?($0)) }
             } else if items != nil {

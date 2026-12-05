@@ -2,11 +2,13 @@ import SwiftUI
 import MovieNightKit
 
 /// Profile: who is watching (Switch Profile with more than one), what was
-/// watched lately, and Sign Out of this TV. Settings stay on the phone and
+/// watched lately (See all: everything watched), the profile's requests,
+/// and Sign Out of this TV. Settings stay on the phone and
 /// the website.
 struct ProfileView: View {
     @Environment(TVModel.self) private var model
     @State private var history = Loader<HistoryOut>()
+    @State private var requests = Loader<PageOut>()
     @State private var confirming = false
 
     var body: some View {
@@ -37,10 +39,15 @@ struct ProfileView: View {
                 .focusSection()
                 let watched = (history.value?.items ?? []).compactMap { h -> (HistoryItem, Card)? in h.card.map { (h, $0) } }
                 if !watched.isEmpty {
-                    CardRow(title: "Recently Watched", id: "history") {
+                    CardRow(title: "Recently Watched", more: .watched, id: "history") {
                         ForEach(Array(watched.prefix(20).enumerated()), id: \.offset) { _, pair in
-                            PosterButton(card: pair.1, caption: pair.0.season.flatMap { s in pair.0.episode.map { "S\(s) E\($0)" } })
+                            PosterButton(card: pair.1, caption: WatchedPage.caption(pair.0), route: WatchedPage.route(pair.0, pair.1))
                         }
+                    }
+                }
+                if let asked = requests.value?.items, !asked.isEmpty {
+                    CardRow(title: "Your Requests", more: .grid(.requests, title: "Your Requests"), id: "requests") {
+                        ForEach(asked.prefix(20)) { PosterButton(card: $0, caption: RequestWords.caption($0)) }
                     }
                 }
             }
@@ -56,7 +63,9 @@ struct ProfileView: View {
 
     private func load() async {
         await model.loadMe()
-        await history.load(model, "/api/v1/history?page=1")
+        async let a: () = history.load(model, "/api/v1/history?page=1")
+        async let b: () = requests.load(model, "/api/v1/requests?mine=true&page=1")
+        _ = await (a, b)
     }
 
     /// "214 films · 1,032 episodes · 1,870 hours".

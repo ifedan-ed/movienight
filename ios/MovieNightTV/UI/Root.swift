@@ -68,6 +68,8 @@ enum Route: Hashable {
     case person(Int)
     /// A grid of titles: a row's See all, a collection, a list, the requests.
     case grid(GridSource, title: String)
+    /// What was watched, newest first.
+    case watched
 }
 
 /// What a grid page lists, and the address of its pages.
@@ -101,6 +103,7 @@ struct RouteView: View {
         case let .season(show, n, name): SeasonView(show: show, number: n, showTitle: name)
         case let .person(id): PersonView(id: id)
         case let .grid(source, title): GridPage(source: source, title: title)
+        case .watched: WatchedPage()
         }
     }
 }

@@ -88,7 +88,8 @@ var (
 	segmentVideo = []string{"h264", "hevc", "av1"}
 	segmentAudio = []string{"aac", "mp3", "ac3", "eac3", "opus", "flac", "alac"}
 	// What a player takes inside each container it plays as a file. MKV is
-	// the phone app's (mpv), never a browser's; the same table as jfplay's.
+	// the phone app's (mpv) and the Android TV app's (Media3), never a
+	// browser's; the same table as jfplay's.
 	containerVideo = map[string][]string{"mp4": {"h264", "hevc", "av1", "vp9"}, "webm": {"vp8", "vp9", "av1"},
 		"mkv": {"h264", "hevc", "av1", "vp9", "vp8"}}
 	containerAudio = map[string][]string{"mp4": {"aac", "mp3", "opus", "flac", "ac3", "eac3", "alac"}, "webm": {"opus", "vorbis"},

@@ -241,6 +241,22 @@ final class Walkthrough: XCTestCase {
         remote.press(.menu)
     }
 
+    // ------------------------------------------------------------ watched
+
+    /// What the walk watched, from Profile: Recently Watched and its See
+    /// all (the films and the episodes, an episode under its show).
+    func test5Watched() throws {
+        enter()
+        tab("Grown-up")
+        XCTAssertTrue(app.staticTexts["profile-name"].waitForExistence(timeout: 20))
+        shot("tv-32-profile-watched", wait: 3)
+        let all = app.buttons["see-all-history"]
+        XCTAssertTrue(all.waitForExistence(timeout: 10), "no Recently Watched row")
+        choose(app, all)
+        XCTAssertTrue(app.staticTexts["Watched"].waitForExistence(timeout: 20), "the Watched page didn't open")
+        shot("tv-33-watched", wait: 3)
+    }
+
     // ------------------------------------------------------------ steps
 
     /// A fresh launch, signed in already: "Who's watching?" and the

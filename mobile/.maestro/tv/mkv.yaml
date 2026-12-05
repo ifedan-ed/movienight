@@ -1,0 +1,450 @@
+# An MKV played as the file on the native Android TV app (tv-android
+# player/Caps.kt lists mkv), against the live server as a temporary test
+# user of its own (its device token in MAESTRO_E2E_ACCESS, through
+# scripts/e2e.sh), so the resume points and subtitle choices it makes go
+# with the user. Run by .eas/workflows/tv-walk-rerun.yml with flow=mkv on a
+# tv-native-e2e build:
+#   T=$(mktemp); TEST_USER=tv-mkv-walk scripts/test-session.sh > "$T"
+#   scripts/e2e.sh "$T" .eas/workflows/tv-walk-rerun.yml -F build_id=<id> -F flow=mkv
+#   TEST_USER=tv-mkv-walk scripts/test-session.sh --end; rm "$T"
+#
+# Rain Man: a 23 GB Blu-ray MKV whose index (cues) sits at the end of the
+# file, FLAC stereo by default (the emulator decodes it), an E-AC-3 track
+# (the emulator neither decodes nor passes it through), commentary in AAC,
+# and SubRip subtitles in the file. It must:
+# - start as the file (the info screen says Direct, not HLS);
+# - seek far by a chapter (1:03:53) and play on from there;
+# - show the file's own text subtitle;
+# - switch to the E-AC-3 track through the server (HLS, sound converted)
+#   and back to FLAC as the file again;
+# - report progress, so the title page offers Resume, which starts there.
+# Hail, Caesar!: a 720p MKV with a subtitle file beside it,
+# which shows over the file played as it is.
+# The log (logcat.txt, tag mn-play) has each stream's mode and file type.
+appId: com.example.movienight
+---
+# The emulator decodes the 1080p picture in software, so each key press can
+# take seconds; the player's panel hides five seconds after the last key,
+# and a left or right with it hidden is a 10-second jump. Every menu is
+# therefore opened paused (the panel stays up while paused): play/pause,
+# then right until the button has the focus, OK; play/pause again after.
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "Movie Night address"
+    timeout: 60000
+- openLink: "movienight://e2e-signin?token=${MAESTRO_E2E_ACCESS}&server=https%3A%2F%2Fmovienight.example.com"
+- extendedWaitUntil:
+    visible: "Featured"
+    timeout: 60000
+# ---------------------------------------------------------------- Rain Man
+- openLink: "movienight://title/movie/380"
+- extendedWaitUntil:
+    visible:
+      id: "title-play"
+    timeout: 15000
+- runFlow:
+    when:
+      visible:
+        id: "title-start-over"
+    commands:
+      - pressKey: Remote Dpad Right
+- pressKey: Remote Dpad Center
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 15000
+    optional: true
+- takeScreenshot: mkv-01-playing
+# The info screen (Up once the controls have gone): the stream is the file.
+- extendedWaitUntil:
+    notVisible:
+      id: "player-toggle"
+    timeout: 20000
+- pressKey: Remote Dpad Up
+- extendedWaitUntil:
+    visible:
+      id: "player-info"
+    timeout: 10000
+- extendedWaitUntil:
+    visible: "Direct"
+    timeout: 20000
+- takeScreenshot: mkv-02-info-direct
+- pressKey: Back
+- extendedWaitUntil:
+    notVisible:
+      id: "player-info"
+    timeout: 10000
+# A far seek: Chapters, "Four Minutes to Wapner" at 1:03:53.
+- pressKey: Remote Media Play Pause
+- extendedWaitUntil:
+    visible:
+      id: "player-toggle"
+      focused: true
+    timeout: 15000
+- repeat:
+    while:
+      notVisible:
+        id: "player-chapters"
+        focused: true
+    times: 8
+    commands:
+      - pressKey: Remote Dpad Right
+- pressKey: Remote Dpad Center
+- repeat:
+    while:
+      notVisible:
+        id: "chapter-18"
+        focused: true
+    times: 30
+    commands:
+      - pressKey: Remote Dpad Down
+- pressKey: Remote Dpad Center
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 8000
+    optional: true
+- pressKey: Remote Dpad Down
+- extendedWaitUntil:
+    visible:
+      id: "player-time"
+    timeout: 10000
+- copyTextFrom:
+    id: "player-time"
+- evalScript: ${output.s1 = maestro.copiedText.split(':').reduce(function (a, b) { return a * 60 + Number(b) }, 0)}
+- assertTrue: ${output.s1 >= 3830 && output.s1 <= 3900}
+- takeScreenshot: mkv-03-after-seek
+- pressKey: Remote Media Play Pause
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 10000
+    optional: true
+# Playing on from there.
+- pressKey: Remote Dpad Down
+- extendedWaitUntil:
+    visible:
+      id: "player-time"
+    timeout: 10000
+- copyTextFrom:
+    id: "player-time"
+- evalScript: ${output.s2 = maestro.copiedText.split(':').reduce(function (a, b) { return a * 60 + Number(b) }, 0)}
+- assertTrue: ${output.s2 > output.s1}
+# The file's own subtitle: the first English track (menu-1, below Off,
+# which a new test user starts on).
+- pressKey: Remote Media Play Pause
+- extendedWaitUntil:
+    visible:
+      id: "player-toggle"
+      focused: true
+    timeout: 15000
+- repeat:
+    while:
+      notVisible:
+        id: "player-subs"
+        focused: true
+    times: 8
+    commands:
+      - pressKey: Remote Dpad Right
+- pressKey: Remote Dpad Center
+- repeat:
+    while:
+      notVisible:
+        id: "menu-1"
+        focused: true
+    times: 30
+    commands:
+      - pressKey: Remote Dpad Down
+- pressKey: Remote Dpad Center
+- pressKey: Remote Media Play Pause
+# A line on screen within a minute (test builds name it in player-cue).
+- extendedWaitUntil:
+    notVisible: "no subtitle"
+    timeout: 90000
+- extendedWaitUntil:
+    notVisible:
+      id: "player-toggle"
+    timeout: 20000
+- takeScreenshot: mkv-04-file-subtitle
+# Another audio track the TV can't play (E-AC-3, menu-1): the server sends
+# HLS with it converted, from the same second.
+- pressKey: Remote Media Play Pause
+- extendedWaitUntil:
+    visible:
+      id: "player-toggle"
+      focused: true
+    timeout: 15000
+- repeat:
+    while:
+      notVisible:
+        id: "player-audio"
+        focused: true
+    times: 8
+    commands:
+      - pressKey: Remote Dpad Right
+- pressKey: Remote Dpad Center
+- repeat:
+    while:
+      notVisible:
+        id: "menu-1"
+        focused: true
+    times: 30
+    commands:
+      - pressKey: Remote Dpad Down
+- pressKey: Remote Dpad Center
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 15000
+    optional: true
+- pressKey: Remote Media Play Pause
+- extendedWaitUntil:
+    notVisible:
+      id: "player-toggle"
+    timeout: 20000
+- pressKey: Remote Dpad Up
+- extendedWaitUntil:
+    visible:
+      id: "player-info"
+    timeout: 10000
+- extendedWaitUntil:
+    visible: "HLS"
+    timeout: 20000
+- takeScreenshot: mkv-05-eac3-hls
+- pressKey: Back
+- extendedWaitUntil:
+    notVisible:
+      id: "player-info"
+    timeout: 10000
+# Back to the FLAC track (menu-0): the file as it is again.
+- pressKey: Remote Media Play Pause
+- extendedWaitUntil:
+    visible:
+      id: "player-toggle"
+      focused: true
+    timeout: 15000
+- repeat:
+    while:
+      notVisible:
+        id: "player-audio"
+        focused: true
+    times: 8
+    commands:
+      - pressKey: Remote Dpad Right
+- pressKey: Remote Dpad Center
+- repeat:
+    while:
+      notVisible:
+        id: "menu-0"
+        focused: true
+    times: 30
+    commands:
+      - pressKey: Remote Dpad Up
+- pressKey: Remote Dpad Center
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 10000
+    optional: true
+- pressKey: Remote Media Play Pause
+- extendedWaitUntil:
+    notVisible:
+      id: "player-toggle"
+    timeout: 20000
+- pressKey: Remote Dpad Up
+- extendedWaitUntil:
+    visible:
+      id: "player-info"
+    timeout: 10000
+- extendedWaitUntil:
+    visible: "Direct"
+    timeout: 20000
+- takeScreenshot: mkv-06-flac-direct-again
+- pressKey: Back
+- extendedWaitUntil:
+    notVisible:
+      id: "player-info"
+    timeout: 10000
+# Subtitles off again, then out to the title page: the progress reports
+# made it resumable.
+- pressKey: Remote Media Play Pause
+- extendedWaitUntil:
+    visible:
+      id: "player-toggle"
+      focused: true
+    timeout: 15000
+- repeat:
+    while:
+      notVisible:
+        id: "player-subs"
+        focused: true
+    times: 8
+    commands:
+      - pressKey: Remote Dpad Right
+- pressKey: Remote Dpad Center
+- repeat:
+    while:
+      notVisible:
+        id: "menu-0"
+        focused: true
+    times: 30
+    commands:
+      - pressKey: Remote Dpad Up
+- pressKey: Remote Dpad Center
+- pressKey: Remote Media Play Pause
+- extendedWaitUntil:
+    notVisible:
+      id: "player-toggle"
+    timeout: 20000
+- pressKey: Back
+- extendedWaitUntil:
+    visible:
+      id: "title-play"
+    timeout: 15000
+- extendedWaitUntil:
+    visible: "Resume.*"
+    timeout: 15000
+- takeScreenshot: mkv-07-title-resume
+# Resume starts the file at the second it left (past the chapter). The
+# page gives the focus back to Start over, used last: left to Resume first.
+- repeat:
+    while:
+      notVisible:
+        id: "title-play"
+        focused: true
+    times: 4
+    commands:
+      - pressKey: Remote Dpad Left
+- pressKey: Remote Dpad Center
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 15000
+    optional: true
+- pressKey: Remote Dpad Down
+- extendedWaitUntil:
+    visible:
+      id: "player-time"
+    timeout: 10000
+- copyTextFrom:
+    id: "player-time"
+- evalScript: ${output.s3 = maestro.copiedText.split(':').reduce(function (a, b) { return a * 60 + Number(b) }, 0)}
+- assertTrue: ${output.s3 >= output.s2}
+- takeScreenshot: mkv-08-resumed
+- extendedWaitUntil:
+    notVisible:
+      id: "player-toggle"
+    timeout: 20000
+- pressKey: Back
+- extendedWaitUntil:
+    visible:
+      id: "title-play"
+    timeout: 15000
+# ---------------------------------------------------------- Hail, Caesar!
+- openLink: "movienight://title/movie/270487"
+- extendedWaitUntil:
+    visible:
+      id: "title-play"
+    timeout: 15000
+- runFlow:
+    when:
+      visible:
+        id: "title-start-over"
+    commands:
+      - pressKey: Remote Dpad Right
+- pressKey: Remote Dpad Center
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 12000
+    optional: true
+# Two minutes in (right jumps 10 s with the controls hidden), where people talk.
+- extendedWaitUntil:
+    notVisible:
+      id: "player-toggle"
+    timeout: 20000
+- repeat:
+    times: 12
+    commands:
+      - pressKey: Remote Dpad Right
+# The subtitle file beside the film (its only subtitle: menu-1).
+- pressKey: Remote Media Play Pause
+- extendedWaitUntil:
+    visible:
+      id: "player-toggle"
+      focused: true
+    timeout: 15000
+- repeat:
+    while:
+      notVisible:
+        id: "player-subs"
+        focused: true
+    times: 8
+    commands:
+      - pressKey: Remote Dpad Right
+- pressKey: Remote Dpad Center
+- repeat:
+    while:
+      notVisible:
+        id: "menu-1"
+        focused: true
+    times: 30
+    commands:
+      - pressKey: Remote Dpad Down
+- pressKey: Remote Dpad Center
+- pressKey: Remote Media Play Pause
+- extendedWaitUntil:
+    notVisible: "no subtitle"
+    timeout: 90000
+- extendedWaitUntil:
+    notVisible:
+      id: "player-toggle"
+    timeout: 20000
+- takeScreenshot: mkv-09-external-subtitle
+- extendedWaitUntil:
+    notVisible:
+      id: "player-toggle"
+    timeout: 20000
+- pressKey: Remote Dpad Up
+- extendedWaitUntil:
+    visible:
+      id: "player-info"
+    timeout: 10000
+- extendedWaitUntil:
+    visible: "Direct"
+    timeout: 20000
+- takeScreenshot: mkv-10-external-info
+- pressKey: Back
+- extendedWaitUntil:
+    notVisible:
+      id: "player-info"
+    timeout: 10000
+# Off again, and out.
+- pressKey: Remote Media Play Pause
+- extendedWaitUntil:
+    visible:
+      id: "player-toggle"
+      focused: true
+    timeout: 15000
+- repeat:
+    while:
+      notVisible:
+        id: "player-subs"
+        focused: true
+    times: 8
+    commands:
+      - pressKey: Remote Dpad Right
+- pressKey: Remote Dpad Center
+- repeat:
+    while:
+      notVisible:
+        id: "menu-0"
+        focused: true
+    times: 30
+    commands:
+      - pressKey: Remote Dpad Up
+- pressKey: Remote Dpad Center
+- pressKey: Remote Media Play Pause
+- extendedWaitUntil:
+    notVisible:
+      id: "player-toggle"
+    timeout: 20000
+- pressKey: Back
+- extendedWaitUntil:
+    visible:
+      id: "title-play"
+    timeout: 15000

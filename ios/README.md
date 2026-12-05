@@ -133,7 +133,9 @@ What it does, with the Android TV app as the feature reference
   have the sort and genre above a grid that loads as the focus nears its
   end. Search is tvOS's own search keyboard with the results below it as
   you type (in the library, not in it, people). My Lists has the
-  Watchlist, Favorites, Your Ratings, the requests and the person's lists.
+  Watchlist, Favorites, Your Ratings, the requests and the person's lists,
+  each with See all. The profile's page has Recently Watched (See all:
+  everything watched; an episode opens its season) and Your Requests.
 - A title's page: Resume (with what is left) or Play, Start Over,
   Watchlist, Favorite, Add to List, or Request and how far it is; a show's
   seasons, the cast, More Like This. A season's page: each episode with its
@@ -279,4 +281,5 @@ simulator and an Apple TV simulator, unsigned).
   right arrow jumps 10 s, a subtitle found online shows, the delay moves
   +0.6 s, the subtitle is removed again, Menu returns to the title), and
   plays The Sketch Show's last episode of season 1 from near its end into
-  Up next and season 2's first episode.
+  Up next and season 2's first episode; then Profile's Recently Watched
+  and the Watched page with what it played.

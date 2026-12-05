@@ -33,7 +33,14 @@ var safari = Caps{DirectContainers: []string{"mp4"}, DirectVideo: []string{"h264
 // container and codec in the vocabulary, MKV, DTS and TrueHD included.
 var app = Caps{DirectContainers: []string{"mp4", "webm", "mkv"}, DirectVideo: []string{"h264", "hevc", "av1", "vp9", "vp8"},
 	DirectAudio: []string{"aac", "mp3", "opus", "flac", "ac3", "eac3", "vorbis", "alac", "dts", "truehd"},
-	HLSVideo: []string{"h264", "hevc", "av1", "vp9", "vp8"}, HLSAudio: []string{"aac", "mp3", "opus", "flac", "ac3", "eac3", "vorbis", "alac"}}
+	HLSVideo:    []string{"h264", "hevc", "av1", "vp9", "vp8"}, HLSAudio: []string{"aac", "mp3", "opus", "flac", "ac3", "eac3", "vorbis", "alac"}}
+
+// tv is the Android TV app on a TV with no receiver (tv-android
+// player/Caps.kt, as the emulator reports it): MKV as a file, but no AC-3,
+// E-AC-3, DTS or TrueHD, which it neither decodes nor passes through.
+var tv = Caps{DirectContainers: []string{"mp4", "webm", "mkv"}, DirectVideo: []string{"h264", "hevc", "av1", "vp9", "vp8"},
+	DirectAudio: []string{"aac", "mp3", "opus", "flac", "vorbis"}, HLSVideo: []string{"h264", "hevc", "av1", "vp9", "vp8"},
+	HLSAudio: []string{"aac", "mp3", "opus", "flac", "vorbis"}, AudioChannels: 2}
 
 func ip(n int) *int { return &n }
 
@@ -92,6 +99,27 @@ func TestDecide(t *testing.T) {
 			Plan{Mode: Direct, Audio: 1, Burn: -1}},
 		{"dts in mp4 is still not direct", file("mp4", video(0, "h264"), audio(1, "dts", 6)), app, nil, nil,
 			Plan{Mode: Remux, Audio: 1, Channels: 2, Burn: -1}},
+		// The TV plays an MKV as the file when it takes everything in it;
+		// a sound it can't take, or a picture subtitle to burn in, still
+		// goes through the media service.
+		{"the tv plays h264 flac mkv as it is, text subtitles and all",
+			file("mkv", video(0, "h264"), audio(1, "flac", 2), audio(2, "eac3", 6), srt), tv, nil, nil,
+			Plan{Mode: Direct, Audio: 1, Burn: -1}},
+		{"dts the tv can't take is converted, the picture copied", file("mkv", video(0, "h264"), audio(1, "dts", 6)), tv, nil, nil,
+			Plan{Mode: Remux, Audio: 1, Channels: 2, Burn: -1}},
+		{"truehd the tv can't take is converted", file("mkv", video(0, "hevc"), audio(1, "truehd", 8)), tv, nil, nil,
+			Plan{Mode: Remux, Audio: 1, Channels: 2, Burn: -1}},
+		{"another track the tv can't play comes in hls", file("mkv", video(0, "h264"), audio(1, "aac", 2), audio(2, "eac3", 6)), tv, ip(2), nil,
+			Plan{Mode: Remux, Audio: 2, Channels: 2, Burn: -1}},
+		{"a picture subtitle for the tv is burnt in", file("mkv", video(0, "h264"), audio(1, "aac", 2), pgs), tv, nil, ip(3),
+			Plan{Mode: Transcode, Audio: 1, AudioCopy: true, Burn: 3}},
+		{"a picture subtitle not asked for leaves the mkv as it is", file("mkv", video(0, "h264"), audio(1, "aac", 2), pgs), tv, nil, nil,
+			Plan{Mode: Direct, Audio: 1, Burn: -1}},
+		{"10-bit h264 in mkv is never sent to the tv as it is", file("mkv", hi10, audio(1, "aac", 2)), tv, nil, nil,
+			Plan{Mode: Transcode, Audio: 1, AudioCopy: true, Burn: -1}},
+		{"a tv that sent no file containers gets hls", file("mkv", video(0, "h264"), audio(1, "aac", 2)),
+			func() Caps { c := tv; c.DirectContainers = []string{}; return c }(), nil, nil,
+			Plan{Mode: Remux, Audio: 1, AudioCopy: true, Burn: -1}},
 		{"a text subtitle never forces a transcode", file("mp4", video(0, "h264"), audio(1, "aac", 2), srt), chrome, nil, nil,
 			Plan{Mode: Direct, Audio: 1, Burn: -1}},
 	}

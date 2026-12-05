@@ -78,11 +78,13 @@ struct PosterButton: View {
     let card: Card
     var width: CGFloat = 220
     var caption: String? = nil
+    /// Where OK goes, when not the title's page (a watched episode: its season).
+    var route: Route? = nil
     @FocusState private var focused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            NavigationLink(value: card.route) {
+            NavigationLink(value: route ?? card.route) {
                 TVImage(path: card.poster, width: width)
                     .overlay {
                         if card.poster == nil {
@@ -324,5 +326,75 @@ enum RequestWords {
     static func caption(_ c: Card) -> String? {
         [Words.askedFor(seasons: c.requestSeasons, episodes: c.requestEpisodes), c.requestedBy, Words.requestStatus(c)]
             .compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
+/// What was watched, newest first, as a grid that loads as the focus nears
+/// its end (Profile → Recently Watched → See all). An episode opens its
+/// season, with its number under the show's poster.
+struct WatchedPage: View {
+    @Environment(TVModel.self) private var model
+    @State private var items: [HistoryItem] = []
+    @State private var page = 0
+    @State private var more = true
+    @State private var loading = false
+    @State private var error: String?
+
+    private let columns = Array(repeating: GridItem(.fixed(220), spacing: 48, alignment: .top), count: 6)
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Watched").font(.title2.weight(.bold)).padding(.horizontal, 80).padding(.top, 20)
+                LazyVGrid(columns: columns, alignment: .leading, spacing: 60) {
+                    ForEach(Array(items.enumerated()), id: \.offset) { i, h in
+                        if let c = h.card {
+                            PosterButton(card: c, caption: WatchedPage.caption(h), route: WatchedPage.route(h, c))
+                                .onAppear { if i >= items.count - 12 { Task { await next() } } }
+                        }
+                    }
+                }
+                .padding(.horizontal, 80)
+                .padding(.vertical, 30)
+                if items.isEmpty {
+                    if let error {
+                        ErrorState(message: error) { Task { await next() } }
+                    } else if loading {
+                        ProgressView().frame(maxWidth: .infinity).padding(60)
+                    } else {
+                        Text("Nothing here yet.").foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(60)
+                    }
+                }
+            }
+        }
+        .task { if items.isEmpty { await next() } }
+    }
+
+    private func next() async {
+        guard more, !loading else { return }
+        loading = true
+        defer { loading = false }
+        do {
+            let out: HistoryOut = try await model.api.get("/api/v1/history?page=\(page + 1)")
+            items += out.items
+            page += 1
+            more = out.more && !out.items.isEmpty
+            error = nil
+        } catch {
+            self.error = (error as? APIError)?.message ?? "Movie Night's answer couldn't be read"
+            more = false
+        }
+    }
+
+    /// "S2 E5" under an episode's poster.
+    static func caption(_ h: HistoryItem) -> String? {
+        guard let s = h.season, let e = h.episode else { return nil }
+        return "S\(s) E\(e)"
+    }
+
+    /// An episode opens its season's page; a film its title's.
+    static func route(_ h: HistoryItem, _ c: Card) -> Route? {
+        guard let s = h.season else { return nil }
+        return .season(show: c.tmdbId, number: s, showTitle: c.title)
     }
 }
