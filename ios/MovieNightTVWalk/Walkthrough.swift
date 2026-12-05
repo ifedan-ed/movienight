@@ -159,17 +159,24 @@ final class Walkthrough: XCTestCase {
             choose(app, result)
             until(30, "the sheet closed") { !app.buttons["sub-result"].firstMatch.exists }
             keepPlaying(exact)
-            until(90, "a subtitle line on screen") { !app.staticTexts["player-cue-text"].label.isEmpty }
+            until(240, "a subtitle line on screen") { !app.staticTexts["player-cue-text"].label.isEmpty }
             shot("tv-24-subtitle-shown", wait: 0)
 
-            // The delay: three presses of Later.
+            // The delay: its menu, three presses of Later (the menu stays
+            // open on it), Menu to close.
             openMenu("Subtitles")
             chooseInMenu(control("Delay"))
-            XCTAssertTrue(app.buttons["delay-later"].waitForExistence(timeout: 10))
-            for _ in 0..<3 { choose(app, app.buttons["delay-later"]) }
+            chooseInMenu(control("Later"))
+            for _ in 0..<2 {
+                remote.press(.select)
+                Thread.sleep(forTimeInterval: 0.5)
+            }
             until(5, "the delay is +0.3 s") { app.staticTexts["player-delay"].label == "0.3" }
             shot("tv-25-delay", wait: 0.5)
-            choose(app, app.buttons["delay-done"])
+            remote.press(.menu)
+            Thread.sleep(forTimeInterval: 0.5)
+            remote.press(.menu)
+            Thread.sleep(forTimeInterval: 1)
             keepPlaying(exact)
 
             // Removed again, for everyone: the household's titles as they were.

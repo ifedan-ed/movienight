@@ -35,10 +35,7 @@ struct SystemPlayer: UIViewControllerRepresentable {
     let play: PlayerModel
     /// Opens Download Subtitles (a sheet of the screen above).
     let downloadSubtitles: () -> Void
-    /// Opens the subtitle delay (a panel of the screen above).
-    let delay: () -> Void
-
-    func makeCoordinator() -> Coordinator { Coordinator(play: play, downloadSubtitles: downloadSubtitles, delay: delay) }
+    func makeCoordinator() -> Coordinator { Coordinator(play: play, downloadSubtitles: downloadSubtitles) }
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let vc = AVPlayerViewController()
@@ -66,7 +63,6 @@ struct SystemPlayer: UIViewControllerRepresentable {
     final class Coordinator: NSObject, AVPlayerViewControllerDelegate {
         let play: PlayerModel
         let downloadSubtitles: () -> Void
-        let delay: () -> Void
         private weak var vc: AVPlayerViewController?
         private var overlay: UIHostingController<SubtitleLayer>?
         private let lines = SubtitleLayer.Lift()
@@ -77,10 +73,9 @@ struct SystemPlayer: UIViewControllerRepresentable {
         private var built = ""
         private var metadataFor: String?
 
-        init(play: PlayerModel, downloadSubtitles: @escaping () -> Void, delay: @escaping () -> Void) {
+        init(play: PlayerModel, downloadSubtitles: @escaping () -> Void) {
             self.play = play
             self.downloadSubtitles = downloadSubtitles
-            self.delay = delay
         }
 
         func attach(_ vc: AVPlayerViewController) {
@@ -123,6 +118,8 @@ struct SystemPlayer: UIViewControllerRepresentable {
             guard let vc, let w = play.watch else { return }
             setMetadata(w)
             let skip = play.segment.flatMap { s in PlayerChoices.skipLabel(s.kind).map { (s, $0) } }
+            // Not the delay: it changes while its menu is open, and a
+            // rebuild would close the menu under the remote.
             let signature = [w.ticket, play.online.map { String($0.id) }.joined(separator: ","), "\(String(describing: play.subtitle))",
                              "\(play.audio ?? -1)", "\(play.speed)", "\(play.canGoNext)", skip?.1 ?? "", play.upNext == nil ? "" : "next",
                              "\(play.subtitle != nil)"].joined(separator: "|")
@@ -156,9 +153,26 @@ struct SystemPlayer: UIViewControllerRepresentable {
             })]
             var tools: [UIMenuElement] = []
             if play.subtitle != nil {
-                tools.append(UIAction(title: "Delay", subtitle: Words.signedSeconds(play.delay), image: UIImage(systemName: "timer")) { [weak self] _ in
-                    self?.delay()
-                })
+                // The delay in the menu itself, kept open while Earlier and
+                // Later are pressed (the lines behind it move at once). A
+                // panel of the app's own over the player couldn't take the
+                // remote's focus from it. The value shown is the one when
+                // the menu was opened; the lines show the change.
+                let step = PlayerModel.delayStep
+                let delay = UIMenu(title: "Delay", image: UIImage(systemName: "timer"), children: [
+                    UIAction(title: "Earlier", subtitle: "\u{2212}0.1 s", image: UIImage(systemName: "minus"), attributes: .keepsMenuPresented) { [weak self] _ in
+                        self?.play.shiftDelay(-step)
+                    },
+                    UIAction(title: "Later", subtitle: "+0.1 s", image: UIImage(systemName: "plus"), attributes: .keepsMenuPresented) { [weak self] _ in
+                        self?.play.shiftDelay(step)
+                    },
+                    UIAction(title: "Reset", attributes: .keepsMenuPresented) { [weak self] _ in
+                        guard let self else { return }
+                        self.play.shiftDelay(-self.play.delay)
+                    },
+                ])
+                delay.subtitle = Words.signedSeconds(play.delay)
+                tools.append(delay)
             }
             if w.subtitleSearch {
                 tools.append(UIAction(title: "Download Subtitles", image: UIImage(systemName: "arrow.down.circle")) { [weak self] _ in

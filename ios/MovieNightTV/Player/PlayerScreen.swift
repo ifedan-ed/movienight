@@ -5,7 +5,7 @@ import MovieNightPlayback
 
 /// The player, full screen over the app: tvOS's own player on the iPhone
 /// app's engine (SystemPlayer), and what sits above it: the Up next card at
-/// an episode's credits, the subtitle delay panel, Download Subtitles, a
+/// an episode's credits, Download Subtitles, a
 /// short notice ("English · OpenSubtitles") and the failure, if any.
 ///
 /// Up next: at the credits (the server's mark) or 30 s before the end, the
@@ -18,18 +18,16 @@ struct PlayerScreen: View {
     let request: PlayRequest
     @State private var play: PlayerModel?
     @State private var searching = false
-    @State private var delayShown = false
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
             if let play {
-                SystemPlayer(play: play, downloadSubtitles: { searching = true }, delay: { delayShown = true })
+                SystemPlayer(play: play, downloadSubtitles: { searching = true })
                     .ignoresSafeArea()
                     // A new episode gets a player of its own (fresh menus and metadata).
                     .id(ObjectIdentifier(play))
                 if let n = play.upNext { UpNextCard(play: play, next: n) }
-                if delayShown { DelayPanel(play: play) { delayShown = false } }
                 if let n = play.notice { NoticeView(text: n) { play.notice = nil } }
                 if case let .failed(message) = play.phase { failed(message) }
                 #if E2E
@@ -113,41 +111,6 @@ struct UpNextCard: View {
     }
 }
 
-/// The subtitle delay: Earlier and Later move the lines by a tenth of a
-/// second while the film plays on (the lines show the change at once); a
-/// subtitle found online keeps its delay on the server for every device,
-/// the file's own tracks on this TV per title. Menu or Done closes it.
-struct DelayPanel: View {
-    let play: PlayerModel
-    let close: () -> Void
-    @FocusState private var focus: Int?
-
-    var body: some View {
-        HStack(spacing: 40) {
-            Text("Subtitle Delay").font(.headline)
-            Button { play.shiftDelay(-PlayerModel.delayStep) } label: { Label("Earlier", systemImage: "minus") }
-                .focused($focus, equals: 0)
-                .accessibilityIdentifier("delay-earlier")
-            Text(Words.signedSeconds(play.delay)).font(.title3.weight(.semibold)).monospacedDigit().frame(width: 200)
-                .accessibilityIdentifier("delay-value")
-            Button { play.shiftDelay(PlayerModel.delayStep) } label: { Label("Later", systemImage: "plus") }
-                .focused($focus, equals: 1)
-                .accessibilityIdentifier("delay-later")
-            if play.delay != 0 {
-                Button("Reset") { play.shiftDelay(-play.delay) }
-            }
-            Button("Done", action: close).accessibilityIdentifier("delay-done")
-        }
-        .padding(36)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 30, style: .continuous))
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .padding(.top, 60)
-        .focusSection()
-        .onAppear { focus = 1 }
-        .onExitCommand(perform: close)
-    }
-}
-
 /// A short word over the picture for three seconds.
 struct NoticeView: View {
     let text: String
@@ -193,7 +156,8 @@ struct SubtitleSearchSheet: View {
                     } header: {
                         // Not the navigation title: the sheet is narrow
                         // and a large title was cut to "Download Subti...".
-                        Text("Download Subtitles").font(.title3.weight(.bold)).foregroundStyle(.primary).textCase(nil)
+                        Text("Download Subtitles").font(.title3.weight(.bold)).foregroundStyle(.white).textCase(nil)
+                            .padding(.top, 24)
                     }
                 }
                 Section {
