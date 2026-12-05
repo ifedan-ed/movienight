@@ -106,7 +106,7 @@ jobs:
   phone:
     # A hung build stops here instead of holding the runner for hours.
     timeout-minutes: 90
-    if: github.ref == 'refs/heads/main' && contains(inputs.apps, 'phone')
+    if: github.ref == 'refs/heads/main' && contains(format(',{0},', inputs.apps), ',phone,')
     runs-on: ubuntu-24.04
     environment: release
     steps:
@@ -190,7 +190,7 @@ jobs:
   tv:
     # A hung build stops here instead of holding the runner for hours.
     timeout-minutes: 60
-    if: github.ref == 'refs/heads/main' && contains(inputs.apps, 'tv')
+    if: github.ref == 'refs/heads/main' && contains(format(',{0},', inputs.apps), ',tv,')
     runs-on: ubuntu-24.04
     environment: release
     steps:
@@ -264,7 +264,7 @@ jobs:
   ios:
     # A hung build stops here instead of holding the runner for hours.
     timeout-minutes: 120
-    if: github.ref == 'refs/heads/main' && contains(inputs.apps, 'ios')
+    if: github.ref == 'refs/heads/main' && contains(format(',{0},', inputs.apps), ',ios,')
     runs-on: macos-26
     environment: release
     steps:
@@ -315,7 +315,7 @@ jobs:
   tvos:
     # A hung build stops here instead of holding the runner for hours.
     timeout-minutes: 120
-    if: github.ref == 'refs/heads/main' && contains(inputs.apps, 'tvos')
+    if: github.ref == 'refs/heads/main' && contains(format(',{0},', inputs.apps), ',tvos,')
     runs-on: macos-26
     environment: release
     steps:
