@@ -87,6 +87,9 @@ jobs:
           # xcodebuild hands TEST_RUNNER_* to the test runner without the prefix.
           TEST_RUNNER_MN_WALK_SERVER: ${{ secrets.MN_WALK_SERVER }}
           TEST_RUNNER_MN_WALK_TOKEN: ${{ secrets.MN_WALK_TOKEN }}
+          # Some of the walkthrough's tests only (their names, spaces
+          # between), when the variable is set; every test otherwise.
+          MN_WALK_ONLY: ${{ vars.MN_WALK_ONLY }}
         run: |
           set -uo pipefail
           sudo xcode-select -s "$XCODE"
@@ -94,9 +97,11 @@ jobs:
           scripts/xcodegen.sh
           dest=$(scripts/tv-simulator.sh)
           xcrun simctl boot "$dest" || true
+          only=()
+          for t in ${MN_WALK_ONLY:-}; do only+=("-only-testing:MovieNightTVWalk/Walkthrough/$t"); done
           code=0
           xcodebuild test -project MovieNight.xcodeproj -scheme MovieNightTVWalk -destination "id=$dest" \
-            -derivedDataPath "$RUNNER_TEMP/dd" -resultBundlePath "$RUNNER_TEMP/walk.xcresult" \
+            -derivedDataPath "$RUNNER_TEMP/dd" -resultBundlePath "$RUNNER_TEMP/walk.xcresult" ${only[@]+"${only[@]}"} \
             CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
             > ../out/walk/xcodebuild.log 2>&1 || code=$?
           grep -E "error:|Test Case .*(passed|failed|skipped)|Executed|\*\* TEST" ../out/walk/xcodebuild.log | sort -u | tail -80 || true

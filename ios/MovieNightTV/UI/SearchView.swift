@@ -12,6 +12,12 @@ struct SearchView: View {
     @State private var found: SearchOut?
     @State private var error: String?
     @State private var searching = false
+    #if E2E
+    /// Test builds: each search's words and the milliseconds from asking
+    /// to the results being shown, read by the walkthrough
+    /// (test6SearchTiming) to check that search is not slower.
+    @State private var timings: [String] = []
+    #endif
 
     var body: some View {
         ScrollView {
@@ -43,6 +49,12 @@ struct SearchView: View {
         }
         .searchable(text: $query, prompt: "Films, shows, people")
         .task(id: query) { await search() }
+        #if E2E
+        .overlay(alignment: .topLeading) {
+            Text(timings.joined(separator: ";")).accessibilityIdentifier("search-timing")
+                .font(.system(size: 8)).foregroundStyle(.white.opacity(0.05)).allowsHitTesting(false)
+        }
+        #endif
     }
 
     /// Waits a moment after the last letter, so typing a word asks once.
@@ -53,11 +65,18 @@ struct SearchView: View {
         if Task.isCancelled { return }
         searching = true
         defer { searching = false }
+        #if E2E
+        let asked = ContinuousClock.now
+        #endif
         do {
             let out: SearchOut = try await model.api.get("/api/v1/search?q=\(API.enc(q))")
             if Task.isCancelled { return }
             found = out
             error = nil
+            #if E2E
+            let ms = (ContinuousClock.now - asked).components
+            timings.append("\(q)=\(ms.seconds * 1000 + ms.attoseconds / 1_000_000_000_000_000)")
+            #endif
         } catch is CancellationError {
         } catch {
             self.error = (error as? APIError)?.message ?? "Search didn't work"

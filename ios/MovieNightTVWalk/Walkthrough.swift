@@ -257,6 +257,42 @@ final class Walkthrough: XCTestCase {
         shot("tv-33-watched", wait: 3)
     }
 
+    // ------------------------------------------------------------ search's speed
+
+    /// How long Search takes to show its results: two titles and two
+    /// described plots, each typed three times, 2.5 s apart once the
+    /// results show (so a described plot's best guess, where there is one,
+    /// is often still being asked when the next search goes). The test
+    /// build's readout has each search's milliseconds from asking to the
+    /// results being shown; they go to the log as "mn-search-timing" lines,
+    /// for comparing the build before the best guess with the one after.
+    func test6SearchTiming() throws {
+        enter()
+        tab("Search")
+        remote.press(.down)
+        Thread.sleep(forTimeInterval: 1)
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "no search field")
+        let readout = app.staticTexts["search-timing"]
+        for _ in 0..<3 {
+            for words in ["martian", "astronaut stranded on mars grows potatoes", "the office", "kids with a treasure map save their homes"] {
+                let before = readout.exists ? readout.label : ""
+                if let old = field.value as? String, !old.isEmpty, old != field.placeholderValue {
+                    field.typeText(String(repeating: "\u{8}", count: old.count))
+                }
+                field.typeText(words)
+                // Done when the newest entry is these words' (typing may
+                // have searched part of them on the way).
+                until(30, "results for \(words)") {
+                    readout.label != before && (readout.label.split(separator: ";").last?.hasPrefix("\(words)=") ?? false)
+                }
+                Thread.sleep(forTimeInterval: 2.5)
+            }
+        }
+        shot("tv-40-search-timing", wait: 0)
+        for entry in readout.label.split(separator: ";") { print("mn-search-timing \(entry)") }
+    }
+
     // ------------------------------------------------------------ steps
 
     /// A fresh launch, signed in already: "Who's watching?" and the
