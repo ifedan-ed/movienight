@@ -27,6 +27,12 @@ extension XCTestCase {
             // not a whole screen that happens to hold the focus).
             if holds(now, target) { return true }
             let a = now.frame, b = target.frame
+            // The system player's scrubber reports the whole screen as
+            // what has the focus; its buttons are above it.
+            if a.height >= 900 && b.height < 300 {
+                remote.press(.up)
+                continue
+            }
             let dx = b.midX - a.midX, dy = b.midY - a.midY
             if abs(dy) > max(a.height, b.height) / 2 {
                 remote.press(dy > 0 ? .down : .up)
