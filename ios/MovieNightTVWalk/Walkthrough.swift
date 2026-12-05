@@ -105,16 +105,20 @@ final class Walkthrough: XCTestCase {
         let name = app.textFields["tv-username"]
         XCTAssertTrue(name.waitForExistence(timeout: 10), "no username field")
         shot("review-01-password", wait: 1)
+        // Each field opens tvOS's full-screen keyboard: the words typed
+        // there, then its own Next or Done button (a typed return does
+        // nothing there).
         choose(app, name)
         Thread.sleep(forTimeInterval: 1.5)
-        app.typeText(user + "\n")
-        Thread.sleep(forTimeInterval: 1.5)
+        app.typeText(user)
+        keyboardDone()
         let secret = app.secureTextFields["tv-password"]
         XCTAssertTrue(secret.waitForExistence(timeout: 10), "no password field")
-        if !app.keyboards.firstMatch.exists { choose(app, secret); Thread.sleep(forTimeInterval: 1.5) }
-        app.typeText(password + "\n")
+        if !keyboardUp() { choose(app, secret); Thread.sleep(forTimeInterval: 1.5) }
+        app.typeText(password)
+        keyboardDone()
         Thread.sleep(forTimeInterval: 2)
-        if app.buttons["password-submit"].exists && !app.tabBars.firstMatch.exists { choose(app, app.buttons["password-submit"]) }
+        if !app.tabBars.firstMatch.exists && app.buttons["password-submit"].exists { choose(app, app.buttons["password-submit"]) }
         if !app.tabBars.firstMatch.waitForExistence(timeout: 40) { dump("review-signin") }
         XCTAssertTrue(app.tabBars.firstMatch.exists, "the password sign-in didn't reach Home")
         shot("review-02-home", wait: 4)
@@ -535,6 +539,21 @@ final class Walkthrough: XCTestCase {
     }
 
     /// Play/Pause when the position stands still (a menu opened with OK paused it).
+    /// tvOS's full-screen keyboard is up (its Next or Done button shows).
+    private func keyboardUp() -> Bool { keyboardButton().waitForExistence(timeout: 3) }
+
+    private func keyboardButton() -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label IN[c] {'next', 'done', 'Next', 'Done'}")).firstMatch
+    }
+
+    /// The full-screen keyboard's Next or Done, chosen with the remote.
+    private func keyboardDone() {
+        let button = keyboardButton()
+        XCTAssertTrue(button.waitForExistence(timeout: 10), "no Next or Done on the keyboard")
+        choose(app, button)
+        Thread.sleep(forTimeInterval: 1.5)
+    }
+
     private func keepPlaying(_ exact: XCUIElement) {
         let a = seconds(exact)
         Thread.sleep(forTimeInterval: 1.5)
