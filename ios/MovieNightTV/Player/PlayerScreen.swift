@@ -160,6 +160,18 @@ struct SubtitleSearchSheet: View {
                             .padding(.top, 24)
                     }
                 }
+                // What was found before first (short), where Remove is in
+                // reach of the remote, above a long list of results.
+                let removable = play.online.filter(\.canRemove)
+                if !removable.isEmpty {
+                    Section("Found Earlier") {
+                        ForEach(removable) { o in
+                            Button(role: .destructive) { Task { await play.remove(o) } } label: {
+                                Label("Remove \(o.label)", systemImage: "trash")
+                            }
+                        }
+                    }
+                }
                 Section {
                     if play.searching {
                         HStack(spacing: 20) { ProgressView(); Text("Searching").foregroundStyle(.secondary) }
@@ -183,16 +195,6 @@ struct SubtitleSearchSheet: View {
                         if f.results.isEmpty && f.notes.isEmpty { Text("Nothing found").foregroundStyle(.secondary) }
                         if f.hidden > 0 && !play.machine {
                             Button("Show \(f.hidden) Machine-Translated") { play.showMachine() }
-                        }
-                    }
-                }
-                let removable = play.online.filter(\.canRemove)
-                if !removable.isEmpty {
-                    Section("Found Earlier") {
-                        ForEach(removable) { o in
-                            Button(role: .destructive) { Task { await play.remove(o) } } label: {
-                                Label("Remove \(o.label)", systemImage: "trash")
-                            }
                         }
                     }
                 }

@@ -71,6 +71,10 @@ struct SystemPlayer: UIViewControllerRepresentable {
         /// What the menus and buttons were last built from: rebuilt only
         /// when it changes, so an open menu isn't closed under the remote.
         private var built = ""
+        /// Counts the builds: each menu's identifier carries it, because
+        /// the system player keeps a menu it has shown by its identifier
+        /// and showed the old delay after a rebuild under the same one.
+        private var generation = 0
         private var metadataFor: String?
 
         init(play: PlayerModel, downloadSubtitles: @escaping () -> Void) {
@@ -123,6 +127,7 @@ struct SystemPlayer: UIViewControllerRepresentable {
                              "\(play.subtitle != nil)"].joined(separator: "|")
             guard signature != built else { return }
             built = signature
+            generation += 1
             vc.transportBarCustomMenuItems = menus(w)
             var actions: [UIAction] = []
             if play.upNext != nil {
@@ -174,14 +179,14 @@ struct SystemPlayer: UIViewControllerRepresentable {
                 })
             }
             if !tools.isEmpty { subItems.append(UIMenu(options: .displayInline, children: tools)) }
-            out.append(UIMenu(title: "Subtitles", image: UIImage(systemName: "captions.bubble"), identifier: UIMenu.Identifier("mn.subtitles"), children: subItems))
+            out.append(UIMenu(title: "Subtitles", image: UIImage(systemName: "captions.bubble"), identifier: UIMenu.Identifier("mn.subtitles.\(generation)"), children: subItems))
 
             // Audio, for a converted stream (the file's own tracks are in
             // the player's own Audio menu).
             if w.isHLS {
                 let audio = PlayerChoices.audio(w, current: play.audio)
                 if !audio.isEmpty {
-                    out.append(UIMenu(title: "Audio", image: UIImage(systemName: "speaker.wave.2"), identifier: UIMenu.Identifier("mn.audio"), children: audio.map { c in
+                    out.append(UIMenu(title: "Audio", image: UIImage(systemName: "speaker.wave.2"), identifier: UIMenu.Identifier("mn.audio.\(generation)"), children: audio.map { c in
                         UIAction(title: c.label, subtitle: c.detail, state: c.selected ? .on : .off) { [weak self] _ in
                             self?.play.chooseAudio(c.value)
                         }
@@ -190,7 +195,7 @@ struct SystemPlayer: UIViewControllerRepresentable {
             }
 
             // Speed.
-            out.append(UIMenu(title: "Speed", image: UIImage(systemName: "gauge.with.dots.needle.67percent"), identifier: UIMenu.Identifier("mn.speed"),
+            out.append(UIMenu(title: "Speed", image: UIImage(systemName: "gauge.with.dots.needle.67percent"), identifier: UIMenu.Identifier("mn.speed.\(generation)"),
                               children: PlayerChoices.speeds(PlayerModel.speeds, current: play.speed).map { c in
                 UIAction(title: c.label, state: c.selected ? .on : .off) { [weak self] _ in self?.play.chooseSpeed(c.value) }
             }))
