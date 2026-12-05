@@ -42,7 +42,7 @@ public enum PlayerChoices {
                                   value: .track(t.index), selected: current == .track(t.index)))
         }
         for o in online {
-            let detail = [o.source.isEmpty ? nil : o.source, o.hearingImpaired ? "HI" : nil].compactMap { $0 }
+            let detail = [sourceName(o.source), o.hearingImpaired ? "HI" : nil].compactMap { $0 }
             out.append(MenuChoice(id: "o\(o.id)", label: Words.language(o.language) ?? o.label,
                                   detail: detail.isEmpty ? nil : detail.joined(separator: " · "),
                                   value: .online(o.id), selected: current == .online(o.id)))
@@ -109,6 +109,20 @@ public enum PlayerChoices {
         f.timeZone = timeZone
         f.setLocalizedDateFormatFromTemplate("jmm")
         return "Ends at " + f.string(from: now.addingTimeInterval(left))
+    }
+
+    /// A subtitle site as it names itself ("opensubtitles" is OpenSubtitles);
+    /// one this app doesn't know keeps the server's word.
+    public static func sourceName(_ source: String) -> String? {
+        switch source.lowercased() {
+        case "": return nil
+        case "opensubtitles": return "OpenSubtitles"
+        case "subdl": return "SubDL"
+        case "gestdown": return "Gestdown"
+        case "podnapisi": return "Podnapisi"
+        case "subsource": return "SubSource"
+        default: return source
+        }
     }
 
     private static func trackName(language: String?, label: String) -> String {

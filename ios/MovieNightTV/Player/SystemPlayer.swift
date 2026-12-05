@@ -165,8 +165,7 @@ struct SystemPlayer: UIViewControllerRepresentable {
                         self.play.shiftDelay(-self.play.delay)
                     })
                 }
-                let delay = UIMenu(title: "Delay", image: UIImage(systemName: "timer"), children: steps)
-                delay.subtitle = Words.signedSeconds(play.delay)
+                let delay = UIMenu(title: "Delay", subtitle: Words.signedSeconds(play.delay), image: UIImage(systemName: "timer"), children: steps)
                 tools.append(delay)
             }
             if w.subtitleSearch {

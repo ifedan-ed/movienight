@@ -173,6 +173,8 @@ final class Walkthrough: XCTestCase {
             until(5, "the delay is +0.6 s") { app.staticTexts["player-delay"].label == "0.6" }
             openMenu("Subtitles")
             shot("tv-25-delay", wait: 0.5)
+            XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '+0.6 s'")).firstMatch.exists,
+                          "the Delay menu doesn't show +0.6 s")
             remote.press(.menu)
             Thread.sleep(forTimeInterval: 1)
             keepPlaying(exact)
@@ -224,7 +226,9 @@ final class Walkthrough: XCTestCase {
         choose(app, app.buttons["episode-\(show.lastOfSeason)"])
         let card = app.staticTexts["upnext-countdown"]
         XCTAssertTrue(app.staticTexts["player-exact"].waitForExistence(timeout: 60), "the player didn't open")
-        until(120, "the Up next card") { !card.label.isEmpty }
+        // It resumed near the end (where the resume point was left).
+        until(20, "playing near the end") { seconds(app.staticTexts["player-exact"]) > 600 }
+        until(150, "the Up next card (at \(seconds(app.staticTexts["player-exact"])) s)") { !card.label.isEmpty }
         shot("tv-30-up-next", wait: 1)
         // The card's own words; its buttons (Play Next Episode, Cancel) are
         // the player's contextual buttons, which tvOS keeps out of the

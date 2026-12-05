@@ -64,7 +64,7 @@ final class TVRulesTests: XCTestCase {
                       {"index":4,"label":"English SDH","language":"eng","hearing_impaired":true,"url":"/sub/4"},
                       {"index":5,"label":"PGS","language":"fre"}]}
         """#)
-        let online = try API.decoder.decode([OnlineSubtitle].self, from: Data(#"[{"id":12,"label":"English · OpenSubtitles","language":"en","url":"/o/12","source":"OpenSubtitles"}]"#.utf8))
+        let online = try API.decoder.decode([OnlineSubtitle].self, from: Data(#"[{"id":12,"label":"English · OpenSubtitles","language":"en","url":"/o/12","source":"opensubtitles"}]"#.utf8))
         let list = PlayerChoices.subtitles(w, online: online, current: .online(12))
         XCTAssertEqual(list.map(\.id), ["off", "t3", "t4", "t5", "o12"])
         XCTAssertEqual(list.map(\.label), ["Off", "English", "English", "French", "English"])
@@ -142,5 +142,14 @@ extension TVRulesTests {
         let e9 = try decoder.decode(NextEpisode.self, from: Data(#"{"season":1,"episode":9,"label":"S1 E9"}"#.utf8))
         XCTAssertEqual(ResumeRule.of(show, next: e8)?.positionS, 600)
         XCTAssertNil(ResumeRule.of(show, next: e9))
+    }
+}
+
+extension TVRulesTests {
+    func testSubtitleSitesByTheirOwnNames() {
+        XCTAssertEqual(PlayerChoices.sourceName("opensubtitles"), "OpenSubtitles")
+        XCTAssertEqual(PlayerChoices.sourceName("subdl"), "SubDL")
+        XCTAssertEqual(PlayerChoices.sourceName("newsite"), "newsite")
+        XCTAssertNil(PlayerChoices.sourceName(""))
     }
 }
