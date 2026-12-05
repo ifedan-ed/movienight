@@ -85,6 +85,62 @@ final class Walkthrough: XCTestCase {
         shot("store-10-profile", wait: 4)
     }
 
+    // ------------------------------------------------------------ App Review
+
+    /// What App Review does with the TV, on the real server as its review
+    /// account: the password sign-in (not the code), a public-domain film
+    /// opened from Search, Play, the position moving, the remote's right
+    /// arrow jumping ahead. Runs only with the review account's sign-in in
+    /// the run (scripts/tv-walk.sh with TV_WALK_REVIEW=1); skipped otherwise.
+    func test8ReviewerPlay() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let user = env["MN_WALK_REVIEW_USER"], !user.isEmpty,
+              let password = env["MN_WALK_REVIEW_PASSWORD"], !password.isEmpty else {
+            throw XCTSkip("no review account in this run")
+        }
+        app.launchEnvironment["MN_E2E_RESET"] = "1"
+        app.launch()
+        XCTAssertTrue(app.buttons["use-password"].waitForExistence(timeout: 30), "no Use a Password")
+        choose(app, app.buttons["use-password"])
+        let name = app.textFields["tv-username"]
+        XCTAssertTrue(name.waitForExistence(timeout: 10), "no username field")
+        shot("review-01-password", wait: 1)
+        choose(app, name)
+        Thread.sleep(forTimeInterval: 1.5)
+        app.typeText(user + "\n")
+        Thread.sleep(forTimeInterval: 1.5)
+        let secret = app.secureTextFields["tv-password"]
+        XCTAssertTrue(secret.waitForExistence(timeout: 10), "no password field")
+        if !app.keyboards.firstMatch.exists { choose(app, secret); Thread.sleep(forTimeInterval: 1.5) }
+        app.typeText(password + "\n")
+        Thread.sleep(forTimeInterval: 2)
+        if app.buttons["password-submit"].exists && !app.tabBars.firstMatch.exists { choose(app, app.buttons["password-submit"]) }
+        if !app.tabBars.firstMatch.waitForExistence(timeout: 40) { dump("review-signin") }
+        XCTAssertTrue(app.tabBars.firstMatch.exists, "the password sign-in didn't reach Home")
+        shot("review-02-home", wait: 4)
+
+        search("Nosferatu")
+        openFirst("Nosferatu")
+        XCTAssertTrue(app.staticTexts["title-name"].waitForExistence(timeout: 30), "the film's page didn't open")
+        shot("review-03-title", wait: 3)
+        let over = app.buttons["title-start-over"]
+        choose(app, over.waitForExistence(timeout: 10) ? over : app.buttons["title-play"])
+        let exact = app.staticTexts["player-exact"]
+        XCTAssertTrue(exact.waitForExistence(timeout: 60), "the player didn't open")
+        until(60, "the film started") { seconds(exact) > 2 }
+        let a = seconds(exact)
+        Thread.sleep(forTimeInterval: 5)
+        XCTAssertGreaterThan(seconds(exact), a + 3, "the position didn't move")
+        shot("review-04-playing", wait: 0)
+        Thread.sleep(forTimeInterval: 6)
+        let b = seconds(exact)
+        remote.press(.right)
+        Thread.sleep(forTimeInterval: 2)
+        let jumped = seconds(exact) - b
+        XCTAssertTrue((9...16).contains(jumped), "right arrow moved \(jumped) s, not about 10 + 2")
+        shot("review-05-seeked", wait: 0.5)
+    }
+
     // ------------------------------------------------------------ signing in
 
     /// A new TV: the address, the code (entered here as a phone enters
