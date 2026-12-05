@@ -145,7 +145,8 @@ What it does, with the Android TV app as the feature reference
   hide the controls and leave), and the TV matches the film's frame rate
   and dynamic range. Movie Night's parts are added through its extension
   points: the transport bar's Subtitles menu (the file's tracks, those
-  found online, the delay, Download Subtitles), Audio for a converted
+  found online, the delay in steps of a tenth, a half and a whole second,
+  Download Subtitles), Audio for a converted
   stream, Speed and Next Episode; Skip Intro; the title, plot, chapters and
   a Details tab (cast, the stream) in the info panel; and the subtitle
   lines, drawn by the app from the player's clock under the controls.
@@ -276,6 +277,6 @@ simulator and an Apple TV simulator, unsigned).
   phone would), tries a wrong PIN and the right one, walks every tab, a
   title, a person and a season, plays The Martian (the position moves, the
   right arrow jumps 10 s, a subtitle found online shows, the delay moves
-  +0.3 s, the subtitle is removed again, Menu returns to the title), and
+  +0.6 s, the subtitle is removed again, Menu returns to the title), and
   plays The Sketch Show's last episode of season 1 from near its end into
   Up next and season 2's first episode.

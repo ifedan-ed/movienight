@@ -151,7 +151,8 @@ final class Walkthrough: XCTestCase {
         openMenu("Subtitles")
         shot("tv-22-subtitles-menu", wait: 1)
         let download = control("Download Subtitles")
-        if download.waitForExistence(timeout: 5) {
+        XCTAssertTrue(download.waitForExistence(timeout: 5), "no Download Subtitles in the Subtitles menu")
+        if download.exists {
             chooseInMenu(download)
             let result = app.buttons["sub-result"].firstMatch
             XCTAssertTrue(result.waitForExistence(timeout: 60), "no subtitles found")
@@ -299,21 +300,14 @@ final class Walkthrough: XCTestCase {
     /// presses are the fixed ones, checked where it does.
     private func openMenu(_ name: String) {
         let button = control(name)
-        // The bar still up from the last menu: its buttons are on screen
-        // and the focus on them already.
+        // With the bar hidden, OK shows it (and pauses); its buttons are
+        // above the scrubber.
         if !(button.exists && button.isHittable) {
             remote.press(.select)
             Thread.sleep(forTimeInterval: 1.5)
-            remote.press(.up)
-            Thread.sleep(forTimeInterval: 1)
         }
         XCTAssertTrue(button.waitForExistence(timeout: 5), "no \(name) menu in the transport bar")
-        for _ in 0..<5 where !button.hasFocus {
-            let now = focused(app)
-            guard now.exists, button.exists else { break }
-            remote.press(button.frame.midX > now.frame.midX ? .right : .left)
-            Thread.sleep(forTimeInterval: 0.6)
-        }
+        focus(app, button, presses: 8)
         dump("tv-dbg-menu-\(name)")
         remote.press(.select)
         Thread.sleep(forTimeInterval: 1.5)
