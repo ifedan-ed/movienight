@@ -1,4 +1,4 @@
-// A title: hero, scores (Movie Night, TMDB, IMDb, Rotten Tomatoes, ...), Play /
+// A title: hero, scores (Reelwise, TMDB, IMDb, Rotten Tomatoes, ...), Play /
 // Request, the five actions, ratings and comments, details, seasons, cast,
 // collection and "More like this".
 import { useEffect, useState } from "react";
@@ -54,7 +54,7 @@ function ScoreChips({ d, scores }: { d: TitleDetail; scores: Scores | null | und
   const tag = (text: string, bg: string, fg = "#000") => <Text style={[st.tag, { backgroundColor: bg, color: fg }]}>{text}</Text>;
   const out = [];
   const cm = d.community;
-  if (cm && cm.count) out.push(chip("shared", tag("Shared", colors.accent, colors.accentInk), String(cm.average), `${cm.count}`));
+  if (cm && cm.count) out.push(chip("shared", tag("Reelwise", colors.accent, colors.accentInk), String(cm.average), `${cm.count}`));
   if (d.vote) out.push(chip("tmdb", <Text style={{ color: colors.accent }}>★</Text>, String(d.vote), "TMDB"));
   if (scores?.imdb_rating) out.push(chip("imdb", tag("IMDb", "#f5c518"), String(scores.imdb_rating), undefined, d.imdb_url));
   if (scores?.rt_critics != null) out.push(chip("rt", <View style={[st.dot, { backgroundColor: scores.rt_critics >= 60 ? "#fa320a" : "#0ac855" }]} />, `${scores.rt_critics}%`, "critics", scores.rt_url));
@@ -150,7 +150,7 @@ export default function Title() {
           {d.tagline ? <Text style={st.tagline}>{d.tagline}</Text> : null}
           {d.overview ? <Text style={st.overview}>{d.overview}</Text> : null}
 
-          <SectionTitle title="Ratings on Movie Night" sub={d.community?.count ? `${d.community.average}/10 from ${d.community.count}` : null} />
+          <SectionTitle title="Ratings on Reelwise" sub={d.community?.count ? `${d.community.average}/10 from ${d.community.count}` : null} />
           {mine ? (
             <View style={[st.rcard, { borderColor: "rgba(245,183,59,0.4)" }]}>
               <Text style={st.rhead}>You  <Text style={{ color: colors.accent }}>{"★".repeat(Math.round(mine.rating / 2))}</Text>  {mine.rating}/10</Text>

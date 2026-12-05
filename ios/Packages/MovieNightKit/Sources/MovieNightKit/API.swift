@@ -226,7 +226,7 @@ public final class API: @unchecked Sendable {
         } catch {
             // A server answer this app can't read: a bug on one side, said
             // plainly (and reported, by the app's error reporter).
-            throw APIError(-1, "Movie Night's answer couldn't be read")
+            throw APIError(-1, "Reelwise's answer couldn't be read")
         }
     }
 

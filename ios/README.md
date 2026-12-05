@@ -5,8 +5,9 @@ beside it the Apple TV app ([Apple TV](#apple-tv) below). It
 replaces the Expo app on iOS under the same bundle id
 (`com.example.movienight`, App Store Connect app 0000000000, team
 YOURTEAMID), as version 1.1.0, so it ships as an update of the store app.
-On the App Store it is called Reelwise (since 2026-12-02), the name under
-its icon and on Home and the sign-in screen; the server is still Movie Night.
+On the App Store it is called Reelwise (since 2026-12-02), and every screen,
+message and device name in the iPhone and Apple TV apps says Reelwise (the
+server is Reelwise too; folders, targets and bundle ids keep the old name).
 It talks only to the Movie Night API (`/api/v1`), the same one the website,
 the Android phone app and the Android TV app use.
 
@@ -277,6 +278,17 @@ simulator and an Apple TV simulator, unsigned).
   routes). A simulator build is unsigned, so it gets no APNs token: the
   registration and a real notification are checked on a device, with the
   ad hoc build.
+- Two other runs of the same script, with no household:
+  `TV_WALK_STORE=1 scripts/tv-walk.sh OUT_DIR` takes the App Store's Apple
+  TV screenshots (`test0StoreShots`: Home, Movies, Search, a film, a
+  person, a show and its season, My Lists, the profile) against the
+  made-up catalogue (`mobile/store-demo`), signed in by the test-only
+  `MN_E2E_TOKEN`; `TV_WALK_REVIEW=1 scripts/tv-walk.sh OUT_DIR` does what
+  App Review does (`test8ReviewerPlay`: the review account's password
+  sign-in on the live server, a film opened from Search, Play, the
+  position moving, the right arrow jumping ahead), with the password from
+  `/path/to/secrets/movienight-appreview-password` and the sign-in's device
+  token deleted afterwards.
 - The Apple TV walkthrough (`MovieNightTVWalk`, XCUITest pressing the
   Siri Remote's buttons) runs in the same workflow against the live
   server, started from a feature branch's checkout here by

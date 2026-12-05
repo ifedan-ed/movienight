@@ -165,8 +165,8 @@ public enum Words {
     /// "3 changes made on this phone weren't saved: ..."
     public static func lostChanges(_ n: Int) -> String {
         n == 1
-            ? "1 change made on this phone wasn't saved: it was still waiting to reach Movie Night when this phone was signed out."
-            : "\(n) changes made on this phone weren't saved: they were still waiting to reach Movie Night when this phone was signed out."
+            ? "1 change made on this phone wasn't saved: it was still waiting to reach Reelwise when this phone was signed out."
+            : "\(n) changes made on this phone weren't saved: they were still waiting to reach Reelwise when this phone was signed out."
     }
 }
 

@@ -1,7 +1,9 @@
 # Movie Night for Android (and the Expo iPhone app)
 
 The Android phone app for Movie Night, built with Expo (SDK 57) and Expo
-Router. It talks only to your Movie Night server's API (`/api/v1`), the
+Router. The app is called Reelwise on screen (its name under the icon, Home,
+the sign-in screen and the Android TV sign-in); package names stay as they
+were. It talks only to your Movie Night server's API (`/api/v1`), the
 same one the website uses, so what you do in one shows up in the other.
 
 The same code builds the Expo iPhone app, which the App Store has until the

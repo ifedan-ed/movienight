@@ -22,11 +22,11 @@ import MovieNightKit
 ///   another phone's Sign in a TV), and the phone is in.
 enum Auth {
     /// The name this phone or TV shows under the account's signed-in
-    /// devices: "Movie Night on iPhone", "Movie Night on Apple TV".
+    /// devices: "Reelwise on iPhone", "Reelwise on Apple TV".
     static var deviceName: String {
         // The system gives apps only the model's name ("iPhone", "Apple
         // TV"), never the person's own name for the device.
-        "Movie Night on \(UIDevice.current.model)"
+        "Reelwise on \(UIDevice.current.model)"
     }
 
     /// What the server at `server` offers, or nil when it can't be told (no

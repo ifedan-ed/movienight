@@ -16,7 +16,7 @@ appId: com.example.movienight
 - launchApp:
     clearState: true
 - extendedWaitUntil:
-    visible: "Movie Night address"
+    visible: "Reelwise address"
     timeout: 60000
 - openLink: "movienight://e2e-signin?token=${MAESTRO_TV_SEARCH_ACCESS}&server=https%3A%2F%2Fmovienight.example.com"
 - extendedWaitUntil:

@@ -87,6 +87,10 @@ jobs:
           # xcodebuild hands TEST_RUNNER_* to the test runner without the prefix.
           TEST_RUNNER_MN_WALK_SERVER: ${{ secrets.MN_WALK_SERVER }}
           TEST_RUNNER_MN_WALK_TOKEN: ${{ secrets.MN_WALK_TOKEN }}
+          # The review account's sign-in, only for test8ReviewerPlay
+          # (tv-walk.sh TV_WALK_REVIEW=1); unset otherwise.
+          TEST_RUNNER_MN_WALK_REVIEW_USER: ${{ secrets.MN_WALK_REVIEW_USER }}
+          TEST_RUNNER_MN_WALK_REVIEW_PASSWORD: ${{ secrets.MN_WALK_REVIEW_PASSWORD }}
           # Some of the walkthrough's tests only (their names, spaces
           # between), when the variable is set; every test otherwise.
           MN_WALK_ONLY: ${{ vars.MN_WALK_ONLY }}

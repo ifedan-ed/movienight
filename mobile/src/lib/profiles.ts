@@ -82,7 +82,7 @@ export async function selectProfile(p: Profile, pin: string, onSwitched: () => v
     await flush();
     const n = await waiting();
     if (n) {
-      throw new WaitingChanges(`${n} ${n === 1 ? "change hasn't" : "changes haven't"} reached Movie Night yet. Try again when this device is online.`);
+      throw new WaitingChanges(`${n} ${n === 1 ? "change hasn't" : "changes haven't"} reached Reelwise yet. Try again when this device is online.`);
     }
   }
   await api.post<ProfileSelectOut>(`/api/v1/profiles/${p.id}/select`, { pin });

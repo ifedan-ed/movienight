@@ -1,5 +1,5 @@
-// Lists: yours (Watchlist, Favorites, Ratings, your own lists), then Movie Night
-// and MDBList lists; filter by Starred / Yours / Movie Night / MDBList.
+// Lists: yours (Watchlist, Favorites, Ratings, your own lists), then Reelwise
+// and MDBList lists; filter by Starred / Yours / Reelwise / MDBList.
 import { useState } from "react";
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Image } from "expo-image";
@@ -15,8 +15,8 @@ import { colors, gutter, img } from "@/lib/theme";
 import type { ListSummary, ListsOut } from "@/lib/types";
 
 type Filter = "all" | "starred" | "mine" | "shared" | "mdblist";
-const FILTERS: [Filter, string][] = [["all", "All"], ["starred", "Starred"], ["mine", "Yours"], ["shared", "Shared"], ["mdblist", "MDBList"]];
-const GROUP_LABEL: Record<string, string> = { mine: "Your lists", shared: "Shared lists", mdblist: "MDBList lists" };
+const FILTERS: [Filter, string][] = [["all", "All"], ["starred", "Starred"], ["mine", "Yours"], ["shared", "Reelwise"], ["mdblist", "MDBList"]];
+const GROUP_LABEL: Record<string, string> = { mine: "Your lists", shared: "Reelwise lists", mdblist: "MDBList lists" };
 
 function Collage({ posters }: { posters: string[] }) {
   return (

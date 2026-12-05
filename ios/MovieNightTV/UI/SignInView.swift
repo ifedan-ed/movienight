@@ -52,7 +52,7 @@ private struct AddressStep: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 40) {
             Brand()
-            Text("Movie Night address").font(.title3).foregroundStyle(.secondary)
+            Text("Reelwise address").font(.title3).foregroundStyle(.secondary)
             TextField("movienight.example.com", text: $address)
                 .textContentType(.URL)
                 .keyboardType(.URL)
@@ -157,7 +157,7 @@ private struct CodeStep: View {
             start = try await model.api.open("POST", server: model.server, "/api/v1/app/pair",
                                              In(device: Auth.deviceName, user: model.lastUser.isEmpty ? nil : model.lastUser))
         } catch let e as APIError {
-            error = e.isOffline ? "Movie Night at \(ServerAddress.display(model.server)) doesn't answer." : e.message
+            error = e.isOffline ? "Reelwise at \(ServerAddress.display(model.server)) doesn't answer." : e.message
             return
         } catch {
             return

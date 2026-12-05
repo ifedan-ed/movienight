@@ -397,7 +397,7 @@ struct LinkTVView: View {
         .sheet(isPresented: $scanning) {
             QRScanner { text in
                 scanning = false
-                if let c = PairCode.fromScan(text) { code = c } else { error = "That isn't a Movie Night code" }
+                if let c = PairCode.fromScan(text) { code = c } else { error = "That isn't a Reelwise code" }
             }
             .ignoresSafeArea()
         }

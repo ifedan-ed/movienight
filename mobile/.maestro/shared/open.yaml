@@ -1,4 +1,4 @@
-# Open one of the app's own links; on an iPhone, say yes to "Open in Movie Night?".
+# Open one of the app's own links; on an iPhone, say yes to "Open in Reelwise?".
 appId: com.example.movienight
 ---
 - openLink: ${LINK}

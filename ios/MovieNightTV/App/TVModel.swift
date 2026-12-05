@@ -214,13 +214,17 @@ final class TVModel {
     /// starts the app with MN_E2E_RESET=1 to begin signed out, as a new TV
     /// does, and MN_E2E_SERVER for the address the test would otherwise
     /// type with the remote. The sign-in itself is the real one: the test
-    /// enters the code the screen shows, as a phone does.
+    /// enters the code the screen shows, as a phone does. MN_E2E_TOKEN
+    /// starts signed in, for the made-up catalogue's static server only.
     private static func applyTestLaunch() {
         let env = ProcessInfo.processInfo.environment
         if env["MN_E2E_RESET"] == "1" {
             for key in ["token", "device", "user", "server"] { Keychain.remove(key) }
         }
         if let s = env["MN_E2E_SERVER"], !s.isEmpty { Keychain.set("server", API.normalize(s)) }
+        // The store screenshots' made-up catalogue (mobile/store-demo) is
+        // static files with no sign-in: the test hands its token over.
+        if let t = env["MN_E2E_TOKEN"], !t.isEmpty { Keychain.set("token", t) }
     }
     #endif
 }

@@ -11,7 +11,7 @@ public enum ServerAddress {
     public static func problem(_ input: String) -> String? {
         let s = input.trimmingCharacters(in: .whitespacesAndNewlines)
         let lower = s.lowercased()
-        if s.isEmpty { return "Type your Movie Night address" }
+        if s.isEmpty { return "Type your Reelwise address" }
         if lower.hasPrefix("http://") { return "Use the https:// address. Plain http:// would send your sign-in unprotected." }
         if s.contains("://") && !lower.hasPrefix("https://") { return "Use the https:// address" }
         if s.contains(" ") { return "An address has no spaces" }

@@ -2,7 +2,9 @@
 
 A native Android TV app for Movie Night: Jetpack Compose for TV (androidx.tv
 Material) for the screens and Media3 ExoPlayer for playback. It talks to the
-same Movie Night API as the phone app. Why it is its own app, and what it
+same Movie Night API as the phone app. On the TV it is called Reelwise: the
+launcher entry, the sign-in screen ("Reelwise address") and its messages
+(package names stay as they were). Why it is its own app, and what it
 leaves to the phone, is in [docs/tv-design.md](../docs/tv-design.md).
 
 ## What it does

@@ -39,6 +39,6 @@ final class TVAppTests: XCTestCase {
 
     /// The name under the account's signed-in devices says it is a TV.
     func testTheDeviceNameSaysAppleTV() {
-        XCTAssertEqual(Auth.deviceName, "Movie Night on Apple TV")
+        XCTAssertEqual(Auth.deviceName, "Reelwise on Apple TV")
     }
 }

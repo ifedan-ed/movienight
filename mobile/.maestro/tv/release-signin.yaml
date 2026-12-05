@@ -7,7 +7,7 @@ appId: com.example.movienight
 - launchApp:
     clearState: true
 - extendedWaitUntil:
-    visible: "Movie Night address"
+    visible: "Reelwise address"
     timeout: 60000
 - takeScreenshot: rel-01-address
 # The address box has the focus: type, and the keyboard's Go goes on.

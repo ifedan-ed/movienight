@@ -9,7 +9,7 @@ struct ListsView: View {
     @State private var lists = Loader<ListsOut>()
     @State private var filter = "all"
 
-    static let groups = [("mine", "Your lists"), ("shared", "Movie Night lists"), ("mdblist", "MDBList lists")]
+    static let groups = [("mine", "Your lists"), ("shared", "Reelwise lists"), ("mdblist", "MDBList lists")]
 
     var body: some View {
         List {

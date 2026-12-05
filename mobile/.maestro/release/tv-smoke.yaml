@@ -7,6 +7,6 @@ appId: ${MN_APP_ID}
 - launchApp:
     clearState: true
 - extendedWaitUntil:
-    visible: "Movie Night address"
+    visible: "Reelwise address"
     timeout: 60000
 - takeScreenshot: tv-address

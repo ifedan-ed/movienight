@@ -32,6 +32,119 @@ final class Walkthrough: XCTestCase {
         app.launchEnvironment["MN_E2E_SERVER"] = walk.server
     }
 
+    // ------------------------------------------------------------ store
+
+    /// The App Store's Apple TV screenshots (1920x1080), against the
+    /// made-up catalogue (mobile/store-demo: invented titles and art, as
+    /// App Review asks after the 4.1(a) rejection), never the real
+    /// library. Runs only when the walkthrough's server is that catalogue
+    /// (scripts/tv-walk.sh with TV_WALK_STORE=1); skipped otherwise.
+    func test0StoreShots() throws {
+        guard walk.server.hasSuffix("/store-demo") else { throw XCTSkip("not the made-up catalogue") }
+        app.launchEnvironment["MN_E2E_RESET"] = "1"
+        app.launchEnvironment["MN_E2E_TOKEN"] = walk.token
+        app.launch()
+        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), "Home didn't open")
+        shot("store-01-home", wait: 6)
+        remote.press(.down)
+        remote.press(.down)
+        remote.press(.right)
+        shot("store-02-home-rows", wait: 4)
+        tab("Movies")
+        remote.press(.down)
+        shot("store-03-movies", wait: 5)
+
+        // A film: Search, its page, a person from its cast.
+        search("space")
+        shot("store-04-search", wait: 4)
+        openFirst("The Space Between Lighthouses")
+        XCTAssertTrue(app.staticTexts["title-name"].waitForExistence(timeout: 30), "the film's page didn't open")
+        shot("store-05-title", wait: 5)
+        let person = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'person-'")).firstMatch
+        if person.waitForExistence(timeout: 10) {
+            choose(app, person)
+            XCTAssertTrue(app.staticTexts["person-name"].waitForExistence(timeout: 30), "the person's page didn't open")
+            shot("store-06-person", wait: 4)
+            remote.press(.menu)
+        }
+
+        // A show and its season.
+        search("space")
+        openFirst("Spaceport Nine")
+        XCTAssertTrue(app.staticTexts["title-name"].waitForExistence(timeout: 30), "the show's page didn't open")
+        shot("store-07-show", wait: 5)
+        choose(app, app.buttons["season-1"])
+        XCTAssertTrue(app.staticTexts["season-name"].waitForExistence(timeout: 30), "the season didn't open")
+        shot("store-08-season", wait: 4)
+
+        tab("My Lists")
+        remote.press(.down)
+        shot("store-09-lists", wait: 5)
+        tab("Sam")
+        XCTAssertTrue(app.staticTexts["profile-name"].waitForExistence(timeout: 20), "the profile didn't open")
+        shot("store-10-profile", wait: 4)
+    }
+
+    // ------------------------------------------------------------ App Review
+
+    /// What App Review does with the TV, on the real server as its review
+    /// account: the password sign-in (not the code), a public-domain film
+    /// opened from Search, Play, the position moving, the remote's right
+    /// arrow jumping ahead. Runs only with the review account's sign-in in
+    /// the run (scripts/tv-walk.sh with TV_WALK_REVIEW=1); skipped otherwise.
+    func test8ReviewerPlay() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let user = env["MN_WALK_REVIEW_USER"], !user.isEmpty,
+              let password = env["MN_WALK_REVIEW_PASSWORD"], !password.isEmpty else {
+            throw XCTSkip("no review account in this run")
+        }
+        app.launchEnvironment["MN_E2E_RESET"] = "1"
+        app.launch()
+        XCTAssertTrue(app.buttons["use-password"].waitForExistence(timeout: 30), "no Use a Password")
+        choose(app, app.buttons["use-password"])
+        let name = app.textFields["tv-username"]
+        XCTAssertTrue(name.waitForExistence(timeout: 10), "no username field")
+        shot("review-01-password", wait: 1)
+        // Each field opens tvOS's full-screen keyboard: the words typed
+        // there, then its own Next or Done button (a typed return does
+        // nothing there).
+        choose(app, name)
+        Thread.sleep(forTimeInterval: 1.5)
+        app.typeText(user)
+        keyboardDone()
+        let secret = app.secureTextFields["tv-password"]
+        XCTAssertTrue(secret.waitForExistence(timeout: 10), "no password field")
+        if !keyboardUp() { choose(app, secret); Thread.sleep(forTimeInterval: 1.5) }
+        app.typeText(password)
+        keyboardDone()
+        Thread.sleep(forTimeInterval: 2)
+        if !app.tabBars.firstMatch.exists && app.buttons["password-submit"].exists { choose(app, app.buttons["password-submit"]) }
+        if !app.tabBars.firstMatch.waitForExistence(timeout: 40) { dump("review-signin") }
+        XCTAssertTrue(app.tabBars.firstMatch.exists, "the password sign-in didn't reach Home")
+        shot("review-02-home", wait: 4)
+
+        search("Nosferatu")
+        openFirst("Nosferatu")
+        XCTAssertTrue(app.staticTexts["title-name"].waitForExistence(timeout: 30), "the film's page didn't open")
+        shot("review-03-title", wait: 3)
+        let over = app.buttons["title-start-over"]
+        choose(app, over.waitForExistence(timeout: 10) ? over : app.buttons["title-play"])
+        let exact = app.staticTexts["player-exact"]
+        XCTAssertTrue(exact.waitForExistence(timeout: 60), "the player didn't open")
+        until(60, "the film started") { seconds(exact) > 2 }
+        let a = seconds(exact)
+        Thread.sleep(forTimeInterval: 5)
+        XCTAssertGreaterThan(seconds(exact), a + 3, "the position didn't move")
+        shot("review-04-playing", wait: 0)
+        Thread.sleep(forTimeInterval: 6)
+        let b = seconds(exact)
+        remote.press(.right)
+        Thread.sleep(forTimeInterval: 2)
+        let jumped = seconds(exact) - b
+        XCTAssertTrue((9...16).contains(jumped), "right arrow moved \(jumped) s, not about 10 + 2")
+        shot("review-05-seeked", wait: 0.5)
+    }
+
     // ------------------------------------------------------------ signing in
 
     /// A new TV: the address, the code (entered here as a phone enters
@@ -426,6 +539,21 @@ final class Walkthrough: XCTestCase {
     }
 
     /// Play/Pause when the position stands still (a menu opened with OK paused it).
+    /// tvOS's full-screen keyboard is up (its Next or Done button shows).
+    private func keyboardUp() -> Bool { keyboardButton().waitForExistence(timeout: 3) }
+
+    private func keyboardButton() -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label IN[c] {'next', 'done', 'Next', 'Done'}")).firstMatch
+    }
+
+    /// The full-screen keyboard's Next or Done, chosen with the remote.
+    private func keyboardDone() {
+        let button = keyboardButton()
+        XCTAssertTrue(button.waitForExistence(timeout: 10), "no Next or Done on the keyboard")
+        choose(app, button)
+        Thread.sleep(forTimeInterval: 1.5)
+    }
+
     private func keepPlaying(_ exact: XCUIElement) {
         let a = seconds(exact)
         Thread.sleep(forTimeInterval: 1.5)

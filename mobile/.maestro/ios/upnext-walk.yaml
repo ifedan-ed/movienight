@@ -4,7 +4,7 @@ appId: com.example.movienight
 - launchApp:
     clearState: true
 - extendedWaitUntil:
-    visible: "Movie Night"
+    visible: "Reelwise"
     timeout: 60000
 - runFlow:
     file: link.yaml

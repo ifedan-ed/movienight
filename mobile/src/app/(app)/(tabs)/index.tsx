@@ -104,7 +104,7 @@ export default function Home() {
   return (
     <SafeAreaView edges={["top"]} style={{ flex: 1, backgroundColor: colors.bg }}>
       <ScrollView refreshControl={<RefreshControl {...wheel} tintColor={colors.accent} />} contentContainerStyle={{ paddingBottom: 40 }}>
-        <Text style={st.h1}>Movie Night</Text>
+        <Text style={st.h1}>Reelwise</Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: gutter, gap: 8, paddingVertical: 8 }}>
           {TABS.map(([id, label, icon]) => <Chip key={id} label={label} icon={icon} on={tab === id} onPress={() => { tap(); setTab(id); }} />)}
         </ScrollView>

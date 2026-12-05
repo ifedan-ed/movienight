@@ -19,7 +19,7 @@ final class TVRulesTests: XCTestCase {
         XCTAssertEqual(ServerAddress.problem("http://movienight.example.com"),
                        "Use the https:// address. Plain http:// would send your sign-in unprotected.")
         XCTAssertEqual(ServerAddress.problem("ftp://movienight.example.com"), "Use the https:// address")
-        XCTAssertEqual(ServerAddress.problem(""), "Type your Movie Night address")
+        XCTAssertEqual(ServerAddress.problem(""), "Type your Reelwise address")
         XCTAssertEqual(ServerAddress.problem("movie night.example.com"), "An address has no spaces")
     }
 

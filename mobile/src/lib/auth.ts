@@ -45,7 +45,7 @@ export function normalizeServer(input: string): string {
 function deviceName(): string {
   const name = Constants.deviceName || "";
   const os = Platform.isTV ? "Android TV" : Platform.OS === "ios" ? "iPhone" : Platform.OS === "android" ? "Android" : "Browser";
-  return (name ? `${name} (Movie Night app)` : `Movie Night app on ${os}`).slice(0, 100);
+  return (name ? `${name} (Reelwise app)` : `Reelwise app on ${os}`).slice(0, 100);
 }
 
 /** How this server lets people sign in, or null when it can't be told (no

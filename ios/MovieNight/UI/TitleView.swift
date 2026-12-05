@@ -371,7 +371,7 @@ struct ActionTile: View {
     }
 }
 
-/// The scores: Movie Night's own, TMDB, IMDb, Rotten Tomatoes, Metacritic,
+/// The scores: Reelwise's own, TMDB, IMDb, Rotten Tomatoes, Metacritic,
 /// Letterboxd and Trakt, each a chip (a tap opens the source where it has one).
 struct ScoreChips: View {
     let detail: TitleDetail
@@ -398,7 +398,7 @@ struct ScoreChips: View {
 
     private var items: [(String, String, String?)] {
         var out: [(String, String, String?)] = []
-        if let c = detail.community, c.count > 0, let a = c.average { out.append(("Movie Night", String(format: "%.1f", a), nil)) }
+        if let c = detail.community, c.count > 0, let a = c.average { out.append(("Reelwise", String(format: "%.1f", a), nil)) }
         if let v = detail.vote, v > 0 { out.append(("TMDB", String(format: "%.1f", v), nil)) }
         if let s = scores {
             if let i = s.imdbRating { out.append(("IMDb", String(format: "%.1f", i), detail.imdbUrl)) }

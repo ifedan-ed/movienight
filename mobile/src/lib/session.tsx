@@ -11,7 +11,7 @@ const DEFAULT_SERVER = "https://movienight.example.com";
 
 /** "3 changes made on this phone weren't saved: ..." */
 export function lostNote(n: number): string {
-  return `${n} ${n === 1 ? "change" : "changes"} made on this phone (ratings, ticks, lists, ...) ${n === 1 ? "wasn't" : "weren't"} saved: ${n === 1 ? "it was" : "they were"} still waiting to reach Movie Night when this phone was signed out.`;
+  return `${n} ${n === 1 ? "change" : "changes"} made on this phone (ratings, ticks, lists, ...) ${n === 1 ? "wasn't" : "weren't"} saved: ${n === 1 ? "it was" : "they were"} still waiting to reach Reelwise when this phone was signed out.`;
 }
 
 type Session = {

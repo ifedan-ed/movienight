@@ -6,8 +6,10 @@ now taken against this demo server instead: every title, person, studio and
 picture is invented (`catalog.py`, checked against TMDB for name clashes)
 and drawn from shapes (`art.py`, open-licence Google fonts).
 
-- `build.py OUT [--base URL]` writes the API answers the five screenshot
-  screens ask for (`api/v1/...json`, same shapes as the real server) and the
+- `build.py OUT [--base URL]` writes the API answers the phone's screenshot
+  screens and every Apple TV screen ask for (a person, a season, each list's
+  items, the collections, requests; no playback: the folder is static and
+  answers no POST) (`api/v1/...json`, same shapes as the real server) and the
   art (`art/<id>-poster.jpg`, `-backdrop.jpg`). Needs Python 3 with Pillow
   and `google-chrome`.
 - Served read-only at `https://movienight.example.com/store-demo/` from
@@ -17,6 +19,7 @@ and drawn from shapes (`art.py`, open-licence Google fonts).
 - `.maestro/shared/signin-demo.yaml` signs a test build in to it with
   `movienight://e2e-signin?token=store-demo&server=<that address>` (test
   builds only). `.maestro/store/screenshots.yaml` uses it; run it with
-  `store-screenshots-rerun.yml -F build_id=<e2e build>`.
+  `store-screenshots-rerun.yml -F build_id=<e2e build>`. The Apple TV's
+  screenshots: `TV_WALK_STORE=1 scripts/tv-walk.sh OUT_DIR` (ios/README.md).
 
 Leave out real titles, studios, streaming services and rating sites here.

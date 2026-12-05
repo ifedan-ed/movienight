@@ -91,8 +91,8 @@ struct ProfileView: View {
             Button("Sign out anyway", role: .destructive) { Task { await model.signOut() } }
             Button("Stay signed in", role: .cancel) {}
         } message: {
-            Text(model.waiting == 1 ? "1 change hasn't reached Movie Night yet and would be lost."
-                 : "\(model.waiting) changes haven't reached Movie Night yet and would be lost.")
+            Text(model.waiting == 1 ? "1 change hasn't reached Reelwise yet and would be lost."
+                 : "\(model.waiting) changes haven't reached Reelwise yet and would be lost.")
         }
     }
 

@@ -196,8 +196,8 @@ final class AppModel {
             await outbox.flush()
             let n = await outbox.waiting
             if n > 0 {
-                throw APIError(409, n == 1 ? "1 change hasn't reached Movie Night yet. Try again when this phone is online."
-                    : "\(n) changes haven't reached Movie Night yet. Try again when this phone is online.")
+                throw APIError(409, n == 1 ? "1 change hasn't reached Reelwise yet. Try again when this phone is online."
+                    : "\(n) changes haven't reached Reelwise yet. Try again when this phone is online.")
             }
         }
         struct PinIn: Encodable { var pin: String }

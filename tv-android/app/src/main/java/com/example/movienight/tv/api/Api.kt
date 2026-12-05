@@ -217,7 +217,7 @@ class Api(private val session: Session) {
 
         /** The name this TV shows under the account's signed-in devices. */
         fun deviceName(context: Context): String =
-            (android.provider.Settings.Global.getString(context.contentResolver, "device_name") ?: Build.MODEL).let { "Movie Night on $it" }
+            (android.provider.Settings.Global.getString(context.contentResolver, "device_name") ?: Build.MODEL).let { "Reelwise on $it" }
     }
 }
 

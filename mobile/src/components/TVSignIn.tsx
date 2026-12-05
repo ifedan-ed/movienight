@@ -103,7 +103,7 @@ export function TVSignIn() {
   return (
     <SafeAreaView style={st.screen}>
       <View style={st.top}>
-        <Text style={st.brand}>Movie Night</Text>
+        <Text style={st.brand}>Reelwise</Text>
         {!askAddress ? (
           <Pressable onPress={() => setStep({ kind: "address" })} accessibilityRole="button" accessibilityLabel="Change address"
             style={({ focused }) => [st.host, focused && focusRing]}>
@@ -238,11 +238,11 @@ function AddressStep({ initial, failed, onDone, onCancel }: {
   const go = () => { const n = normalizeServer(value); if (n) onDone(n); };
   return (
     <View style={st.form}>
-      <Text style={st.label}>Movie Night address</Text>
+      <Text style={st.label}>Reelwise address</Text>
       <Field value={value} onChangeText={setValue} autoCapitalize="none" autoCorrect={false} keyboardType="url"
         returnKeyType="go" submitBehavior="blurAndSubmit" onSubmitEditing={go} placeholder="movienight.example.com"
         hasTVPreferredFocus testID="tv-address" />
-      {failed ? <Text style={st.err}>No Movie Night answered at this address.</Text> : null}
+      {failed ? <Text style={st.err}>No Reelwise answered at this address.</Text> : null}
       <View style={st.formButtons}>
         <Button kind="request" label="Continue" onPress={go} style={{ flex: 1 }} />
         {onCancel ? <Button label="Cancel" onPress={onCancel} style={{ flex: 1 }} /> : null}

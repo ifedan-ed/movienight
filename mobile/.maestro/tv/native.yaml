@@ -17,7 +17,7 @@ appId: com.example.movienight
 - launchApp:
     clearState: true
 - extendedWaitUntil:
-    visible: "Movie Night address"
+    visible: "Reelwise address"
     timeout: 60000
 - takeScreenshot: native-01-address
 - openLink: "movienight://e2e-signin?token=${MAESTRO_E2E_ACCESS}&server=https%3A%2F%2Fmovienight.example.com"

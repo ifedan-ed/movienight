@@ -53,7 +53,7 @@ final class Loader<T: Decodable & Sendable> {
         } catch {
             guard path == self.path else { return }
             ErrorReporter.shared.capture(error, context: "decode \(T.self)")
-            if value == nil { self.error = "Movie Night's answer couldn't be read" }
+            if value == nil { self.error = "Reelwise's answer couldn't be read" }
         }
     }
 
@@ -128,7 +128,7 @@ final class Pager {
             if !(e.isOffline && !items.isEmpty) { error = e.message }
             more = false
         } catch {
-            self.error = "Movie Night's answer couldn't be read"
+            self.error = "Reelwise's answer couldn't be read"
             more = false
         }
     }

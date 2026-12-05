@@ -381,7 +381,7 @@ struct WatchedPage: View {
             more = out.more && !out.items.isEmpty
             error = nil
         } catch {
-            self.error = (error as? APIError)?.message ?? "Movie Night's answer couldn't be read"
+            self.error = (error as? APIError)?.message ?? "Reelwise's answer couldn't be read"
             more = false
         }
     }

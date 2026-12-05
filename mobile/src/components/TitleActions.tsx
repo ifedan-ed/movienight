@@ -394,7 +394,7 @@ export function ListsSheet({ t, onClose }: { t: T; onClose: () => void }) {
 // ---------------------------------------------------------------------------
 
 const SOURCE_LABEL: Record<string, string> = {
-  manual: "Marked here", jellyfin: "Jellyfin", trakt: "Shared", api: "Other app", player: "Played from here", kodi: "Kodi",
+  manual: "Marked here", jellyfin: "Jellyfin", trakt: "Reelwise", api: "Other app", player: "Played from here", kodi: "Kodi",
 };
 // That day's evening here, with this phone's offset. A bare date would be
 // read as the evening in the server's time zone (New York), which in Paris is

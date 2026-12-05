@@ -45,7 +45,7 @@ export default function Profile() {
     const n = await waiting();
     if (!n) return signOut();
     Alert.alert("Sign out of this phone?",
-      `${n} ${n === 1 ? "change" : "changes"} made on this phone (ratings, ticks, lists, ...) ${n === 1 ? "hasn't" : "haven't"} reached Movie Night yet. Signing out now loses ${n === 1 ? "it" : "them"}; stay signed in and ${n === 1 ? "it goes" : "they go"} as soon as the phone is online.`,
+      `${n} ${n === 1 ? "change" : "changes"} made on this phone (ratings, ticks, lists, ...) ${n === 1 ? "hasn't" : "haven't"} reached Reelwise yet. Signing out now loses ${n === 1 ? "it" : "them"}; stay signed in and ${n === 1 ? "it goes" : "they go"} as soon as the phone is online.`,
       [{ text: "Stay signed in", style: "cancel" }, { text: "Sign out anyway", style: "destructive", onPress: () => { signOut(); } }]);
   };
   const [zoneOpen, setZoneOpen] = useState(false);

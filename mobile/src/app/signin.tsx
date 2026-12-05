@@ -111,10 +111,10 @@ function SignIn() {
           {/* One column, phone-wide even on an iPad. */}
           <View style={st.col}>
             <Image source={require("../../assets/icon.png")} style={st.icon} />
-            <Text style={st.h1}>Movie Night</Text>
-            <Text style={st.p}>Sign in with your Movie Night account.</Text>
+            <Text style={st.h1}>Reelwise</Text>
+            <Text style={st.p}>Sign in with your Reelwise account.</Text>
             {why ? <Text style={st.why}>{why}</Text> : null}
-            <Text style={st.label}>Your Movie Night address</Text>
+            <Text style={st.label}>Your Reelwise address</Text>
             <TextInput {...caret}
               style={st.input}
               value={address}
@@ -174,7 +174,7 @@ function SignIn() {
               <Button kind={withPassword ? "quiet" : "request"} label={browserLabel} icon={withPassword ? undefined : "user"}
                 busy={busy === "browser"} disabled={!!busy} onPress={goBrowser} style={{ marginTop: withPassword ? 0 : 16 }} />
             ) : null}
-            {withPassword ? <Text style={st.help}>No account yet, or forgot your password? Ask the person who runs this Movie Night.</Text> : null}
+            {withPassword ? <Text style={st.help}>No account yet, or forgot your password? Ask the person who runs this Reelwise.</Text> : null}
           </View>
         </ScrollView>
       </KeyboardAvoidingView>

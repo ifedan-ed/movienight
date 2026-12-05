@@ -8,6 +8,6 @@ appId: ${MN_APP_ID}
 - launchApp:
     clearState: true
 - extendedWaitUntil:
-    visible: "Your Movie Night address"
+    visible: "Your Reelwise address"
     timeout: 60000
 - takeScreenshot: phone-sign-in

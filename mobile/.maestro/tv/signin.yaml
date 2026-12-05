@@ -11,9 +11,9 @@ appId: com.example.movienight
 ---
 - launchApp:
     clearState: true
-# A new TV has no Movie Night address yet: the address step first.
+# A new TV has no Reelwise address yet: the address step first.
 - extendedWaitUntil:
-    visible: "Movie Night address"
+    visible: "Reelwise address"
     timeout: 60000
 - takeScreenshot: tv-signin-01-address
 - tapOn:

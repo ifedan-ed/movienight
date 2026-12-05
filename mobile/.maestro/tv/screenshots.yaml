@@ -6,7 +6,7 @@ appId: com.example.movienight
 ---
 - runFlow: ../shared/signin-demo.yaml
 - extendedWaitUntil:
-    visible: "Movie Night"
+    visible: "Reelwise"
     timeout: 30000
 # The posters and the banner come over the network: give them time (a wait
 # for something that never shows, as Maestro has no pause).

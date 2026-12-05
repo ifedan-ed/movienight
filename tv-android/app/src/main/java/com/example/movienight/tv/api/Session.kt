@@ -58,7 +58,7 @@ class Session(context: Context) {
         fun problem(input: String): String? {
             val s = input.trim()
             return when {
-                s.isEmpty() -> "Type your Movie Night address"
+                s.isEmpty() -> "Type your Reelwise address"
                 s.startsWith("http://", true) -> "Use the https:// address. Plain http:// would send your sign-in unprotected."
                 s.contains("://") && !s.startsWith("https://", true) -> "Use the https:// address"
                 else -> null

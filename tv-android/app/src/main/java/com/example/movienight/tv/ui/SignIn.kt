@@ -146,8 +146,8 @@ private fun AddressStep(session: Session, onDone: () -> Unit) {
         if (problem == null) { session.useServer(Session.normalize(address)); onDone() }
     }
     Column(Modifier.padding(top = 60.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        Text("Movie Night", color = Palette.text, fontSize = Tv.hero, fontWeight = FontWeight.Black)
-        Text("Movie Night address", color = Palette.text2, fontSize = Tv.row)
+        Text("Reelwise", color = Palette.text, fontSize = Tv.hero, fontWeight = FontWeight.Black)
+        Text("Reelwise address", color = Palette.text2, fontSize = Tv.row)
         TvField(address, { address = it.trim(); problem = null }, "movienight.example.com", Modifier.focusRequester(focus),
             keyboard = KeyboardType.Uri, ime = ImeAction.Go, onIme = go, tag = "tv-address")
         problem?.let { Text(it, color = Palette.danger, fontSize = Tv.body, modifier = Modifier.testTag("address-problem")) }
@@ -175,7 +175,7 @@ private fun CodeStep(session: Session, api: Api, onPassword: () -> Unit, onAddre
         val start = try {
             readJson<PairStart>(api.open("POST", session.server, "/api/v1/app/pair", body))
         } catch (e: ApiError) {
-            error = if (e.status == 0) "Movie Night at ${session.server.removePrefix("https://")} doesn't answer." else e.message
+            error = if (e.status == 0) "Reelwise at ${session.server.removePrefix("https://")} doesn't answer." else e.message
             return@LaunchedEffect
         }
         code = start
@@ -199,7 +199,7 @@ private fun CodeStep(session: Session, api: Api, onPassword: () -> Unit, onAddre
     Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(60.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.width(470.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text("Sign in with a code", color = Palette.text, fontSize = Tv.hero, fontWeight = FontWeight.Black)
-            Text("On your phone: Movie Night → Profile → Sign in a TV. Or open ${session.server.removePrefix("https://")}/link.",
+            Text("On your phone: Reelwise → Profile → Sign in a TV. Or open ${session.server.removePrefix("https://")}/link.",
                 color = Palette.text2, fontSize = Tv.body)
             val c = code
             if (c != null) {
