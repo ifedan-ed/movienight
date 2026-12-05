@@ -14,6 +14,8 @@ docker compose logs --tail=50 api worker
 
 With `MOVIENIGHT_VERSION=latest` each pull takes the newest build; a release number stays on that release until you change it. Built from source instead, replace the first two commands with `git pull` and `docker compose up -d --build --remove-orphans`.
 
+When you fetch a newer `docker-compose.yml` as well, compare `.env` with the newest `compose/.env.example` first: a compose file that needs a new setting stops with a message naming it. Compose files from December 2026 on need `VALKEY_PASSWORD` (`openssl rand -hex 32`); add it to `.env`, and the next `docker compose up -d` restarts Valkey with the password and the services with it.
+
 `migrate` runs before `api` and `worker` on every start and applies any new database migrations. `api` and `worker` refuse to start on a schema they weren't built for, so a failed migration stops the upgrade instead of running new code on an old database.
 
 Rolling back: migrations go forward only. To go back to an older version after an upgrade that added migrations (new files in `server/db/migrations/`), restore the backup you took before it, then set the older `MOVIENIGHT_VERSION` and run `docker compose up -d` (built from source: check out the older commit and `docker compose up -d --build`). Without new migrations, going back to the older version is enough.

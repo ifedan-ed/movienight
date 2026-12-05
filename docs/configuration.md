@@ -28,6 +28,7 @@ needs to change for your server.
 |---|---|---|
 | `SECRET_KEY` | required | Encrypts each person's Jellyfin token and keys the signatures of the sign-in forms. Generate once (`openssl rand -base64 48`) and keep it: a new key makes every stored Jellyfin link unreadable, so everyone has to connect Jellyfin again |
 | `POSTGRES_PASSWORD` | required | Used by the compose file for the Postgres container and to build `DATABASE_URL` |
+| `VALKEY_PASSWORD` | required | Valkey's password (`openssl rand -hex 32`; letters and digits only, as it goes into a URL). The compose file gives it to the Valkey container and builds `VALKEY_URL` from it. A new one takes effect when Valkey, api and worker are recreated |
 | `TMDB_API_KEY` | required | Titles, discovery, search, people. (TMDB's pictures need no key: see [Pictures](#pictures)) |
 | `MEDIA_FOLDER` | required by `docker-compose.media.yml` | The folder on the host that holds your films and shows. The `media` service sees it read-only as `/media`, so a library's folders are written as `/media/...` in the website. Not needed when the media service runs on another machine |
 | `COMPOSE_FILE` | `docker-compose.yml:docker-compose.media.yml` in `.env.example` | Read by Docker Compose: the files to start. With the media service on another machine, leave out `docker-compose.media.yml` ([self-hosting](self-hosting.md#the-media-service-on-another-machine)) |
@@ -245,7 +246,7 @@ when TMDB fails: [limits](limits.md#pictures).
 |---|---|---|
 | `RUN_JOBS` | `true` | Read by the worker only (the API never runs jobs): `false` runs no schedule; the queued work (webhook plays syncs, Jellyfin marks, AI rows) still runs |
 | `DATABASE_URL` | set in the compose file | `postgresql://user:password@host:5432/movienight`, built from `POSTGRES_PASSWORD`. The compose file's value beats `.env`. The Python version's `postgresql+psycopg://` form is refused with a message |
-| `VALKEY_URL` | set in the compose file | The shared Valkey (`redis://valkey:6379/0`): caches, the counts of wrong passwords, PINs and TV codes, the TV pairing limit, the OIDC sign-in's state and the work queues the API hands the worker. Every API replica and worker must use the same one. Nothing in it needs a backup |
+| `VALKEY_URL` | set in the compose file | The shared Valkey (`redis://default:<VALKEY_PASSWORD>@valkey:6379/0`): caches, the counts of wrong passwords, PINs and TV codes, the TV pairing limit, the OIDC sign-in's state and the work queues the API hands the worker. Every API replica and worker must use the same one. Nothing in it needs a backup |
 | `WEB_DIR` | set in the image (`/app/web`) | The website's files (`web/`) |
 | `KODI_ADDON_DIR`, `JELLYFIN_PLUGIN_DIR` | set in the image | The Kodi add-on's and the Jellyfin plugin's folders, served at `/kodi/` and `/jellyfin/`. Unset: that download answers 503 naming the setting |
 | `AI_NETWORK_NAME` | `movienight-ai` | Read by the compose file: the external Docker network api and worker join to reach an AI container. Create it once (`docker network create movienight-ai`), even without AI |

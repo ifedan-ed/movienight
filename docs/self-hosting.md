@@ -68,7 +68,7 @@ Open `.env` and fill in the first part:
 | `OWNER_USERNAME` | Your own username (you'll make it below). The owner is always an admin. |
 | `TIMEZONE` | Your time zone, e.g. `Europe/London`: the clock the background jobs run on. Each person's own dates follow the zone their browser or phone reports, or one they pick in Profile. |
 | `TMDB_API_KEY` | Your TMDB key. |
-| `SECRET_KEY`, `POSTGRES_PASSWORD`, `MEILI_MASTER_KEY`, `MEDIA_SECRET` | A different random string for each: `openssl rand -hex 32`. Keep them. `SECRET_KEY` encrypts each person's Jellyfin token. |
+| `SECRET_KEY`, `POSTGRES_PASSWORD`, `VALKEY_PASSWORD`, `MEILI_MASTER_KEY`, `MEDIA_SECRET` | A different random string for each: `openssl rand -hex 32`. Keep them. `SECRET_KEY` encrypts each person's Jellyfin token. |
 | `PASSWORD_SIGNIN` | `true` (already set) to sign in with a username and password. See [Sign-in](sign-in.md) for OIDC. |
 | `MOVIENIGHT_SUBNET`, `TRUSTED_PROXY` | Leave them as they are unless step 3 says otherwise. |
 | `MEDIA_FOLDER` | The folder that holds your films and shows, e.g. `/srv/media` (or the media service on another machine: step 5). |
@@ -93,7 +93,7 @@ The stack is:
 | `media` | Scans your folders and plays the files with ffmpeg. Only `api` talks to it. |
 | `postgres` | Everyone's data, and the sign-in sessions. |
 | `meilisearch` | The search indexes. |
-| `valkey` | Shared caches, the sign-in lockout and the worker's queues. Nothing in it needs keeping. |
+| `valkey` | Shared caches, the sign-in lockout and the worker's queues, behind `VALKEY_PASSWORD`. Nothing in it needs keeping. |
 
 ## 3. Put it behind your reverse proxy
 

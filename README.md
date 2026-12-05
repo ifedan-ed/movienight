@@ -28,7 +28,7 @@ You need a Linux server with Docker and Compose (on Debian or Ubuntu: `curl -fsS
 mkdir movienight && cd movienight
 curl -fsSLO https://raw.githubusercontent.com/ifedan-ed/movienight/main/compose/docker-compose.yml
 curl -fsSL -o .env https://raw.githubusercontent.com/ifedan-ed/movienight/main/compose/.env.example
-chmod 600 .env && nano .env    # your address, username, TMDB key, media folder and four secrets (openssl rand -hex 32)
+chmod 600 .env && nano .env    # your address, username, TMDB key, media folder and five secrets (openssl rand -hex 32)
 docker compose up -d
 docker compose exec api admin user add yourname --name "Your Name"   # your OWNER_USERNAME: the admin
 ```

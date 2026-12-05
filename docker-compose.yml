@@ -43,7 +43,9 @@ x-server: &server
     # The Go server takes the plain postgresql:// form (the Python's
     # postgresql+psycopg:// is refused with a message).
     DATABASE_URL: postgresql://movienight:${POSTGRES_PASSWORD}@postgres:5432/movienight
-    VALKEY_URL: redis://valkey:6379/0
+    # As user "default" with VALKEY_PASSWORD: accepted by the server whether
+    # or not it has been restarted with the password yet.
+    VALKEY_URL: redis://default:${VALKEY_PASSWORD:?set VALKEY_PASSWORD in .env}@valkey:6379/0
     # The picture store's folder: the movienight-images volume, mounted
     # into api and worker (migrate and admin never read it).
     IMAGE_DIR: /images
@@ -56,12 +58,17 @@ services:
     # A cache and short-lived queues: no snapshots, no append-only file. The
     # memory cap evicts only keys with a lifetime (the caches); the queues
     # and the Radarr/Sonarr status maps have none, so they are never evicted.
-    command: ["valkey-server", "--save", "", "--appendonly", "no",
-              "--maxmemory", "256mb", "--maxmemory-policy", "volatile-lru"]
+    # VALKEY_PASSWORD from .env is required of every client (requirepass).
+    # The shell only expands it and hands over to the image's entrypoint,
+    # which starts the server as its own user; the server rewrites its
+    # process title, so the password does not stay in the process list.
+    command: ["sh", "-c", "exec docker-entrypoint.sh valkey-server --requirepass \"$${VALKEY_PASSWORD:?}\" --save '' --appendonly no --maxmemory 256mb --maxmemory-policy volatile-lru"]
+    environment:
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD:?set VALKEY_PASSWORD in .env}
     networks:
       - default
     healthcheck:
-      test: ["CMD", "valkey-cli", "ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$VALKEY_PASSWORD\" valkey-cli --user default ping | grep -qx PONG"]
       interval: 5s
       timeout: 3s
       retries: 20

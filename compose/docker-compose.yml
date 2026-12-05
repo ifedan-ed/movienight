@@ -14,7 +14,8 @@
 #                and worker talk to it. On with COMPOSE_PROFILES=media
 #   postgres     everyone's data and the sign-in sessions
 #   meilisearch  the search indexes
-#   valkey       caches, sign-in limits and queues; nothing to keep
+#   valkey       caches, sign-in limits and queues; nothing to keep. It asks
+#                every client for VALKEY_PASSWORD
 #
 # migrate, api, worker and media are one image (ghcr.io/ifedan-ed/movienight),
 # each started with its own command. Settings are in .env; every one is
@@ -40,7 +41,9 @@ x-server: &server
     # Built here from .env, so the addresses inside this project and the
     # passwords are written once.
     DATABASE_URL: postgresql://movienight:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/movienight
-    VALKEY_URL: redis://valkey:6379/0
+    # As user "default" with VALKEY_PASSWORD: accepted by the server whether
+    # or not it has been restarted with the password yet.
+    VALKEY_URL: redis://default:${VALKEY_PASSWORD:?set VALKEY_PASSWORD in .env (openssl rand -hex 32)}@valkey:6379/0
     MEILI_BASE_URL: http://meilisearch:7700
     MEILI_API_KEY: ${MEILI_MASTER_KEY:?set MEILI_MASTER_KEY in .env}
     # TMDB's pictures are kept in the movienight-images volume.
@@ -158,10 +161,15 @@ services:
     restart: unless-stopped
     # A cache and short-lived queues: nothing written to disk. The memory
     # cap evicts only keys with a lifetime (the caches), never the queues.
-    command: ["valkey-server", "--save", "", "--appendonly", "no",
-              "--maxmemory", "256mb", "--maxmemory-policy", "volatile-lru"]
+    # VALKEY_PASSWORD is required of every client (requirepass). The shell
+    # only expands it and hands over to the image's entrypoint, which starts
+    # the server as its own user; the server rewrites its process title, so
+    # the password does not stay in the process list.
+    command: ["sh", "-c", "exec docker-entrypoint.sh valkey-server --requirepass \"$${VALKEY_PASSWORD:?}\" --save '' --appendonly no --maxmemory 256mb --maxmemory-policy volatile-lru"]
+    environment:
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD:?set VALKEY_PASSWORD in .env (openssl rand -hex 32)}
     healthcheck:
-      test: ["CMD", "valkey-cli", "ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$VALKEY_PASSWORD\" valkey-cli --user default ping | grep -qx PONG"]
       interval: 5s
       timeout: 3s
       retries: 20
