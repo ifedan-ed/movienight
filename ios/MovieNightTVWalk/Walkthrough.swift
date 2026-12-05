@@ -8,7 +8,9 @@ import XCTest
 /// looking: the code signs the TV in, the PIN lets the profile in, the
 /// film plays and moves, the remote's right arrow jumps ahead, a subtitle
 /// found online shows and moves with the delay, and an episode's credits
-/// bring Up next, which runs into the next season's first episode.
+/// bring Up next, which runs into the next season's first episode. Search
+/// is timed (test6SearchTiming), and a described plot gets the AI's best
+/// guess (test7BestGuess).
 ///
 /// Run by the Apple apps workflow on GitHub (apple.yml, the job tv-walk);
 /// the tests run in their names' order, each from a fresh launch.
@@ -291,6 +293,36 @@ final class Walkthrough: XCTestCase {
         }
         shot("tv-40-search-timing", wait: 0)
         for entry in readout.label.split(separator: ";") { print("mn-search-timing \(entry)") }
+    }
+
+    // ------------------------------------------------------------ best guess
+
+    /// A described plot: the normal results first, then the AI's "Best
+    /// Guess" row arrives on top (the focus is still on the keyboard), with
+    /// the first guess's reason under it; down from the keyboard, the first
+    /// guess has the focus. The server must have the AI's search on.
+    func test7BestGuess() throws {
+        enter()
+        search("astronaut stranded on mars grows potatoes")
+        let header = app.staticTexts["Best Guess"]
+        XCTAssertTrue(header.waitForExistence(timeout: 90), "no Best Guess row")
+        shot("tv-41-best-guess", wait: 2)
+        let library = app.staticTexts["In Your Library"]
+        if library.exists {
+            XCTAssertLessThan(header.frame.minY, library.frame.minY, "the guess isn't on top")
+        }
+        XCTAssertTrue(app.staticTexts["best-guess-why"].exists, "no reason under the guess")
+        // Down from the keyboard into the results: the first guess.
+        for _ in 0..<4 where !focused(app).identifier.hasPrefix("poster-") {
+            remote.press(.down)
+            Thread.sleep(forTimeInterval: 1)
+        }
+        let poster = focused(app)
+        XCTAssertTrue(poster.identifier.hasPrefix("poster-"), "no poster has the focus")
+        if library.exists {
+            XCTAssertLessThan(poster.frame.minY, library.frame.minY, "the focus isn't in the Best Guess row")
+        }
+        shot("tv-42-best-guess-focused", wait: 2)
     }
 
     // ------------------------------------------------------------ steps
