@@ -7,8 +7,8 @@ import Foundation
 /// placeholder the server replaces.
 ///
 /// What goes: the error's type and words, a stack of frames when there is
-/// one, the app's version and build, the iOS version and the device's model
-/// ("iPhone15,2"). What never goes: who (no user, no profile, no device
+/// one, the app's version and build, the system's version and the device's
+/// model ("iPhone15,2", "AppleTV14,1"). What never goes: who (no user, no profile, no device
 /// name), any token, an address's query, anything typed.
 public struct ErrorReport: Sendable {
     public struct Frame: Sendable {
@@ -49,7 +49,11 @@ public struct ErrorReport: Sendable {
     }
 
     /// The envelope's bytes: a header line, an item header, the event.
-    public func envelope(server: String, release: String, osVersion: String, model: String) -> Data {
+    /// `os` and `app` tell the iPhone app's reports from the Apple TV
+    /// app's ("tvOS", "tvos-native") in the collector, which groups and
+    /// filters by them.
+    public func envelope(server: String, release: String, osVersion: String, model: String,
+                         os: String = "iOS", app: String = "ios-native") -> Data {
         let host = URL(string: server)?.host ?? "localhost"
         let scheme = URL(string: server)?.scheme ?? "https"
         let id = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
@@ -71,8 +75,8 @@ public struct ErrorReport: Sendable {
             "level": fatal ? "fatal" : "error",
             "release": release,
             "exception": ["values": [exception]],
-            "tags": ["os": "iOS", "os_version": osVersion, "device_model": model, "app": "ios-native"],
-            "contexts": ["os": ["name": "iOS", "version": osVersion], "device": ["model": model]],
+            "tags": ["os": os, "os_version": osVersion, "device_model": model, "app": app],
+            "contexts": ["os": ["name": os, "version": osVersion], "device": ["model": model]],
         ]
         if let context { event["transaction"] = context }
         let body = (try? JSONSerialization.data(withJSONObject: event)) ?? Data("{}".utf8)

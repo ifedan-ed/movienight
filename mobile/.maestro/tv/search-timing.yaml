@@ -1,0 +1,60 @@
+# How long Search takes to show its results (tv-android ui/Search.kt), on a
+# tv-native-e2e build, signed in by link as a temporary test account whose
+# device token is the EAS secret MAESTRO_TV_SEARCH_ACCESS (as search.yaml).
+# Run by .eas/workflows/tv-walk-rerun.yml with flow=search-timing.
+#
+# Two titles and two described plots, each typed three times by the
+# hardware keyboard (adb's text input), the words cleared between them with
+# the clear key. A test build logs each search's time from the words being
+# asked to the frame that draws the results (tag mn-search, in the job's
+# logcat.txt). The next words follow 2.5 s after the results, so a described
+# plot's best guess is often still being asked when the next search goes:
+# the case where it could slow search down. The same flow measured the
+# build before the best guess and the build with it (docs/tv-design.md).
+appId: com.example.movienight
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "Movie Night address"
+    timeout: 60000
+- openLink: "movienight://e2e-signin?token=${MAESTRO_TV_SEARCH_ACCESS}&server=https%3A%2F%2Fmovienight.example.com"
+- extendedWaitUntil:
+    visible:
+      id: "rail-home"
+    timeout: 60000
+- openLink: "movienight://search"
+- extendedWaitUntil:
+    visible:
+      id: "key-a"
+      focused: true
+    timeout: 20000
+# Up to the action row (space), right to delete, right to clear: the focus
+# stays on clear, since the hardware keyboard types without moving it.
+- pressKey: Remote Dpad Up
+- pressKey: Remote Dpad Right
+- pressKey: Remote Dpad Right
+- extendedWaitUntil:
+    visible:
+      id: "key-clear"
+      focused: true
+    timeout: 3000
+- repeat:
+    times: 3
+    commands:
+      - runFlow:
+          file: search-timing-one.yaml
+          env:
+            WORDS: "martian"
+      - runFlow:
+          file: search-timing-one.yaml
+          env:
+            WORDS: "astronaut stranded on mars grows potatoes"
+      - runFlow:
+          file: search-timing-one.yaml
+          env:
+            WORDS: "the office"
+      - runFlow:
+          file: search-timing-one.yaml
+          env:
+            WORDS: "kids with a treasure map save their homes"

@@ -1,5 +1,7 @@
 import Foundation
+#if os(iOS)
 import MetricKit
+#endif
 import UIKit
 import MovieNightKit
 
@@ -20,20 +22,40 @@ import MovieNightKit
 ///   couldn't be read).
 /// Never a person, a token, an address's query or anything typed
 /// (ErrorReport.scrub).
-final class ErrorReporter: NSObject, MXMetricManagerSubscriber, @unchecked Sendable {
+///
+/// Shared by the iPhone app and the Apple TV app (ios/Shared/). tvOS has no
+/// MetricKit, so a TV reports the Objective-C exceptions that end it and
+/// the errors the app chooses to report; a crash from a signal (a Swift
+/// fatal error) is not seen there.
+final class ErrorReporter: NSObject, @unchecked Sendable {
     static let shared = ErrorReporter()
 
     private let lock = NSLock()
     private var server: String?
     private let remembered = "errorReports.server"
     private var pendingFile: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("pending-crash.json")
+        // A TV app may write only to its caches (tvOS keeps no other
+        // files); a report lost when tvOS clears them is a small loss.
+        #if os(tvOS)
+        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        #else
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        #endif
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("pending-crash.json")
     }
+
+    /// Which app the report is from, in the collector's words.
+    #if os(tvOS)
+    private let platform = (release: "movienight-tvos", os: "tvOS", app: "tvos-native")
+    #else
+    private let platform = (release: "movienight-ios", os: "iOS", app: "ios-native")
+    #endif
 
     private var release: String {
         let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
         let b = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
-        return "movienight-ios@\(v)+\(b)"
+        return "\(platform.release)@\(v)+\(b)"
     }
 
     private var osVersion: String {
@@ -58,7 +80,9 @@ final class ErrorReporter: NSObject, MXMetricManagerSubscriber, @unchecked Senda
             ErrorReporter.shared.keep(ErrorReport(type: e.name.rawValue, message: e.reason ?? "", fatal: true,
                                                   frames: e.callStackSymbols.prefix(60).map { ErrorReport.Frame(function: $0) }))
         }
+        #if os(iOS)
         MXMetricManager.shared.add(self)
+        #endif
         #endif
     }
 
@@ -82,6 +106,35 @@ final class ErrorReporter: NSObject, MXMetricManagerSubscriber, @unchecked Senda
         send(ErrorReport(type: String(describing: type(of: error)), message: String(describing: error), fatal: false, context: context))
     }
 
+    // ------------------------------------------------------------ sending
+
+    private func keep(_ r: ErrorReport) {
+        let d: [String: Any] = ["type": r.type, "message": r.message, "frames": r.frames.map(\.function)]
+        if let data = try? JSONSerialization.data(withJSONObject: d) { try? data.write(to: pendingFile, options: .atomic) }
+    }
+
+    private func sendPending() {
+        guard let data = try? Data(contentsOf: pendingFile),
+              let d = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+        try? FileManager.default.removeItem(at: pendingFile)
+        send(ErrorReport(type: d["type"] as? String ?? "Exception", message: d["message"] as? String ?? "", fatal: true,
+                         frames: (d["frames"] as? [String] ?? []).map { ErrorReport.Frame(function: $0) }))
+    }
+
+    private func send(_ r: ErrorReport) {
+        guard let server = lock.withLock({ self.server }), let url = URL(string: server + "/api/v1/errors/app") else { return }
+        var req = URLRequest(url: url, timeoutInterval: 20)
+        req.httpMethod = "POST"
+        req.setValue("application/x-sentry-envelope", forHTTPHeaderField: "Content-Type")
+        // Every /api write must carry it (the server's CSRF guard).
+        req.setValue("movienight", forHTTPHeaderField: "X-Requested-With")
+        req.httpBody = r.envelope(server: server, release: release, osVersion: osVersion, model: model, os: platform.os, app: platform.app)
+        URLSession.shared.dataTask(with: req).resume()
+    }
+}
+
+#if os(iOS)
+extension ErrorReporter: MXMetricManagerSubscriber {
     // MetricKit: crash diagnostics from the run before, delivered once.
     func didReceive(_ payloads: [MXDiagnosticPayload]) {
         for p in payloads {
@@ -111,30 +164,5 @@ final class ErrorReporter: NSObject, MXMetricManagerSubscriber, @unchecked Senda
         }
         return out
     }
-
-    // ------------------------------------------------------------ sending
-
-    private func keep(_ r: ErrorReport) {
-        let d: [String: Any] = ["type": r.type, "message": r.message, "frames": r.frames.map(\.function)]
-        if let data = try? JSONSerialization.data(withJSONObject: d) { try? data.write(to: pendingFile, options: .atomic) }
-    }
-
-    private func sendPending() {
-        guard let data = try? Data(contentsOf: pendingFile),
-              let d = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
-        try? FileManager.default.removeItem(at: pendingFile)
-        send(ErrorReport(type: d["type"] as? String ?? "Exception", message: d["message"] as? String ?? "", fatal: true,
-                         frames: (d["frames"] as? [String] ?? []).map { ErrorReport.Frame(function: $0) }))
-    }
-
-    private func send(_ r: ErrorReport) {
-        guard let server = lock.withLock({ self.server }), let url = URL(string: server + "/api/v1/errors/app") else { return }
-        var req = URLRequest(url: url, timeoutInterval: 20)
-        req.httpMethod = "POST"
-        req.setValue("application/x-sentry-envelope", forHTTPHeaderField: "Content-Type")
-        // Every /api write must carry it (the server's CSRF guard).
-        req.setValue("movienight", forHTTPHeaderField: "X-Requested-With")
-        req.httpBody = r.envelope(server: server, release: release, osVersion: osVersion, model: model)
-        URLSession.shared.dataTask(with: req).resume()
-    }
 }
+#endif

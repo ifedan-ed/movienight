@@ -26,6 +26,19 @@ leaves to the phone, is in [docs/tv-design.md](../docs/tv-design.md).
   the TV's speech recognizer when it has one (hidden otherwise); a keyboard
   key opens the TV's own keyboard on the words (Back hides it, Right then
   reaches the results); a hardware keyboard types from anywhere on the page.
+- A described plot gets the AI's best guess, as on the phone (the server
+  says when the words look like a description: four or more words and no
+  title matching them closely). The mic suits it best: the remote's
+  microphone through Android's speech recognizer. The guess is asked only
+  once the normal results are on screen (at once for spoken words, after
+  1.2 s without a change for typed ones, so a description typed key by key
+  isn't asked about at every letter), on an HTTP dispatcher of its own, so
+  it never takes a place the next search or the posters need. Its "Best
+  guess" row appears when it arrives: on top while the focus is at the
+  keys, after the title rows when the focus is already in the results (so
+  nothing moves under it), with the focused guess's reason under the
+  posters. A kid's profile gets only guesses within its age limit, as on
+  the phone (the server leaves the others out).
 - Movies and Shows (sort and genre, a grid that loads as you go),
   My lists (Watchlist, Favorites, Your ratings and the person's lists as
   rows; a row's name or See all opens the whole collection as a grid),
@@ -241,8 +254,10 @@ The unit tests (`app/src/test`, run by every release and test build before it pa
 `:app:testReleaseUnitTest`) cover the player's words and numbers, which
 subtitle lines show at a moment, the timestamp rule above, the codec caps
 and which audio tracks play in the player (`CapsTest`), and which saved
-screens come back (`SavedNavTest`), and Search's keyboard: its layout, what
-each key types and where the D-pad goes from each key (`SearchKeysTest`).
+screens come back (`SavedNavTest`), Search's keyboard: its layout, what
+each key types and where the D-pad goes from each key (`SearchKeysTest`),
+and the best guess's rules: when it is asked, where its row goes, its
+dispatcher, the server's answers (`BestGuessTest`).
 
 `mobile/.maestro/tv/native-search.yaml` walks Search by remote (part of the
 native walk, or on its own as flow=search): "martian" typed with the D-pad
@@ -250,7 +265,15 @@ native walk, or on its own as flow=search): "martian" typed with the D-pad
 Search key, a result opened and Back to it, Back to the keys, a hardware
 keyboard's letter and delete, the TV's own keyboard opened and put away,
 the app ended in the background and opened again (the words and the card
-back), Back to the keys, the drawer, out. flow=search signs in as a
+back), Back to the keys, the drawer, out. Then `native-best-guess.yaml`:
+a described plot, its "Best guess" row arriving on top with the reason
+under the focused guess, Right, Down and Up through it, and a second
+description arriving after the focus went into the results, below the
+title rows. flow=search-timing (`search-timing.yaml`) times Search: two
+titles and two described plots, three times each, the next words 2.5 s
+after the results; a test build logs each search's time from asking to the
+frame that draws the results (tag `mn-search`, in the job's logcat.txt).
+Both sign in as a
 temporary account of its own, whose device token is the EAS secret
 `MAESTRO_TV_SEARCH_ACCESS`:
 

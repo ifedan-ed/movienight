@@ -52,7 +52,8 @@ resumes, also after Android ends the app), Up next at the end of an
 episode, favourites and lists, and requests for a film, a whole season or
 single episodes.
 
-2.2.0 (built, not yet released) plays MKV files as they are, as the
+2.2.0 (not yet released) also adds the AI's best guess to Search
+(below, "Search's best guess"). It plays MKV files as they are, as the
 phone's mpv does and as Jellyfin's TV app does. Media3 reads Matroska
 itself, so a play or a seek starts at once: no ffmpeg run on the media
 service, no first segment to wait for. Until then every MKV, which is
@@ -218,6 +219,103 @@ and each new HLS reader's first frame beside the playlist's time. The server's l
 shows the player's reports (`POST /api/v1/watch/report`, every 10 seconds,
 200).
 
+### Search's best guess (2026-12-05)
+
+A described plot gets the AI's best guess, as on the phone and the website,
+on the rule that normal search must not get slower. Typing a plot with a
+remote is slow, so the mic key (Android's speech recognizer) is the way in.
+The server decides when the words look like a description (`ai` in the
+search answer: four or more words, no title matching them closely), so the
+TV asks exactly when the phone does; a kid's profile gets only the guesses
+within its age limit, as on the phone.
+
+| | |
+|---|---|
+| ![Results first](tv/guess-20-description-results.jpg) | ![Best guess](tv/guess-21-best-guess.jpg) |
+| A described plot: the normal results first | The guess arrives on top while the focus is at the keys |
+| ![Focused](tv/guess-22-best-guess-focused.jpg) | ![Below](tv/guess-24-guess-below.jpg) |
+| The focused guess's reason under the row | Arriving after the focus went into the results: below the title rows |
+
+How it stays out of the way: the guess is asked only once the normal
+results are on screen, at once for spoken words and after 1.2 s without a
+change for typed ones (typing key by key would otherwise ask about half
+words); new words cancel it. It goes on an HTTP dispatcher of its own on
+the same connections, so a guess the model is still thinking about never
+takes one of the five places per host that the next search and the posters
+share. Its row appears when it arrives, on top while the focus is at the
+keys, after the title rows when the focus is already in the results, so
+nothing moves under it.
+
+Measured on the Android TV emulator on EAS against the live server
+(`search-timing.yaml`: two titles and two described plots, three times
+each, typed by a keyboard, the next words 2.5 s after the results; the test
+build logs each search's time from asking to the frame that draws the
+results). Each build ran twice, in turns, to see the run-to-run spread:
+
+| Run (in order) | Titles (median) | Described plots (median) | All 12 (median) |
+|---|---|---|---|
+| Before the best guess | 446 ms | 458 ms | 458 ms |
+| With the best guess | 393 ms | 409 ms | 400 ms |
+| Before the best guess | 383 ms | 406 ms | 390 ms |
+| With the best guess (the final build) | 381 ms | 419 ms | 393 ms |
+
+With the guess, the time to the normal results is within the spread of the
+build without it. On the server, a search answered while an uncached guess
+was being asked (the model took about 9 s) had a median of 113 ms against
+118 ms alone (20 pairs over one kept-alive connection).
+
 Before releasing, on a real TV: hardware decoding of HEVC and 4K, audio
 passthrough to a receiver, and the remote's own media keys (the emulator has
 none of these).
+
+## Apple TV (2026-12-04)
+
+The Apple TV app is native too: SwiftUI in `ios/MovieNightTV`, the tvOS
+target of the iPhone app's Xcode project, on the same package and the same
+player engine (`PlayerModel`). This Android TV app is its feature
+reference (sign-in by code, profiles and PINs, Home's spotlight and rows,
+Movies and Shows, Search, title, season and person pages, lists,
+requests, the player's subtitles, audio, speed, chapters and Up next), but
+it follows tvOS rather than copying these screens: the tab bar along the
+top, the card buttons' lift under the focus, tvOS's own search keyboard,
+and tvOS's own player with Movie Night's menus added to its transport bar
+(so the Siri Remote scrubs and skips as in every other film app on the TV,
+and the TV matches the film's frame rate). How it is laid out, built and
+walked: [ios/README.md](https://github.com/ifedan-ed/movienight/blob/main/ios/README.md#apple-tv).
+
+### Search's best guess on the Apple TV (2026-12-05)
+
+The same rules as on Android TV ("Search's best guess" above, kept in
+MovieNightKit's `BestGuess`), with the Siri Remote's dictation into tvOS's
+search field as the way in: dictated words arrive whole, so the guess is
+asked at once; typed ones wait 1.2 s without a change. The guess is asked in
+the search's own task after the normal results are shown, so new words
+cancel it, and over HTTP/2 it shares the connection without holding up the
+next search.
+
+| | |
+|---|---|
+| ![Best Guess](tv/apple-41-best-guess.jpg) | ![Focused](tv/apple-42-best-guess-focused.jpg) |
+| A described plot: the guess on top, its reason under it | Down from the keyboard: the guess has the focus |
+
+Timed on GitHub's Apple TV simulator against the live server
+(`test6SearchTiming`): ten launches in turns, every other one with the
+guess switched off in the test build, each searching two titles and two
+described plots 2.5 s apart; time from asking to the results being shown.
+The server's own time for each search is in its log, so the run splits
+into the server's part and the app's (the network and the app):
+
+| | All 20 (median) | Server's part (median) | The app's part (median) |
+|---|---|---|---|
+| Guess off | 425 ms | 107 ms | 317 ms |
+| Guess on | 448 ms | 121 ms | 320 ms |
+
+The app's part is the same with the guess and without it; the difference
+is the server's time, which moved from round to round (one round with the
+guess had searches at 149 to 272 ms on the server). The same pattern
+against the server alone, from the server's own host (16 rounds, 32 searches
+each way), came out the other way round: 152 ms with the guess asked, 190 ms
+without. An earlier pair of runs, the build before the guess and the build
+with it on two different simulators, gave 334 ms and 391 ms, inside the
+same run-to-run spread as the Android TV runs above.
+

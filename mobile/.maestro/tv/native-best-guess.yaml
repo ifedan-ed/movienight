@@ -1,0 +1,132 @@
+# Search's "Best guess" row (tv-android ui/Search.kt, BestGuess.kt), by
+# remote, signed in, on a server with the AI's search on (SEARCH_AI_MODEL).
+# Run by search.yaml after native-search.yaml.
+#
+# A described plot typed with a keyboard: the normal results come first,
+# then the AI's guess arrives as a row of its own, on top while the focus
+# is at the keys, with the focused guess's reason under it. Right goes to
+# it, Down to the library's row, Up back to it and Up again to the keys.
+# Then another description, this time going into the results before the
+# guess arrives: it goes below the title rows, so nothing moves under the
+# focus, and Down reaches it.
+appId: com.example.movienight
+---
+- launchApp:
+    stopApp: false
+- openLink: "movienight://search"
+- extendedWaitUntil:
+    visible:
+      id: "search-words"
+    timeout: 20000
+# Up to the action row, right to its end (the keyboard key), down to "f":
+# the keys' right edge, where Right goes into the results.
+- repeat:
+    times: 7
+    commands:
+      - pressKey: Remote Dpad Up
+- repeat:
+    times: 5
+    commands:
+      - pressKey: Remote Dpad Right
+- extendedWaitUntil:
+    visible:
+      id: "key-keyboard"
+      focused: true
+    timeout: 3000
+- pressKey: Remote Dpad Down
+- extendedWaitUntil:
+    visible:
+      id: "key-f"
+      focused: true
+    timeout: 3000
+# The words cleared, a described plot typed.
+- repeat:
+    times: 12
+    commands:
+      - pressKey: Backspace
+- inputText: "astronaut stranded on mars grows potatoes"
+- extendedWaitUntil:
+    visible:
+      id: "result-lib-0"
+    timeout: 30000
+- takeScreenshot: search-20-description-results
+# The guess arrives on top (asked 1.2 s after typing stops).
+- extendedWaitUntil:
+    visible:
+      id: "result-ai-0"
+    timeout: 90000
+- extendedWaitUntil:
+    visible: "Best guess"
+    timeout: 2000
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 2000
+    optional: true
+- takeScreenshot: search-21-best-guess
+# Right from "f": the first guess, with its reason under the row.
+- pressKey: Remote Dpad Right
+- extendedWaitUntil:
+    visible:
+      id: "result-ai-0"
+      focused: true
+    timeout: 3000
+- assertVisible:
+    id: "best-guess-why"
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 1500
+    optional: true
+- takeScreenshot: search-22-best-guess-focused
+# Down: the library's row; Up: the guess again; Up: the keys ("f").
+- pressKey: Remote Dpad Down
+- extendedWaitUntil:
+    visible:
+      id: "result-lib-0"
+      focused: true
+    timeout: 3000
+- pressKey: Remote Dpad Up
+- extendedWaitUntil:
+    visible:
+      id: "result-ai-0"
+      focused: true
+    timeout: 3000
+- pressKey: Remote Dpad Up
+- extendedWaitUntil:
+    visible:
+      id: "key-f"
+      focused: true
+    timeout: 3000
+# Another description, and into the results as soon as they show: the
+# guess, arriving after that, goes below the title rows.
+- repeat:
+    times: 45
+    commands:
+      - pressKey: Backspace
+- inputText: "a robot left alone on earth cleans up trash"
+- extendedWaitUntil:
+    visible:
+      id: "result-lib-0"
+    timeout: 30000
+- pressKey: Remote Dpad Right
+- extendedWaitUntil:
+    visible:
+      id: "result-lib-0"
+      focused: true
+    timeout: 3000
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 8000
+    optional: true
+- takeScreenshot: search-23-guess-arrived-below
+- pressKey: Remote Dpad Down
+- pressKey: Remote Dpad Down
+- extendedWaitUntil:
+    visible:
+      id: "result-ai-0"
+      focused: true
+    timeout: 5000
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 1500
+    optional: true
+- takeScreenshot: search-24-guess-below

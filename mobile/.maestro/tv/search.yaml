@@ -1,4 +1,5 @@
-# Search on its own (native-search.yaml), on a tv-native-e2e build: signed
+# Search on its own (native-search.yaml, then the best guess:
+# native-best-guess.yaml), on a tv-native-e2e build: signed
 # in by link as a temporary test account whose device token is the EAS
 # secret MAESTRO_TV_SEARCH_ACCESS (development; removed after the run), so
 # the screenshot user's sessions are left alone. Run by
@@ -16,3 +17,4 @@ appId: com.example.movienight
       id: "rail-home"
     timeout: 60000
 - runFlow: native-search.yaml
+- runFlow: native-best-guess.yaml

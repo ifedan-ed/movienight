@@ -1,0 +1,127 @@
+# The Apple apps' tests on GitHub's macOS runners, on every push and pull
+# request that touches ios/ (release builds are release.yml's):
+#
+#   iphone  the iPhone app's and MovieNightKit's XCTest suites on an iPhone
+#           simulator, unsigned
+#   tv      the Apple TV app's and MovieNightKit's suites on an Apple TV
+#           simulator, unsigned
+#   tv-walk the Apple TV app walked with the remote against a real Movie
+#           Night server (MovieNightTVWalk), only while a walkthrough is set
+#           up: the variable MN_WALK_RECIPIENT (the age key the results are
+#           sealed to) and the secrets MN_WALK_SERVER and MN_WALK_TOKEN (a
+#           temporary account's device token). The maintainer's
+#           scripts/tv-walk.sh (not in this public copy) sets them,
+#           starts the run and removes them again. The screenshots show that
+#           server's catalogue, so they leave the runner only sealed.
+name: Apple apps
+
+on:
+  push:
+    paths:
+      - "ios/**"
+      - ".github/workflows/apple.yml"
+  pull_request:
+    paths:
+      - "ios/**"
+      - ".github/workflows/apple.yml"
+  workflow_dispatch:
+
+env:
+  XCODE: /Applications/Xcode_26.6.app
+
+jobs:
+  iphone:
+    timeout-minutes: 60
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unit tests on an iPhone simulator
+        run: |
+          set -uo pipefail
+          sudo xcode-select -s "$XCODE"
+          cd ios
+          scripts/xcodegen.sh
+          dest=$(scripts/simulator.sh)
+          code=0
+          xcodebuild test -project MovieNight.xcodeproj -scheme MovieNight -destination "id=$dest" \
+            -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/test.log" 2>&1 || code=$?
+          grep -E "error:|Test Case .*failed|Executed|\*\* TEST" "$RUNNER_TEMP/test.log" | sort -u | tail -150 || true
+          exit "$code"
+
+  tv:
+    timeout-minutes: 60
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unit tests on an Apple TV simulator
+        run: |
+          set -uo pipefail
+          sudo xcode-select -s "$XCODE"
+          cd ios
+          scripts/xcodegen.sh
+          dest=$(scripts/tv-simulator.sh)
+          code=0
+          xcodebuild test -project MovieNight.xcodeproj -scheme MovieNightTV -destination "id=$dest" \
+            -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/test.log" 2>&1 || code=$?
+          grep -E "error:|Test Case .*(passed|failed|skipped)|Executed|\*\* TEST" "$RUNNER_TEMP/test.log" | sort -u | tail -150 || true
+          exit "$code"
+
+  tv-walk:
+    if: vars.MN_WALK_RECIPIENT != ''
+    timeout-minutes: 90
+    runs-on: macos-26
+    steps:
+      - name: Keep the server's name out of the log
+        env:
+          MN_WALK_SERVER: ${{ secrets.MN_WALK_SERVER }}
+        run: |
+          host="${MN_WALK_SERVER#https://}"
+          echo "::add-mask::$host"
+      - uses: actions/checkout@v4
+      - run: mkdir -p out/walk
+      - name: Walkthrough on an Apple TV simulator
+        # Signed to run locally (no team): an app built with no signature at
+        # all gets no Keychain on the simulator, and the TV keeps its
+        # address and sign-in there.
+        env:
+          # xcodebuild hands TEST_RUNNER_* to the test runner without the prefix.
+          TEST_RUNNER_MN_WALK_SERVER: ${{ secrets.MN_WALK_SERVER }}
+          TEST_RUNNER_MN_WALK_TOKEN: ${{ secrets.MN_WALK_TOKEN }}
+          # Some of the walkthrough's tests only (their names, spaces
+          # between), when the variable is set; every test otherwise.
+          MN_WALK_ONLY: ${{ vars.MN_WALK_ONLY }}
+        run: |
+          set -uo pipefail
+          sudo xcode-select -s "$XCODE"
+          cd ios
+          scripts/xcodegen.sh
+          dest=$(scripts/tv-simulator.sh)
+          xcrun simctl boot "$dest" || true
+          only=()
+          for t in ${MN_WALK_ONLY:-}; do only+=("-only-testing:MovieNightTVWalk/Walkthrough/$t"); done
+          code=0
+          xcodebuild test -project MovieNight.xcodeproj -scheme MovieNightTVWalk -destination "id=$dest" \
+            -derivedDataPath "$RUNNER_TEMP/dd" -resultBundlePath "$RUNNER_TEMP/walk.xcresult" ${only[@]+"${only[@]}"} \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
+            > ../out/walk/xcodebuild.log 2>&1 || code=$?
+          grep -E "error:|Test Case .*(passed|failed|skipped)|Executed|\*\* TEST" ../out/walk/xcodebuild.log | sort -u | tail -80 || true
+          echo "exit=$code" > ../out/walk/result.txt
+          exit 0
+      - name: The screenshots, named
+        if: always()
+        run: |
+          set -uo pipefail
+          [ -d "$RUNNER_TEMP/walk.xcresult" ] || exit 0
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/walk.xcresult" --output-path out/walk/raw || true
+          python3 ios/scripts/walk-shots.py out/walk/raw out/walk/shots || true
+          ls out/walk/shots | head -60 || true
+      - if: always()
+        uses: ifedan-ed/app-release/actions/seal@c0d6c1b0c9fb50b68ddaea68d2c4d3ed257bb06f
+        with:
+          path: out/walk
+          name: movienight-tv-walk
+          recipient: ${{ vars.MN_WALK_RECIPIENT }}
+      - name: The walkthrough's result
+        run: |
+          cat out/walk/result.txt
+          grep -q '^exit=0$' out/walk/result.txt

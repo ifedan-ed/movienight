@@ -1,6 +1,7 @@
-# Movie Night for iPhone (native)
+# Movie Night for iPhone and Apple TV (native)
 
-The iPhone and iPad app for Movie Night, written in Swift and SwiftUI. It
+The iPhone and iPad app for Movie Night, written in Swift and SwiftUI, and
+beside it the Apple TV app ([Apple TV](#apple-tv) below). It
 replaces the Expo app on iOS under the same bundle id
 (`com.example.movienight`, App Store Connect app 0000000000, team
 YOURTEAMID), as version 1.1.0, so it ships as an update of the store app.
@@ -93,23 +94,97 @@ MovieNight/App/             the app, its model, sign-in, Keychain, links, error 
 MovieNight/UI/              the screens and shared views
 MovieNight/Player/          the player
 MovieNightTests/            tests that need iOS (AVPlayer's clock and seeks)
+Shared/                     code the iPhone and Apple TV apps both compile: Keychain,
+                            sign-in calls, error reports, picture store, avatars
+MovieNightTV*/              the Apple TV app, its tests and walkthrough (Apple TV, below)
 Packages/MovieNightKit/     the shared Swift package:
   Sources/MovieNightKit       models, API client, outbox, cache, subtitle parsers,
                               fMP4 times, words: Foundation only, tested on Linux too
   Sources/MovieNightPlayback  the player's engine (PlayerModel, codec caps, lock-screen
                               controls): AVFoundation and UIKit, no SwiftUI
-scripts/                    XcodeGen (pinned), the test simulator, the clock test stream
+scripts/                    XcodeGen (pinned), the test simulators, the clock test stream,
+                            the TV's icons, the walkthrough's screenshot names
 ```
 
-## An Apple TV app later
+## Apple TV
 
-The package is laid out for a tvOS target built from the same code: it
-declares iOS and tvOS, `MovieNightKit` is Foundation only, and
-`MovieNightPlayback` (the watch API, AVPlayer, exact seeks, the app's own
-subtitle lines, reports, Now Playing) uses nothing a TV lacks. A tvOS app
-would be a second target in `project.yml` depending on both products, with
-its own SwiftUI screens and a remote's controls drawn over the same
-`PlayerModel`. Not built yet.
+`MovieNightTV/` is the Apple TV app: its own SwiftUI screens for the Siri
+Remote and the TV's focus, on the same package (`MovieNightKit`, and
+`MovieNightPlayback`'s `PlayerModel` for playback) and the same shared code
+(`Shared/`: the Keychain, the sign-in calls, error reports, the picture
+store, the profile pictures). It has the same bundle id as the iPhone app,
+so it is the tvOS platform of the same App Store app: one purchase covers
+both, and on the store it is Reelwise as well.
+
+What it does, with the Android TV app as the feature reference
+(docs/tv-design.md) and tvOS's own look and focus:
+
+- Sign-in: the server's address once (https only), then a code and its QR
+  code (the website's `/link`, or a phone's Profile → Sign in a TV); the TV
+  is in by itself a few seconds after the code is entered. A username and
+  password where the server allows them. The account it was on before is
+  named when it asks for a code, so its grown-ups' phones are told the TV
+  wants in. Sign Out signs the token out on the server too.
+- "Who's watching?" with the PIN pad, once per start and from Profile.
+- Tabs along the top: Home, Movies, Shows, Search, My Lists and the
+  profile. Home has the focused title's backdrop, name and plot above the
+  rows (Featured, Continue watching and Up next as wide cards that play at
+  once, then the website's Home rows, each with See all). Movies and Shows
+  have the sort and genre above a grid that loads as the focus nears its
+  end. Search is tvOS's own search keyboard with the results below it as
+  you type (in the library, not in it, people). A described plot, best
+  said with the Siri Remote's dictation, also gets the AI's best guess as
+  on the iPhone: asked only once the normal results are on screen (at
+  once for dictated words, after 1.2 s without a change for typed ones),
+  its "Best Guess" row appears when it arrives, on top while the focus is
+  on the keyboard, after the title rows once it is in the results, with
+  the focused guess's reason under it. A kid's profile gets only guesses
+  within its age limit, as on the iPhone. My Lists has the
+  Watchlist, Favorites, Your Ratings, the requests and the person's lists,
+  each with See all. The profile's page has Recently Watched (See all:
+  everything watched; an episode opens its season) and Your Requests.
+- A title's page: Resume (with what is left) or Play, Start Over,
+  Watchlist, Favorite, Add to List, or Request and how far it is; a show's
+  seasons, the cast, More Like This. A season's page: each episode with its
+  still and plot, OK plays it or asks for it, and Request Season. A
+  person's page with what they are known for.
+- The player is tvOS's own (AVPlayerViewController) on `PlayerModel`: the
+  remote does what it does in every film app (scrub with clicks or swipes,
+  left and right for 10 seconds, swipe down for the info panel, Menu to
+  hide the controls and leave), and the TV matches the film's frame rate
+  and dynamic range. Movie Night's parts are added through its extension
+  points: the transport bar's Subtitles menu (the file's tracks, those
+  found online, the delay in steps of a tenth, a half and a whole second,
+  Download Subtitles), Audio for a converted
+  stream, Speed and Next Episode; Skip Intro; the title, plot, chapters and
+  a Details tab (cast, the stream) in the info panel; and the subtitle
+  lines, drawn by the app from the player's clock under the controls.
+  At an episode's credits an Up next card counts down and the next episode
+  starts in the same player (Play Next Episode, Cancel).
+- Error reports as the iPhone app's, without MetricKit (tvOS has none):
+  Objective-C exceptions and the errors the app reports.
+
+The rules the screens follow are plain functions in `MovieNightKit` and
+tested on Linux with the rest (`PlayerChoices`: what the player's menus
+list and say; `ServerAddress`, `PinPad`, `ResumeRule`,
+`Words.requestStatus`, `BestGuess`: when Search asks for the guess and
+where its row goes).
+
+Not in the TV app (on the phone and the website): ratings, settings,
+emails, devices, a kid's request approvals.
+No top shelf extension yet (the home screen shows the app's own picture).
+
+## Layout of the TV app
+
+```
+MovieNightTV/App/      the app, its model (TVModel), the loaders
+MovieNightTV/UI/       sign-in, Who's watching, the tabs and pages, cards and rows
+MovieNightTV/Player/   the system player and what the app adds to it
+MovieNightTVTests/     the TV app's own tests (and HLSClockTests from MovieNightTests)
+MovieNightTVWalk/      the walkthrough: the remote's presses and screenshots
+Shared/                the code both apps compile
+scripts/tv-icons.py    draws the layered icon and the top shelf images
+```
 
 ## Building
 
@@ -125,7 +200,16 @@ signature:
 ```bash
 scripts/release-apps.sh --apps ios --ios-type appstore --ios-build-number 22   # TestFlight
 scripts/release-apps.sh --apps ios --ios-type adhoc --ios-build-number 23      # the registered devices
+scripts/release-apps.sh --apps tvos --tvos-type appstore --tvos-build-number 1 # the Apple TV app, TestFlight
 ```
+
+The Apple TV app is the lane `ios tv` (job `tvos` of the release
+workflow): the same steps with a tvOS profile, `generic/platform=tvOS` and
+an upload as an Apple TV build. Its build numbers are a count of their own
+(tvOS has its own builds in App Store Connect). Ad hoc needs an Apple TV
+registered with the team; TestFlight doesn't. The lane is built and
+checked to the point of signing on each test run only as an unsigned
+build: the first signed release is its first full run.
 
 The build number is the script's input, above every build in App Store
 Connect (the Expo builds' included); the version is `MARKETING_VERSION` in
@@ -154,6 +238,10 @@ Without it the app is the same, with no notifications (registering fails
 quietly; Profile → Notifications still keeps the per-profile choices).
 
 ## Testing
+
+Every push that changes `ios/` runs both apps' XCTest suites on GitHub's
+macOS runners (the public copy's `.github/workflows/apple.yml`: an iPhone
+simulator and an Apple TV simulator, unsigned).
 
 - MovieNightKit on Linux, in the official Swift image:
   `docker run --rm -v $PWD/ios/Packages/MovieNightKit:/src -w /src swift:6.2-noble swift test`.
@@ -189,3 +277,23 @@ quietly; Profile → Notifications still keeps the per-profile choices).
   routes). A simulator build is unsigned, so it gets no APNs token: the
   registration and a real notification are checked on a device, with the
   ad hoc build.
+- The Apple TV walkthrough (`MovieNightTVWalk`, XCUITest pressing the
+  Siri Remote's buttons) runs in the same workflow against the live
+  server, started from a feature branch's checkout here by
+  `scripts/tv-walk.sh OUT_DIR`: a temporary household
+  (`mobile/scripts/ios-family.sh` as `tv-walk-family`), the run's secrets
+  set and removed again, the results sealed with age and opened into
+  `OUT_DIR/shots`. It signs in by code (the test enters the code as a
+  phone would), tries a wrong PIN and the right one, walks every tab, a
+  title, a person and a season, plays The Martian (the position moves, the
+  right arrow jumps 10 s, a subtitle found online shows, the delay moves
+  +0.6 s, the subtitle is removed again, Menu returns to the title), and
+  plays The Sketch Show's last episode of season 1 from near its end into
+  Up next and season 2's first episode; then Profile's Recently Watched
+  and the Watched page with what it played. Search is timed with the best
+  guess and without it in turns (`test6SearchTiming`: a test build started
+  with `MN_E2E_NO_GUESS=1` never asks for it; the times go to the log as
+  `mn-search-timing` lines), and a described plot's Best Guess row is
+  checked (`test7BestGuess`). `TV_WALK_ONLY="test1SignInWithACode
+  test6SearchTiming"` runs only the tests named (the first signs the TV
+  in, so the others need it).

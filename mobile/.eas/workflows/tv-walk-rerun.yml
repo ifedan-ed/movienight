@@ -23,7 +23,7 @@ on:
       flow:
         type: string
         required: true
-        description: The flow's name in .maestro/tv (native, native-release, search)
+        description: The flow's name in .maestro/tv (native, native-release, search, search-timing)
       device:
         type: string
         required: false

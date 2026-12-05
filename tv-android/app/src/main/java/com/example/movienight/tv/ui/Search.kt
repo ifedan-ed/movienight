@@ -1,6 +1,8 @@
 package com.example.movienight.tv.ui
 
 import android.content.Intent
+import android.os.SystemClock
+import android.util.Log
 import android.speech.RecognizerIntent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -23,6 +25,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -34,7 +38,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -42,6 +48,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
@@ -57,6 +64,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.IntOffset
@@ -67,11 +75,14 @@ import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
+import com.example.movienight.tv.BuildConfig
+import com.example.movienight.tv.api.AiGuessOut
 import com.example.movienight.tv.api.Api
 import com.example.movienight.tv.api.Card
 import com.example.movienight.tv.api.SearchOut
 import com.example.movienight.tv.attempt
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /*
  * Search, the way TV apps do it: an on-screen keyboard on the left (drawn
@@ -88,6 +99,11 @@ import kotlinx.coroutines.delay
  * Right then goes to the results and Down to the keys. A hardware keyboard
  * types from anywhere on the page.
  *
+ * A described plot also gets the AI's best guess, as on the phone: a "Best
+ * guess" row, asked only after the normal results are on screen and shown
+ * when it arrives (BestGuess.kt has its rules). Search itself never waits
+ * for it.
+ *
  * The keys and their rules are SearchKeys.kt; the words, the key last used,
  * the focused key or result and the scroll are the page's place, put back
  * after a title and after the app was ended in the background (Saved.kt).
@@ -103,10 +119,14 @@ private val KEYBOARD_WIDTH = KEY * SearchKeys.COLUMNS + KEY_GAP * (SearchKeys.CO
  * feel live, long enough not to search every letter of a word typed fast. */
 private const val TYPING_PAUSE_MS = 350L
 
-/** The result card with the focus: its row ("lib" or "tmdb") and its place
+/** The result card with the focus: its row ("ai", "lib" or "tmdb") and its place
  * in the row, read when Left or Up may leave the results. Plain fields: the
  * page never redraws for them. */
 private class ResultAt(var row: String = "", var col: Int = 0, var key: String? = null)
+
+/** The AI's best guess for [words]: its answer, or none when the call
+ * failed ([failed]); [onTop] is where its row went when it arrived. */
+private class Guess(val words: String, val out: AiGuessOut?, val failed: Boolean, val onTop: Boolean)
 
 @OptIn(ExperimentalComposeUiApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
@@ -138,6 +158,10 @@ fun SearchScreen() {
     // a title, the app coming back) it searches at once; emptied, the
     // results go at once.
     var q by remember { mutableStateOf(SearchKeys.query(text)) }
+    // Whether the words came in one go (said into the mic, or put in whole
+    // by the TV's keyboard): the best guess is then asked at once, typed
+    // words only after a longer pause (BestGuess.pauseMs).
+    var said by remember { mutableStateOf(false) }
     LaunchedEffect(text) {
         val next = SearchKeys.query(text)
         if (next == q) return@LaunchedEffect
@@ -146,11 +170,54 @@ fun SearchScreen() {
     }
     // The last results stay on screen while the next ones load, so the
     // page doesn't blink with every letter.
+    // The words the results on screen are for (the last ones stay while
+    // the next load), so the best guess is asked only for its own words.
+    var resultsFor by remember { mutableStateOf("") }
     val res by produceState<Result<SearchOut>?>(null, q) {
+        val asked = SystemClock.elapsedRealtime()
         value = if (q.isEmpty()) null else attempt { nav.api.get<SearchOut>("/api/v1/search?q=${Api.enc(q)}") }
+        resultsFor = q
+        // Test builds: how long the results took to reach the screen, from
+        // the moment the words were asked to the next frame, which draws
+        // them. The walkthrough reads these lines from the emulator's log
+        // (tag mn-search) to check that search is not slower (tv-design.md).
+        if (BuildConfig.E2E && q.isNotEmpty()) {
+            withFrameNanos { }
+            Log.i("mn-search", "results for \"$q\" on screen in ${SystemClock.elapsedRealtime() - asked} ms")
+        }
     }
     val found = res?.getOrNull()
     val hasResults = found != null && (found.library.isNotEmpty() || found.tmdb.isNotEmpty())
+
+    // Whether the focus is in the results (Back there goes to the keys; a
+    // best guess arriving then goes below the title rows).
+    var inResults by remember { mutableStateOf(false) }
+
+    // The best guess: asked once the normal results for these words are on
+    // screen and the server says they look like a description, after the
+    // pause for typed words; a newer search (new words) cancels it. It runs
+    // on its own connection slot (Api.getSlow), so it never holds up the
+    // next words' results or the posters.
+    var guess by remember { mutableStateOf<Guess?>(null) }
+    LaunchedEffect(q, res) {
+        if (guess?.words != q) guess = null
+        val f = found ?: return@LaunchedEffect
+        if (q.isEmpty() || resultsFor != q || !f.ai || guess != null) return@LaunchedEffect
+        delay(BestGuess.pauseMs(said))
+        val got = attempt { nav.api.getSlow<AiGuessOut>("/api/v1/search/ai?q=${Api.enc(q)}") }
+        guess = Guess(q, got.getOrNull(), got.isFailure, BestGuess.onTop(inResults))
+    }
+    val shownGuess = guess?.takeIf { it.words == q && found != null }
+    val guessCards = shownGuess?.out?.matches.orEmpty()
+    // The rows on screen, in order, and those with cards to focus.
+    val rows = BestGuess.rows(guess = shownGuess != null, onTop = shownGuess?.onTop ?: true,
+        library = found?.library?.isNotEmpty() == true, tmdb = found?.tmdb?.isNotEmpty() == true)
+    fun cardsOf(row: String): List<Card> = when (row) {
+        "ai" -> guessCards.map { it.card }
+        "lib" -> found?.library.orEmpty()
+        else -> found?.tmdb.orEmpty()
+    }
+    val focusRows = rows.filter { cardsOf(it).isNotEmpty() }
 
     val keyFocus = remember(grid) { grid.keys.associate { it.id to FocusRequester() } }
     // A focus handle per result card ("lib|key"), to come back to the one last left.
@@ -165,8 +232,8 @@ fun SearchScreen() {
     /** The focus into the results: the card left last, else the first one.
      * False when there are none (the focus stays where it is). */
     fun toResults(): Boolean {
-        val f = found ?: return false
-        val first = f.library.firstOrNull()?.let { "lib|${it.key}" } ?: f.tmdb.firstOrNull()?.let { "tmdb|${it.key}" } ?: return false
+        val row = focusRows.firstOrNull() ?: return false
+        val first = "$row|${cardsOf(row).first().key}"
         val back = at.key?.let { cardFocus[it] }
         if (back == null || attempt { back.requestFocus() }.isFailure) attempt { cardFocus[first]?.requestFocus() }
         return true
@@ -181,6 +248,8 @@ fun SearchScreen() {
     var imeUp by remember { mutableStateOf(false) }
     // Where the words end (pixels), for the caret drawn after them.
     var wordsEnd by remember { mutableStateOf(0f) }
+    // The words box's inner width (pixels), which the caret stays within.
+    var boxWidth by remember { mutableStateOf(Int.MAX_VALUE) }
     LaunchedEffect(systemKeyboard) {
         if (!systemKeyboard) return@LaunchedEffect
         attempt { field.requestFocus() }
@@ -189,9 +258,10 @@ fun SearchScreen() {
     }
 
     val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
-        val said = r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-        if (!said.isNullOrBlank()) {
-            text = SearchKeys.spoken(said)
+        val words = r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+        if (!words.isNullOrBlank()) {
+            said = true
+            text = SearchKeys.spoken(words)
             q = SearchKeys.query(text) // said, not typed: search at once
         }
     }
@@ -200,26 +270,24 @@ fun SearchScreen() {
         when (key.kind) {
             KeyKind.Voice -> attempt { voice.launch(voiceIntent) }
             KeyKind.System -> systemKeyboard = true
-            else -> text = SearchKeys.type(text, key)
+            else -> { said = false; text = SearchKeys.type(text, key) }
         }
     }
 
     // Back: from the results or the words box to the keys; from the keys
     // the page's own Back (the drawer) runs, as this one is then off.
-    var inResults by remember { mutableStateOf(false) }
     BackHandler(enabled = inResults || fieldFocused) { toKeys() }
 
     // First visit: the first key. Shown again, the focused key or card
     // takes it back itself (keepFocus), the results scrolled to its row.
     LaunchedEffect(Unit) { if (!place.restoring) toKeys() }
     val list = rememberLazyListState()
-    RestoreRows(list, ready = q.isEmpty() || res != null, indexOf = { row ->
-        when (row) {
-            "lib" -> 0
-            "tmdb" -> if (found?.library?.isNotEmpty() == true) 1 else 0
-            else -> -1
-        }
-    }, fallback = { toKeys() })
+    // A focus saved in the best guess's row waits for the guess too.
+    val guessDue = place.restoring && found?.ai == true && shownGuess == null && place.focus?.startsWith("ai|") == true
+    RestoreRows(list, ready = q.isEmpty() || (res != null && !guessDue), indexOf = { row -> rows.indexOf(row) }, fallback = { toKeys() })
+    // A guess arriving on top while the person is at the keys: scrolled
+    // into view (the list otherwise keeps the row it showed first in place).
+    LaunchedEffect(shownGuess) { if (shownGuess?.onTop == true && !inResults) list.scrollToItem(0) }
 
     Row(
         Modifier.fillMaxSize().onPreviewKeyEvent { e ->
@@ -228,10 +296,11 @@ fun SearchScreen() {
             // Typed from the results, the focus goes to the keys first: the
             // card it was on may not be in the next results.
             if (fieldFocused || e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-            if (e.key == Key.Backspace) { if (inResults) toKeys(); text = text.dropLast(1); return@onPreviewKeyEvent true }
+            if (e.key == Key.Backspace) { if (inResults) toKeys(); said = false; text = text.dropLast(1); return@onPreviewKeyEvent true }
             val c = e.utf16CodePoint
             if (c <= 0 || c > Char.MAX_VALUE.code || !SearchKeys.typable(c.toChar())) return@onPreviewKeyEvent false
             if (inResults) toKeys()
+            said = false
             text = SearchKeys.typeChar(text, c.toChar())
             true
         },
@@ -242,7 +311,7 @@ fun SearchScreen() {
             val shape = RoundedCornerShape(12.dp)
             BasicTextField(
                 value = text,
-                onValueChange = { text = it.take(SearchKeys.MAX_LENGTH) },
+                onValueChange = { said = BestGuess.inOneGo(text, it); text = it.take(SearchKeys.MAX_LENGTH) },
                 singleLine = true,
                 textStyle = TextStyle(color = Palette.text, fontSize = 20.sp),
                 cursorBrush = SolidColor(Palette.accent),
@@ -289,11 +358,15 @@ fun SearchScreen() {
                     ) {
                         Icon("search", Palette.text3, size = 20.dp)
                         Spacer(Modifier.width(10.dp))
-                        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        Box(Modifier.weight(1f).onSizeChanged { boxWidth = it.width }, contentAlignment = Alignment.CenterStart) {
                             inner()
                             // Where the keys type: a caret just after the words
                             // (the TV's keyboard has its own when the box has the focus).
-                            if (!fieldFocused) Box(Modifier.offset { IntOffset(wordsEnd.roundToInt(), 0) }.width(2.dp).height(22.dp).background(Palette.accent))
+                            // Words longer than the box (a described plot) run past
+                            // its end: the caret stays at the end, not out over the
+                            // results.
+                            if (!fieldFocused) Box(Modifier.offset { IntOffset(wordsEnd.roundToInt().coerceAtMost(boxWidth - 2.dp.roundToPx()).coerceAtLeast(0), 0) }
+                                .width(2.dp).height(22.dp).background(Palette.accent))
                         }
                     }
                 },
@@ -351,10 +424,9 @@ fun SearchScreen() {
                     .onFocusChanged { inResults = it.hasFocus }
                     .onPreviewKeyEvent { e ->
                         if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                        val firstRow = if (found?.library?.isNotEmpty() == true) "lib" else "tmdb"
                         when {
                             e.key == Key.DirectionLeft && at.col == 0 -> { toKeys(); true }
-                            e.key == Key.DirectionUp && at.row == firstRow -> { toKeys(); true }
+                            e.key == Key.DirectionUp && at.row == focusRows.firstOrNull() -> { toKeys(); true }
                             else -> false
                         }
                     }
@@ -372,9 +444,12 @@ fun SearchScreen() {
                         // first card. (A row keeps its scroll by the first
                         // card's key, so "marti" to "martian" would otherwise
                         // follow "Martin" twelve cards along.)
-                        if (f.library.isNotEmpty()) item("lib") { androidx.compose.runtime.key(q) { ResultRow("lib", "In your library", f.library, cardFocus, at) } }
-                        if (f.tmdb.isNotEmpty()) item("tmdb") {
-                            androidx.compose.runtime.key(q) { ResultRow("tmdb", if (f.library.isEmpty()) "Results" else "Not in your library", f.tmdb, cardFocus, at) }
+                        for (row in rows) when (row) {
+                            "ai" -> item("ai") { androidx.compose.runtime.key(q) { GuessRow(shownGuess!!, cardFocus, at) } }
+                            "lib" -> item("lib") { androidx.compose.runtime.key(q) { ResultRow("lib", "In your library", f.library, cardFocus, at) } }
+                            "tmdb" -> item("tmdb") {
+                                androidx.compose.runtime.key(q) { ResultRow("tmdb", if (f.library.isEmpty()) "Results" else "Not in your library", f.tmdb, cardFocus, at) }
+                            }
                         }
                         if (!hasResults) item { Message("Nothing found.") }
                     }
@@ -384,16 +459,47 @@ fun SearchScreen() {
     }
 }
 
-/** A row of results ("lib" or "tmdb"): each card has its focus handle in
- * [focus] and tells [at] when it has the focus. */
+/** A row of results ("ai", "lib" or "tmdb"): each card has its focus
+ * handle in [focus] and tells [at] (and [onFocused]) when it has the focus. */
 @Composable
-private fun ResultRow(id: String, title: String, cards: List<Card>, focus: HashMap<String, FocusRequester>, at: ResultAt) {
+private fun ResultRow(id: String, title: String, cards: List<Card>, focus: HashMap<String, FocusRequester>, at: ResultAt,
+                      onFocused: (Int) -> Unit = {}) {
     CardRow(title, cards, { it.key }, 12.dp, id = id) { c, m ->
         val i = cards.indexOf(c)
         val k = "$id|${c.key}"
         Poster(c, m.focusRequester(focus.getOrPut(k) { FocusRequester() })
-            .onFocusChanged { if (it.isFocused) { at.row = id; at.col = i; at.key = k } }
+            .onFocusChanged { if (it.isFocused) { at.row = id; at.col = i; at.key = k; onFocused(i) } }
             .testTag("result-$id-$i"))
+    }
+}
+
+/** The "Best guess" row: the AI's guesses as posters, with the focused
+ * one's reason under them (as the phone shows each one's). No guess: the
+ * server's words for why, or that the AI didn't answer, as the phone says. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun GuessRow(g: Guess, focus: HashMap<String, FocusRequester>, at: ResultAt) {
+    val matches = g.out?.matches.orEmpty()
+    // A guess taking the focus brings the whole row into view, its reason
+    // under it included: the list's minimal scroll would stop at the
+    // poster's edge, cutting the focused (grown) poster at the screen's
+    // bottom when the row is the last one.
+    val whole = remember { BringIntoViewRequester() }
+    val scope = rememberCoroutineScope()
+    Column(Modifier.bringIntoViewRequester(whole).testTag("best-guess")) {
+        if (matches.isEmpty()) {
+            Text("Best guess", color = Palette.text, fontSize = Tv.row, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 12.dp, top = 6.dp))
+            val why = if (g.failed) "The AI didn't answer this time." else g.out?.note ?: "No guess for this description."
+            Text(why, color = Palette.text3, fontSize = Tv.body, modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 14.dp).testTag("best-guess-note"))
+        } else {
+            var shown by remember { mutableStateOf(0) }
+            ResultRow("ai", "Best guess", matches.map { it.card }, focus, at, onFocused = { shown = it; scope.launch { whole.bringIntoView() } })
+            val why = matches.getOrNull(shown)?.why.orEmpty()
+            if (why.isNotBlank()) {
+                Text(why, color = Palette.text2, fontSize = Tv.body, fontStyle = FontStyle.Italic, maxLines = 2,
+                    modifier = Modifier.padding(start = 12.dp, end = Tv.safeX, bottom = 10.dp).testTag("best-guess-why"))
+            }
+        }
     }
 }
 

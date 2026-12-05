@@ -8,6 +8,8 @@
 #   android phone  mobile/, the Android phone app (Expo, React Native):
 #                  `expo prebuild` makes android/, Gradle builds it
 #   ios release    ios/, the native iPhone and iPad app (SwiftUI)
+#   ios tv         ios/, the native Apple TV app (SwiftUI), the tvOS side
+#                  of the same App Store app
 #
 # The public copy says com.example.movienight, movienight.example.com and
 # YOURTEAMID where this install's app id, host and Apple team go
@@ -263,6 +265,24 @@ platform :android do
   end
 end
 
+# The real app id and team into ios/project.yml (both Apple apps are in
+# it: the iPhone app and its tests, the TV app and its tests and
+# walkthrough, the URL type's name and one comment carry the id; the team
+# is set once), and the autofill domain into the iPhone app's entitlements.
+# Each count is the file's own: a moved setting fails the release.
+def write_apple_ids(app_id, team)
+  replace_exact(File.join(IOS, "project.yml"), PLACEHOLDER_ID, app_id, 7)
+  replace_exact(File.join(IOS, "project.yml"), PLACEHOLDER_TEAM, team, 1)
+  replace_exact(File.join(IOS, "MovieNight/MovieNight.entitlements"), PLACEHOLDER_HOST, required_env("MN_RELEASE_HOST"), 1)
+end
+
+# MARKETING_VERSION of ios/project.yml: the version both Apple apps show.
+def apple_version
+  version = File.read(File.join(IOS, "project.yml"))[/MARKETING_VERSION: "([^"]+)"/, 1]
+  UI.user_error!("ios/project.yml: no MARKETING_VERSION") unless version
+  version
+end
+
 platform :ios do
   # The native iPhone and iPad app, ad hoc (the registered devices) or for
   # the App Store (TestFlight). Options: type (adhoc or appstore),
@@ -276,14 +296,9 @@ platform :ios do
     build_number = positive_int(options, :build_number)
     app_id = required_env("MN_APP_ID")
     team = required_env("APPLE_TEAM_ID")
-    # The bundle id (and the URL type's name, the tests' id and one
-    # comment), the team, and the autofill domain.
-    replace_exact(File.join(IOS, "project.yml"), PLACEHOLDER_ID, app_id, 4)
-    replace_exact(File.join(IOS, "project.yml"), PLACEHOLDER_TEAM, team, 1)
-    replace_exact(File.join(IOS, "MovieNight/MovieNight.entitlements"), PLACEHOLDER_HOST, required_env("MN_RELEASE_HOST"), 1)
+    write_apple_ids(app_id, team)
     run_in(IOS, "scripts/xcodegen.sh")
-    version = File.read(File.join(IOS, "project.yml"))[/MARKETING_VERSION: "([^"]+)"/, 1]
-    UI.user_error!("ios/project.yml: no MARKETING_VERSION") unless version
+    version = apple_version
 
     profiles = signing(bundle_ids: [app_id], type: type, renew: options[:renew].to_s == "true")
     dir = out_dir("ios")
@@ -304,5 +319,86 @@ platform :ios do
     verify_ipa(ipa: final, team_id: team, type: type, report: "#{final}.verify.txt")
     write_version(dir, "App" => "ios", "Version" => version, "Build" => build_number, "Type" => type)
     testflight_upload(ipa: final) if type == "appstore"
+  end
+
+  # The Apple TV app (ios/MovieNightTV): the tvOS platform of the iPhone
+  # app's App Store record (the same bundle id), so one purchase covers
+  # both. Ad hoc (Apple TVs registered with the team) or for the App Store
+  # (TestFlight). Options as the release lane's: type, build_number (above
+  # every tvOS build of the app; tvOS keeps a count of its own in App Store
+  # Connect), renew. The workflow runs the tvOS unit tests first.
+  #
+  # Signed here rather than through the shared lanes (signing, build): those
+  # ask for an iOS profile and build for generic/platform=iOS. The steps are
+  # theirs, with the platform changed: the certificate in a temporary
+  # keychain, a tvOS profile through the API key, a manually signed archive,
+  # the same codesign check, and the upload as an Apple TV build.
+  lane :tv do |options|
+    type = one_of(options, :type, %w[adhoc appstore])
+    build_number = positive_int(options, :build_number)
+    app_id = required_env("MN_APP_ID")
+    team = required_env("APPLE_TEAM_ID")
+    write_apple_ids(app_id, team)
+    run_in(IOS, "scripts/xcodegen.sh")
+    version = apple_version
+
+    setup_ci(force: true)
+    with_secret_dir do |secrets|
+      p12 = File.join(secrets, "dist.p12")
+      File.binwrite(p12, Base64.decode64(required_env("IOS_DIST_P12_B64")))
+      import_certificate(
+        certificate_path: p12,
+        certificate_password: required_env("IOS_DIST_P12_PASSWORD"),
+        keychain_name: ENV.fetch("MATCH_KEYCHAIN_NAME"),
+        keychain_password: ENV.fetch("MATCH_KEYCHAIN_PASSWORD", ""),
+        log_output: false
+      )
+    end
+    api_key = asc_api_key
+    get_provisioning_profile(
+      api_key: api_key,
+      app_identifier: app_id,
+      platform: "tvos",
+      adhoc: type == "adhoc",
+      force: options[:renew].to_s == "true",
+      include_all_certificates: false,
+      skip_certificate_verification: false,
+      output_path: Dir.tmpdir
+    )
+    profile = lane_context[SharedValues::SIGH_NAME]
+    project = File.join(IOS, "MovieNight.xcodeproj")
+    update_code_signing_settings(
+      path: project,
+      targets: ["MovieNightTV"],
+      use_automatic_signing: false,
+      team_id: team,
+      code_sign_identity: "Apple Distribution",
+      profile_name: profile,
+      bundle_identifier: app_id,
+      build_configurations: ["Release"]
+    )
+    dir = out_dir("tvos")
+    ipa = gym(
+      project: project,
+      scheme: "MovieNightTV",
+      configuration: "Release",
+      destination: "generic/platform=tvOS",
+      export_method: type == "adhoc" ? "ad-hoc" : "app-store",
+      export_options: { provisioningProfiles: { app_id => profile }, signingStyle: "manual" },
+      xcargs: "CURRENT_PROJECT_VERSION=#{build_number}",
+      output_directory: dir,
+      clean: true,
+      # Xcode's own output names the signing identity: kept out of the log.
+      suppress_xcode_output: true,
+      buildlog_path: File.join(dir, "logs")
+    )
+    final = File.join(dir, "movienight-tvos-#{version}-#{build_number}.ipa")
+    FileUtils.mv(ipa, final)
+    verify_ipa(ipa: final, team_id: team, type: type, report: "#{final}.verify.txt")
+    write_version(dir, "App" => "tvos", "Version" => version, "Build" => build_number, "Type" => type)
+    if type == "appstore"
+      pilot(api_key: api_key, ipa: final, app_platform: "appletvos",
+            skip_waiting_for_build_processing: true, skip_submission: true)
+    end
   end
 end

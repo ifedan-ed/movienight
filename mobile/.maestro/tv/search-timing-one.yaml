@@ -1,0 +1,20 @@
+# One search of search-timing.yaml: clear (the focus is on the clear key),
+# type ${WORDS}, wait for the first result, then 2.5 s more.
+appId: com.example.movienight
+---
+- pressKey: Remote Dpad Center
+- extendedWaitUntil:
+    visible:
+      id: "search-words"
+      text: ""
+    timeout: 3000
+    optional: true
+- inputText: ${WORDS}
+- extendedWaitUntil:
+    visible:
+      id: "result-(lib|tmdb)-0"
+    timeout: 30000
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 2500
+    optional: true

@@ -15,6 +15,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.serializer
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.Dispatcher
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -40,6 +41,9 @@ private val JSON = "application/json".toMediaType()
 
 /** How long "Sign out of this TV" waits for the server before signing out here anyway. */
 private const val SIGN_OUT_WAIT_MS = 5000L
+
+/** How long a slow call (the AI's best guess) waits for the server's answer. */
+private const val SLOW_READ_S = 190L
 
 /** What a caller sees when an answer arrives but can't be read. */
 const val UNREADABLE = "The server's answer couldn't be read"
@@ -71,6 +75,16 @@ class Api(private val session: Session) {
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
 
+    /**
+     * The client for a call that may wait long: the AI's best guess, which
+     * waits as long as the server lets the model think (the phone app
+     * waits as long). It shares the connection pool, but has a dispatcher
+     * of its own, so a guess still being asked never takes one of the
+     * places (five per host) that Search's next words and the posters
+     * need: the normal results are never slower for it.
+     */
+    private val slowHttp: OkHttpClient by lazy { slowClient(http) }
+
     val server: String get() = session.server
 
     /**
@@ -95,6 +109,8 @@ class Api(private val session: Session) {
     fun image(path: String?, size: String = "w342"): String? = path?.let { if (it.startsWith("http")) it else "$server/img/$size$it" }
 
     suspend inline fun <reified T> get(path: String): T = decode(call("GET", path, null))
+    /** A GET that may wait long (the AI's best guess), on [slowHttp]. */
+    suspend inline fun <reified T> getSlow(path: String): T = decode(call("GET", path, null, slow = true))
     suspend inline fun <reified T, reified B> post(path: String, body: B): T = decode(call("POST", path, json.encodeToString(serializer<B>(), body)))
     suspend inline fun <reified T, reified B> put(path: String, body: B): T = decode(call("PUT", path, json.encodeToString(serializer<B>(), body)))
     suspend fun postEmpty(path: String) { call("POST", path, "{}") }
@@ -124,9 +140,9 @@ class Api(private val session: Session) {
         }
     }
 
-    suspend fun call(method: String, path: String, body: String?): String {
+    suspend fun call(method: String, path: String, body: String?, slow: Boolean = false): String {
         val token = session.token ?: throw ApiError(401, "Signed out")
-        return send(method, server + path, body, token)
+        return send(method, server + path, body, token, if (slow) slowHttp else http)
     }
 
     /**
@@ -157,14 +173,14 @@ class Api(private val session: Session) {
     /** Calls made before there is a token: sign-in by code or password. */
     suspend fun open(method: String, server: String, path: String, body: String?): String = send(method, server + path, body, null)
 
-    private suspend fun send(method: String, url: String, body: String?, token: String?): String = withContext(Dispatchers.IO) {
+    private suspend fun send(method: String, url: String, body: String?, token: String?, client: OkHttpClient = http): String = withContext(Dispatchers.IO) {
         val req = Request.Builder().url(url)
             .header("X-Requested-With", "movienight")
             .apply { if (token != null) header("Authorization", "Bearer $token") }
             .method(method, body?.toRequestBody(JSON) ?: if (method == "POST") "{}".toRequestBody(JSON) else null)
             .build()
         val res = try {
-            http.newCall(req).await()
+            client.newCall(req).await()
         } catch (e: IOException) {
             throw ApiError(0, "No connection. Check the network.")
         }
@@ -191,6 +207,11 @@ class Api(private val session: Session) {
          * only place the device token is sent. A look-alike host
          * ("https://mn.example.com.evil/api/") is not. */
         fun ownsApi(server: String, url: String): Boolean = server.isNotEmpty() && url.startsWith("$server/api/")
+
+        /** [base]'s connection pool and settings, with a dispatcher of its
+         * own and the long read timeout of a slow call ([slowHttp]). */
+        fun slowClient(base: OkHttpClient): OkHttpClient =
+            base.newBuilder().dispatcher(Dispatcher()).readTimeout(SLOW_READ_S, TimeUnit.SECONDS).build()
 
         fun enc(s: String): String = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 

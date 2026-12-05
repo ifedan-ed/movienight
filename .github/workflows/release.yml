@@ -18,13 +18,16 @@
 #          flow on an Android TV emulator
 #   ios    the native iPhone and iPad app (ios/): unit tests on a
 #          simulator, then ad hoc or App Store, signed, codesign-verified
+#   tvos   the native Apple TV app (ios/MovieNightTV, the tvOS side of
+#          the same App Store app): its unit tests on an Apple TV
+#          simulator, then ad hoc or App Store, signed, codesign-verified
 name: release
 
 on:
   workflow_dispatch:
     inputs:
       apps:
-        description: phone, tv, ios, or a comma list
+        description: phone, tv, ios, tvos, or a comma list
         required: true
       phone_channel:
         description: the phone build's update channel (production, preview)
@@ -72,6 +75,18 @@ on:
         default: ""
       ios_renew:
         description: make new iOS profiles (after a device was registered)
+        required: false
+        default: "false"
+      tvos_type:
+        description: the Apple TV app, adhoc (the registered Apple TVs) or appstore (TestFlight)
+        required: false
+        default: adhoc
+      tvos_build_number:
+        description: the Apple TV build number (above every tvOS build in App Store Connect)
+        required: false
+        default: ""
+      tvos_renew:
+        description: make new tvOS profiles (after an Apple TV was registered)
         required: false
         default: "false"
 
@@ -295,4 +310,55 @@ jobs:
         with:
           path: out/ios
           name: movienight-ios
+          recipient: ${{ vars.RELEASE_AGE_RECIPIENT }}
+
+  tvos:
+    # A hung build stops here instead of holding the runner for hours.
+    timeout-minutes: 120
+    if: github.ref == 'refs/heads/main' && contains(inputs.apps, 'tvos')
+    runs-on: macos-26
+    environment: release
+    steps:
+      - uses: ifedan-ed/app-release/actions/mask@c0d6c1b0c9fb50b68ddaea68d2c4d3ed257bb06f
+        with:
+          words: ${{ secrets.MASK_WORDS }}
+      - uses: actions/checkout@v4
+      # The sealed folder exists even when a step fails early, so the seal
+      # step still sends what there is (the logs).
+      - run: mkdir -p out/tvos
+      - name: Unit tests on an Apple TV simulator
+        # The TV app's tests and MovieNightKit's, unsigned, as the Tests
+        # workflow runs them (apple.yml).
+        run: |
+          set -uo pipefail
+          sudo xcode-select -s "$XCODE"
+          cd ios
+          scripts/xcodegen.sh
+          dest=$(scripts/tv-simulator.sh)
+          code=0
+          xcodebuild test -project MovieNight.xcodeproj -scheme MovieNightTV -destination "id=$dest" \
+            -derivedDataPath "$RUNNER_TEMP/dd-test" CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/xcodebuild-test.log" 2>&1 || code=$?
+          grep -E "error:|Test Case .*failed|Executed|\*\* TEST" "$RUNNER_TEMP/xcodebuild-test.log" | sort -u | tail -100 || true
+          exit "$code"
+      - uses: ifedan-ed/app-release/actions/setup-fastlane@c0d6c1b0c9fb50b68ddaea68d2c4d3ed257bb06f
+      - name: Release IPA
+        env:
+          MN_APP_ID: ${{ secrets.MN_APP_ID }}
+          MN_RELEASE_HOST: ${{ secrets.MN_RELEASE_HOST }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          IOS_DIST_P12_B64: ${{ secrets.IOS_DIST_P12_B64 }}
+          IOS_DIST_P12_PASSWORD: ${{ secrets.IOS_DIST_P12_PASSWORD }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: >-
+          bundle exec fastlane ios tv
+          type:${{ inputs.tvos_type }}
+          build_number:${{ inputs.tvos_build_number }}
+          renew:${{ inputs.tvos_renew }}
+      - if: always()
+        uses: ifedan-ed/app-release/actions/seal@c0d6c1b0c9fb50b68ddaea68d2c4d3ed257bb06f
+        with:
+          path: out/tvos
+          name: movienight-tvos
           recipient: ${{ vars.RELEASE_AGE_RECIPIENT }}

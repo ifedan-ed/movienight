@@ -285,24 +285,7 @@ private struct RequestRow: View {
 
     /// The request's own end (declined, failed, a test) first, then where
     /// the title is: as the title page's button says it.
-    private var status: String {
-        switch card.requestStatus {
-        case "declined": return "Declined"
-        case "failed": return "Failed"
-        case "dry_run": return "Test only (nothing sent)"
-        default: break
-        }
-        switch card.request {
-        case "available": return "Available"
-        case "partial": return "Partly here"
-        case "processing":
-            if let p = card.progress { return "Downloading \(p.percent)%" }
-            return "Downloading"
-        case "approval": return "Asked a grown-up"
-        case "pending": return "Requested · waiting for a release"
-        default: return card.inLibrary ? "In your library" : "Requested"
-        }
-    }
+    private var status: String { Words.requestStatus(card) }
 
     private var statusColour: Color {
         switch card.requestStatus {

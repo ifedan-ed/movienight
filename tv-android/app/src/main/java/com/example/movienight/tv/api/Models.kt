@@ -203,8 +203,18 @@ data class EpisodeRequestState(val season: Int, val episode: Int, val request: S
 @Serializable
 data class Related(val recommendations: List<Card> = emptyList())
 
+/** Search's answer. [ai]: the words look like a described plot (the
+ * server's rule, the phone's too), so the AI's best guess is worth asking. */
 @Serializable
-data class SearchOut(val library: List<Card> = emptyList(), val tmdb: List<Card> = emptyList())
+data class SearchOut(val library: List<Card> = emptyList(), val tmdb: List<Card> = emptyList(), val ai: Boolean = false)
+
+/** One of the AI's guesses (GET /api/v1/search/ai): the title and a few words on why. */
+@Serializable
+data class AiGuess(val card: Card, val why: String = "")
+
+/** The AI's best guess. No matches: [note] says why ("the AI had no guess"). */
+@Serializable
+data class AiGuessOut(val enabled: Boolean = false, val matches: List<AiGuess> = emptyList(), val note: String? = null)
 
 @Serializable
 data class ListSummary(val id: Int, val name: String, val group: String = "", val starred: Boolean = false, val pinned: Boolean = false)
