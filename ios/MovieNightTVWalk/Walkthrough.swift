@@ -262,7 +262,7 @@ final class Walkthrough: XCTestCase {
     // ------------------------------------------------------------ search's speed
 
     /// How long Search takes to show its results, with the best guess and
-    /// without it, in turns in one run (same simulator, same network): six
+    /// without it, in turns in one run (same simulator, same network): ten
     /// launches, every other one with MN_E2E_NO_GUESS=1 (the test build
     /// then never asks for the guess, as before it existed). Each launch
     /// searches two titles and two described plots, 2.5 s apart once the
@@ -271,7 +271,7 @@ final class Walkthrough: XCTestCase {
     /// milliseconds from asking to the results being shown; they go to the
     /// log as "mn-search-timing guess=on|off words=ms" lines.
     func test6SearchTiming() throws {
-        for round in 0..<6 {
+        for round in 0..<10 {
             let guess = round % 2 == 1
             app.launchEnvironment["MN_E2E_NO_GUESS"] = guess ? "0" : "1"
             enter()
