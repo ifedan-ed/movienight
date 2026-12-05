@@ -20,6 +20,9 @@ import art  # noqa: E402
 import catalog  # noqa: E402
 
 BASE = "https://movienight.example.com/store-demo"
+# The household's one profile, the account's own (the Apple TV screenshots).
+PROFILE = {"id": 1, "name": "Sam", "avatar": "", "colour": "#e50914", "active": True, "kid": False,
+           "pin": False, "owner": True, "requests": "on"}
 
 GENRES = {"movie": ["Action", "Adventure", "Animation", "Comedy", "Crime", "Documentary", "Drama", "Family", "Fantasy",
                     "History", "Horror", "Music", "Mystery", "Romance", "Science Fiction", "Thriller", "War", "Western"],
@@ -102,7 +105,11 @@ def build(out: Path, base: str, draw: bool):
         "features": {"requests": True, "mdblist": False, "ai": True, "email": True, "dry_run": False},
         "scrobble_token_set": True,
         "limits": {"text_max_chars": 5000, "search_max_chars": 200, "name_max_chars": 300, "reported_max_chars": 500, "batch_max_items": 1000},
-        "admin_notices": []})
+        "admin_notices": [],
+        # The profile in use (the Apple TV app names its profile tab after
+        # it); one profile, so the TV goes straight to Home.
+        "profile": PROFILE, "profile_count": 1})
+    write(out, f"{api}/profiles", {"items": [PROFILE], "active": PROFILE["id"]})
     write(out, f"{api}/history", {"items": [], "more": False, "page": 1, "total": 0})
 
     # Home: the rows the real server offers, without the streaming-service rows.

@@ -32,6 +32,37 @@ final class Walkthrough: XCTestCase {
         app.launchEnvironment["MN_E2E_SERVER"] = walk.server
     }
 
+    // ------------------------------------------------------------ store
+
+    /// The App Store's Apple TV screenshots (1920x1080), against the
+    /// made-up catalogue (mobile/store-demo: invented titles and art, as
+    /// App Review asks after the 4.1(a) rejection), never the real
+    /// library. Runs only when the walkthrough's server is that catalogue
+    /// (scripts/tv-walk.sh with TV_WALK_STORE=1); skipped otherwise.
+    func test0StoreShots() throws {
+        guard walk.server.hasSuffix("/store-demo") else { throw XCTSkip("not the made-up catalogue") }
+        app.launchEnvironment["MN_E2E_RESET"] = "1"
+        app.launchEnvironment["MN_E2E_TOKEN"] = walk.token
+        app.launch()
+        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), "Home didn't open")
+        shot("store-1-home", wait: 6)
+        remote.press(.down)
+        remote.press(.down)
+        remote.press(.right)
+        shot("store-2-home-rows", wait: 4)
+        tab("Movies")
+        remote.press(.down)
+        shot("store-3-movies", wait: 5)
+        tab("My Lists")
+        remote.press(.down)
+        shot("store-4-lists", wait: 4)
+        search("space")
+        shot("store-5-search", wait: 4)
+        openFirst("The Space Between Lighthouses")
+        XCTAssertTrue(app.staticTexts["title-name"].waitForExistence(timeout: 30))
+        shot("store-6-title", wait: 5)
+    }
+
     // ------------------------------------------------------------ signing in
 
     /// A new TV: the address, the code (entered here as a phone enters
