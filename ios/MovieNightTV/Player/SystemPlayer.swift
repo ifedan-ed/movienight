@@ -118,9 +118,7 @@ struct SystemPlayer: UIViewControllerRepresentable {
             guard let vc, let w = play.watch else { return }
             setMetadata(w)
             let skip = play.segment.flatMap { s in PlayerChoices.skipLabel(s.kind).map { (s, $0) } }
-            // Not the delay: it changes while its menu is open, and a
-            // rebuild would close the menu under the remote.
-            let signature = [w.ticket, play.online.map { String($0.id) }.joined(separator: ","), "\(String(describing: play.subtitle))",
+            let signature = [w.ticket, play.online.map { String($0.id) }.joined(separator: ","), "\(String(describing: play.subtitle))", "\(play.delay)",
                              "\(play.audio ?? -1)", "\(play.speed)", "\(play.canGoNext)", skip?.1 ?? "", play.upNext == nil ? "" : "next",
                              "\(play.subtitle != nil)"].joined(separator: "|")
             guard signature != built else { return }
@@ -153,24 +151,21 @@ struct SystemPlayer: UIViewControllerRepresentable {
             })]
             var tools: [UIMenuElement] = []
             if play.subtitle != nil {
-                // The delay in the menu itself, kept open while Earlier and
-                // Later are pressed (the lines behind it move at once). A
-                // panel of the app's own over the player couldn't take the
-                // remote's focus from it. The value shown is the one when
-                // the menu was opened; the lines show the change.
-                let step = PlayerModel.delayStep
-                let delay = UIMenu(title: "Delay", image: UIImage(systemName: "timer"), children: [
-                    UIAction(title: "Earlier", subtitle: "\u{2212}0.1 s", image: UIImage(systemName: "minus"), attributes: .keepsMenuPresented) { [weak self] _ in
-                        self?.play.shiftDelay(-step)
-                    },
-                    UIAction(title: "Later", subtitle: "+0.1 s", image: UIImage(systemName: "plus"), attributes: .keepsMenuPresented) { [weak self] _ in
-                        self?.play.shiftDelay(step)
-                    },
-                    UIAction(title: "Reset", attributes: .keepsMenuPresented) { [weak self] _ in
+                // The delay as steps in the menu itself; each moves the
+                // lines at once and closes the menu (the system's player
+                // closes it on any choice), and the submenu shows the delay
+                // now when opened again. A panel of the app's own over the
+                // player couldn't take the remote's focus from it.
+                var steps: [UIMenuElement] = [-1, -0.5, -0.1, 0.1, 0.5, 1].map { by in
+                    UIAction(title: Words.signedSeconds(by)) { [weak self] _ in self?.play.shiftDelay(by) }
+                }
+                if play.delay != 0 {
+                    steps.append(UIAction(title: "Reset", image: UIImage(systemName: "arrow.counterclockwise")) { [weak self] _ in
                         guard let self else { return }
                         self.play.shiftDelay(-self.play.delay)
-                    },
-                ])
+                    })
+                }
+                let delay = UIMenu(title: "Delay", image: UIImage(systemName: "timer"), children: steps)
                 delay.subtitle = Words.signedSeconds(play.delay)
                 tools.append(delay)
             }

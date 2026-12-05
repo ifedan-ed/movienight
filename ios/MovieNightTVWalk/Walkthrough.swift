@@ -162,19 +162,16 @@ final class Walkthrough: XCTestCase {
             until(240, "a subtitle line on screen") { !app.staticTexts["player-cue-text"].label.isEmpty }
             shot("tv-24-subtitle-shown", wait: 0)
 
-            // The delay: its menu, three presses of Later (the menu stays
-            // open on it), Menu to close.
+            // The delay: its submenu, +0.5 s, then +0.1 s from it again.
             openMenu("Subtitles")
             chooseInMenu(control("Delay"))
-            chooseInMenu(control("Later"))
-            for _ in 0..<2 {
-                remote.press(.select)
-                Thread.sleep(forTimeInterval: 0.5)
-            }
-            until(5, "the delay is +0.3 s") { app.staticTexts["player-delay"].label == "0.3" }
+            chooseInMenu(control("+0.5 s"))
+            openMenu("Subtitles")
+            chooseInMenu(control("Delay"))
+            chooseInMenu(control("+0.1 s"))
+            until(5, "the delay is +0.6 s") { app.staticTexts["player-delay"].label == "0.6" }
+            openMenu("Subtitles")
             shot("tv-25-delay", wait: 0.5)
-            remote.press(.menu)
-            Thread.sleep(forTimeInterval: 0.5)
             remote.press(.menu)
             Thread.sleep(forTimeInterval: 1)
             keepPlaying(exact)
@@ -301,11 +298,15 @@ final class Walkthrough: XCTestCase {
     /// whose focus the accessibility tree doesn't always report, so the
     /// presses are the fixed ones, checked where it does.
     private func openMenu(_ name: String) {
-        remote.press(.select)
-        Thread.sleep(forTimeInterval: 1.5)
-        remote.press(.up)
-        Thread.sleep(forTimeInterval: 1)
         let button = control(name)
+        // The bar still up from the last menu: its buttons are on screen
+        // and the focus on them already.
+        if !(button.exists && button.isHittable) {
+            remote.press(.select)
+            Thread.sleep(forTimeInterval: 1.5)
+            remote.press(.up)
+            Thread.sleep(forTimeInterval: 1)
+        }
         XCTAssertTrue(button.waitForExistence(timeout: 5), "no \(name) menu in the transport bar")
         for _ in 0..<5 where !button.hasFocus {
             let now = focused(app)
