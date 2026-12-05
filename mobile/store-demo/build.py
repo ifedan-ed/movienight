@@ -33,6 +33,19 @@ def media(t):
     return "tv" if "seasons" in t else "movie"
 
 
+def person_ids():
+    """Each made-up actor's id, the same on every title they are in (the
+    Apple TV app opens a person's page from a title's cast)."""
+    names = sorted({n for t in catalog.MOVIES + catalog.SHOWS for n, _ in t["cast"]})
+    return {n: 800000 + i for i, n in enumerate(names)}
+
+
+PERSON = person_ids()
+# A season's episodes, named in turn (invented, like everything here).
+EPISODE_NAMES = ["Low Tide", "The Long Way Round", "Signals", "Harbour Lights", "What the Map Forgot", "Night Shift",
+                 "Cold Open", "The Second Key", "Small Hours", "Undertow", "Paper Moons", "Homecoming"]
+
+
 def pic(t, kind, base):
     return f"{base}/art/{t['id']}-{kind}.jpg"
 
@@ -63,13 +76,13 @@ def detail(t, base):
         "runtime": t.get("runtime") or 48, "vote": t["vote"], "vote_count": 1200 + (t["id"] % 97) * 31, "imdb_id": None,
         "tagline": t["tagline"], "status_text": "Returning Series" if tv else "Released", "ongoing": tv,
         "certification": t["cert"], "directors": t["people"], "director_label": "Created by" if tv else "Directed by",
-        "writers": t["people"], "cast": [{"id": 800000 + i, "name": n, "character": c, "photo": None} for i, (n, c) in enumerate(t["cast"])],
+        "writers": t["people"], "cast": [{"id": PERSON[n], "name": n, "character": c, "photo": None} for n, c in t["cast"]],
         "studios": [] if tv else [t["studio"]], "networks": [t["studio"]] if tv else [], "languages": ["English"],
         "trailer": None, "providers": {"stream": [], "rent": [], "buy": [], "link": None}, "collection": None,
         "seasons": seasons, "number_of_seasons": len(seasons) or None,
         "number_of_episodes": sum(t.get("seasons", [])) or None,
         "last_episode": {"season": len(seasons), "episode": t["seasons"][-1], "name": "Low Tide", "air_date": f"{t['year'] + len(seasons) - 1}-05-10"} if tv else None,
-        "next_episode": None, "imdb_url": None, "tmdb_url": None, "jellyfin_url": None, "state": state(t),
+        "next_episode": None, "imdb_url": None, "tmdb_url": f"{base}/title/{m}/{t['id']}", "jellyfin_url": None, "state": state(t),
         "scores": None, "community": {"average": None, "count": 0, "mine": None, "others": []},
         "watches": [], "lists": [], "resume": None,
     }
@@ -151,7 +164,8 @@ def build(out: Path, base: str, draw: bool):
         "library": [c(t) for t in hits if t.get("library")], "tmdb": [c(t) for t in hits if not t.get("library")],
         "people": [], "first": "library", "corrected": None, "ai": False, "page": 1,
         "more": {"library": False, "tmdb": False, "people": False}, "note": None})
-    write(out, f"{api}/search/ai", {"items": [], "note": None})
+    # items: the phone's describe-a-plot search; matches: the Apple TV's best guess.
+    write(out, f"{api}/search/ai", {"items": [], "matches": [], "note": None})
 
     # Titles
     for t in all_:
@@ -179,6 +193,40 @@ def build(out: Path, base: str, draw: bool):
                    "movies": sum(1 for i in l["items"] if i < 910000), "shows": sum(1 for i in l["items"] if i >= 910000),
                    "posters": posters(l["items"]), "pinned": l["id"] == 501, "starred": l["id"] in (502, 601),
                    "editable": l["group"] == "mine", "deletable": l["group"] == "mine"} for l in catalog.LISTS]})
+
+    # The Apple TV app's other pages (its App Store screenshots and the
+    # walk through them): each list's items, the personal collections,
+    # requests, a show's seasons and a person's titles.
+    page = lambda items: {"items": [c(t) for t in items], "more": False, "page": 1, "note": None, "count": len(items)}  # noqa: E731
+    for l in catalog.LISTS:
+        items = [by_id[i] for i in l["items"]]
+        write(out, f"{api}/lists/{l['id']}", {
+            **page(items), "id": l["id"], "name": l["name"], "description": None, "kind": "list", "group": l["group"],
+            "by": l["by"], "pinned": l["id"] == 501, "starred": l["id"] in (502, 601), "editable": l["group"] == "mine",
+            "movies": sum(1 for i in l["items"] if i < 910000), "shows": sum(1 for i in l["items"] if i >= 910000),
+            "not_shown": 0})
+    write(out, f"{api}/collection/watchlist", page(wl))
+    write(out, f"{api}/collection/favorites", page(favs))
+    write(out, f"{api}/collection/ratings", page((rated + watched)[:12]))
+    asked = [(by_id[900026], "pending"), (by_id[910002], "processing"), (by_id[900019], "available")]
+    write(out, f"{api}/requests", {**page([t for t, _ in asked]),
+                                   "items": [{**c(t), "request": r, "request_status": "requested"} for t, r in asked]})
+    for t in catalog.SHOWS:
+        for n, count in enumerate(t["seasons"], start=1):
+            seen = t.get("watched", 0) and n == 1
+            write(out, f"{api}/title/tv/{t['id']}/season/{n}", {
+                "show_id": t["id"], "number": n, "name": f"Season {n}", "overview": t["overview"], "can_request": False,
+                "episodes": [{"number": k, "name": EPISODE_NAMES[(k - 1 + n) % len(EPISODE_NAMES)],
+                              "overview": f"Episode {k} of {t['title']}.", "still": pic(t, "backdrop", base),
+                              "runtime": t.get("runtime") or 48, "vote": t["vote"], "aired": True,
+                              "air_date": f"{t['year'] + n - 1}-03-{min(k, 28):02d}", "in_library": t.get("library", False),
+                              "watched": 1 if seen and k <= 3 else 0, "favorite": False, "rating": None, "request": None}
+                             for k in range(1, count + 1)]})
+    for name, pid in PERSON.items():
+        theirs = [t for t in all_ if any(n == name for n, _ in t["cast"])]
+        write(out, f"{api}/person/{pid}", {"name": name, "photo": None, "biography": f"{name} is an actor in this demo catalogue.",
+                                           "birthday": None, "place_of_birth": None, "known_for": "Acting",
+                                           "items": [c(t) for t in theirs]})
 
 
 if __name__ == "__main__":

@@ -45,22 +45,44 @@ final class Walkthrough: XCTestCase {
         app.launchEnvironment["MN_E2E_TOKEN"] = walk.token
         app.launch()
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), "Home didn't open")
-        shot("store-1-home", wait: 6)
+        shot("store-01-home", wait: 6)
         remote.press(.down)
         remote.press(.down)
         remote.press(.right)
-        shot("store-2-home-rows", wait: 4)
+        shot("store-02-home-rows", wait: 4)
         tab("Movies")
         remote.press(.down)
-        shot("store-3-movies", wait: 5)
+        shot("store-03-movies", wait: 5)
+
+        // A film: Search, its page, a person from its cast.
+        search("space")
+        shot("store-04-search", wait: 4)
+        openFirst("The Space Between Lighthouses")
+        XCTAssertTrue(app.staticTexts["title-name"].waitForExistence(timeout: 30), "the film's page didn't open")
+        shot("store-05-title", wait: 5)
+        let person = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'person-'")).firstMatch
+        if person.waitForExistence(timeout: 10) {
+            choose(app, person)
+            XCTAssertTrue(app.staticTexts["person-name"].waitForExistence(timeout: 30), "the person's page didn't open")
+            shot("store-06-person", wait: 4)
+            remote.press(.menu)
+        }
+
+        // A show and its season.
+        search("space")
+        openFirst("Spaceport Nine")
+        XCTAssertTrue(app.staticTexts["title-name"].waitForExistence(timeout: 30), "the show's page didn't open")
+        shot("store-07-show", wait: 5)
+        choose(app, app.buttons["season-1"])
+        XCTAssertTrue(app.staticTexts["season-name"].waitForExistence(timeout: 30), "the season didn't open")
+        shot("store-08-season", wait: 4)
+
         tab("My Lists")
         remote.press(.down)
-        shot("store-4-lists", wait: 4)
-        search("space")
-        shot("store-5-search", wait: 4)
-        openFirst("The Space Between Lighthouses")
-        XCTAssertTrue(app.staticTexts["title-name"].waitForExistence(timeout: 30))
-        shot("store-6-title", wait: 5)
+        shot("store-09-lists", wait: 5)
+        tab("Sam")
+        XCTAssertTrue(app.staticTexts["profile-name"].waitForExistence(timeout: 20), "the profile didn't open")
+        shot("store-10-profile", wait: 4)
     }
 
     // ------------------------------------------------------------ signing in
