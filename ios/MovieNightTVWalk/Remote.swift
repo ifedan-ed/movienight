@@ -22,6 +22,9 @@ extension XCTestCase {
             if target.exists && target.hasFocus { return true }
             let now = focused(app)
             guard now.exists, target.exists else { remote.press(.down); continue }
+            // A list's row or a panel's cell can hold the focus for the
+            // button inside it: the same place on screen counts.
+            if now.frame.contains(CGPoint(x: target.frame.midX, y: target.frame.midY)) { return true }
             let a = now.frame, b = target.frame
             let dx = b.midX - a.midX, dy = b.midY - a.midY
             if abs(dy) > max(a.height, b.height) / 2 {
@@ -30,7 +33,8 @@ extension XCTestCase {
                 remote.press(dx > 0 ? .right : .left)
             }
         }
-        let got = target.exists && target.hasFocus
+        let now = focused(app)
+        let got = target.exists && (target.hasFocus || (now.exists && now.frame.contains(CGPoint(x: target.frame.midX, y: target.frame.midY))))
         if !got { XCTFail("the focus didn't reach \(target)", file: file, line: line) }
         return got
     }

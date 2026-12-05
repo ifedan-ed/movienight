@@ -182,10 +182,18 @@ struct SubtitleSearchSheet: View {
             List {
                 if let langs = play.languages?.languages, !langs.isEmpty {
                     Section {
+                        // A page of its own to pick from: tvOS's inline
+                        // picker drew the hundred languages as an
+                        // unreadable strip of letters.
                         Picker("Language", selection: Binding(get: { play.language }, set: { play.chooseLanguage($0) })) {
                             ForEach(langs) { Text($0.name).tag($0.code) }
                         }
+                        .pickerStyle(.navigationLink)
                         .accessibilityIdentifier("sub-language")
+                    } header: {
+                        // Not the navigation title: the sheet is narrow
+                        // and a large title was cut to "Download Subti...".
+                        Text("Download Subtitles").font(.title3.weight(.bold)).foregroundStyle(.primary).textCase(nil)
                     }
                 }
                 Section {
@@ -225,7 +233,6 @@ struct SubtitleSearchSheet: View {
                     }
                 }
             }
-            .navigationTitle("Download Subtitles")
             .overlay { if play.picking { ProgressView() } }
         }
         .onAppear { play.openSearch() }
