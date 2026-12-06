@@ -39,11 +39,13 @@ struct MainTabs: View {
 
     var body: some View {
         TabView(selection: $tab) {
-            stack { HomeView() }
+            // Home, Movies and Shows are the website's three Home tabs
+            // (For You, Movies, Shows), each the person's own rows for it.
+            stack { HomeView(tab: .forYou) }
                 .tabItem { Text("Home") }.tag(MainTab.home)
-            stack { BrowseView(media: "movie") }
+            stack { HomeView(tab: .movies) }
                 .tabItem { Text("Movies") }.tag(MainTab.movies)
-            stack { BrowseView(media: "tv") }
+            stack { HomeView(tab: .shows) }
                 .tabItem { Text("Shows") }.tag(MainTab.shows)
             stack { SearchView() }
                 .tabItem { Image(systemName: "magnifyingglass").accessibilityLabel("Search") }.tag(MainTab.search)
@@ -70,6 +72,8 @@ enum Route: Hashable {
     case grid(GridSource, title: String)
     /// What was watched, newest first.
     case watched
+    /// Browse Movies or Shows by sort and genre (nil: All Genres).
+    case browse(media: String, genre: Int?)
 }
 
 /// What a grid page lists, and the address of its pages.
@@ -104,6 +108,7 @@ struct RouteView: View {
         case let .person(id): PersonView(id: id)
         case let .grid(source, title): GridPage(source: source, title: title)
         case .watched: WatchedPage()
+        case let .browse(media, genre): BrowseView(media: media, genre: genre)
         }
     }
 }

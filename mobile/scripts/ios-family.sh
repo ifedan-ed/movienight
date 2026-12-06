@@ -12,7 +12,7 @@
 #   mobile/scripts/ios-family.sh --end; rm "$T"
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-SERVER="${SERVER:-https://movienight.example.com}"
+SERVER="${SERVER:-https://movies.example.com}"
 FAMILY="${FAMILY_USER:-ios-walk-family}"
 # The name goes into SQL below: nothing but a plain name gets there.
 case "$FAMILY" in *[!a-z0-9-]*|"") echo "FAMILY_USER: lower-case letters, digits and dashes only" >&2; exit 2 ;; esac

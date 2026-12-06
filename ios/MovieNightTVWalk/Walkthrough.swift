@@ -189,10 +189,32 @@ final class Walkthrough: XCTestCase {
         remote.press(.right)
         shot("tv-08-home-spotlight", wait: 2)
 
-        tab("Movies")
-        shot("tv-09-movies", wait: 4)
-        tab("Shows")
-        shot("tv-10-shows", wait: 4)
+        // Movies and Shows: each the person's own Home rows for that tab
+        // (as the website's and the Android TV's Movies and Shows tabs),
+        // Browse by genre above the rows, and a row's See all. Browse
+        // first: it is at the top, where the focus comes back to.
+        for (name, n) in [("Movies", "09"), ("Shows", "10")] {
+            let page = name.lowercased()
+            tab(name)
+            shot("tv-\(n)-\(page)", wait: 4)
+            XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'poster-'")).firstMatch
+                .waitForExistence(timeout: 30), "no titles on \(name)")
+            choose(app, app.buttons["browse-all"])
+            XCTAssertTrue(app.staticTexts["browse-title"].waitForExistence(timeout: 20), "Browse didn't open on \(name)")
+            shot("tv-\(n)b-\(page)-browse", wait: 4)
+            remote.press(.menu)
+            Thread.sleep(forTimeInterval: 1.5)
+            // Down from Browse past Featured into the tab's own rows.
+            remote.press(.down)
+            remote.press(.down)
+            shot("tv-\(n)c-\(page)-rows", wait: 3)
+            if seeAll() {
+                shot("tv-\(n)d-\(page)-see-all", wait: 4)
+                remote.press(.menu)
+            } else {
+                XCTFail("no row with See all on \(name)")
+            }
+        }
 
         tab("My Lists")
         shot("tv-11-lists", wait: 4)
@@ -458,6 +480,33 @@ final class Walkthrough: XCTestCase {
         }
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), "Home didn't open")
         Thread.sleep(forTimeInterval: 2)
+    }
+
+    /// Down the page's rows from where the focus is, along each row to its
+    /// end, until a See all has the focus; OK opens it. Rows are lazy (a
+    /// See all exists only once its row has scrolled near it), so the
+    /// remote walks to it as a person would. False when no row has one.
+    private func seeAll() -> Bool {
+        for _ in 0..<10 {
+            var last = ""
+            for _ in 0..<30 {
+                let now = focused(app)
+                let id = now.exists ? now.identifier : ""
+                if id.hasPrefix("see-all-") {
+                    remote.press(.select)
+                    return true
+                }
+                // The same card still focused: the row's end, no See all on it.
+                let here = id + "|" + (now.exists ? now.label : "")
+                if here == last { break }
+                last = here
+                remote.press(.right)
+                Thread.sleep(forTimeInterval: 0.4)
+            }
+            remote.press(.down)
+            Thread.sleep(forTimeInterval: 1)
+        }
+        return false
     }
 
     /// The tab bar's tab named `name`: Menu brings the focus up to the

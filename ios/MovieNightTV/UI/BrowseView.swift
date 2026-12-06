@@ -1,9 +1,10 @@
 import SwiftUI
 import MovieNightKit
 
-/// Movies or Shows: the sort and the genre as a row of choices, then a grid
-/// of posters that loads more as the focus nears its end (TMDB's titles
-/// through the server, those in a library ticked).
+/// Browse Movies or Browse Shows (opened from the Movies or Shows tab, the
+/// website's Discover): the sort and the genre as a row of choices, then a
+/// grid of posters that loads more as the focus nears its end (TMDB's
+/// titles through the server, those in a library ticked).
 struct BrowseView: View {
     @Environment(TVModel.self) private var model
     let media: String
@@ -14,6 +15,16 @@ struct BrowseView: View {
 
     static let sorts = [("popularity.desc", "Popular"), ("vote_average.desc", "Top Rated"), ("primary_release_date.desc", "Newest")]
 
+    /// `genre`: the genre chosen on the tab (nil: All Genres); it can be
+    /// changed here like the sort.
+    init(media: String, genre: Int? = nil) {
+        self.media = media
+        _genre = State(initialValue: genre)
+    }
+
+    /// The page's name, and the Browse choice's on the tab.
+    static func title(_ media: String) -> String { media == "tv" ? "Browse Shows" : "Browse Movies" }
+
     private var path: String {
         "/api/v1/discover?media=\(media)&sort=\(sort)" + (genre.map { "&genre=\($0)" } ?? "")
     }
@@ -21,6 +32,8 @@ struct BrowseView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
+                Text(Self.title(media)).font(.title2.weight(.bold)).padding(.horizontal, 80).padding(.top, 20)
+                    .accessibilityIdentifier("browse-title")
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 24) {
                         ForEach(Self.sorts, id: \.0) { value, label in
@@ -71,10 +84,10 @@ struct Choice: View {
     }
 }
 
-/// A choice's look: a capsule, gold with dark words when in use, grey with
+/// A choice's look (also Movies' and Shows' Browse row): a capsule, gold with dark words when in use, grey with
 /// light words otherwise; white and lifted under the focus, as tvOS's own
 /// buttons.
-private struct ChoiceStyle: ButtonStyle {
+struct ChoiceStyle: ButtonStyle {
     let on: Bool
 
     func makeBody(configuration: Configuration) -> some View {

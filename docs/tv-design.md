@@ -300,8 +300,12 @@ it follows tvOS rather than copying these screens: the tab bar along the
 top, the card buttons' lift under the focus, tvOS's own search keyboard,
 and tvOS's own player with Movie Night's menus added to its transport bar
 (so the Siri Remote scrubs and skips as in every other film app on the TV,
-and the TV matches the film's frame rate). How it is laid out, built and
-walked: [ios/README.md](https://github.com/ifedan-ed/movienight/blob/main/ios/README.md#apple-tv).
+and the TV matches the film's frame rate). Home's three tabs (For You,
+Movies, Shows: chips on this app's Home) are the tab bar's Home, Movies
+and Shows there, each the person's own Home rows with See all; Discover
+(this app's Movies and Shows) is the Browse row at the top of its Movies
+and Shows. How it is laid out, built and walked:
+[ios/README.md](https://github.com/ifedan-ed/movienight/blob/main/ios/README.md#apple-tv).
 
 ### Search's best guess on the Apple TV (2026-12-05)
 

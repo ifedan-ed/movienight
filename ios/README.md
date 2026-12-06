@@ -130,12 +130,19 @@ What it does, with the Android TV app as the feature reference
   wants in. Sign Out signs the token out on the server too.
 - "Who's watching?" with the PIN pad, once per start and from Profile.
 - Tabs along the top: Home, Movies, Shows, Search, My Lists and the
-  profile. Home has the focused title's backdrop, name and plot above the
-  rows (Featured, Continue watching and Up next as wide cards that play at
-  once, then the website's Home rows, each with See all). Movies and Shows
-  have the sort and genre above a grid that loads as the focus nears its
-  end. Search is tvOS's own search keyboard with the results below it as
-  you type (in the library, not in it, people). A described plot, best
+  profile. Home, Movies and Shows are the website's three Home tabs (For
+  You, Movies, Shows), each built the same way from the person's own Home
+  rows for it (`/api/v1/home?tab=`, then `/api/v1/rows/{key}`): the
+  focused title's backdrop, name and plot above the rows (the tab's
+  Featured titles, Continue watching and Up next as wide cards that play
+  at once, then the rows chosen, ordered and hidden on the website's Home
+  rows screen, the lists and AI rows among them), See all on each row the
+  server has more of. Movies and Shows also start with a Browse row
+  (Browse Movies or Browse Shows, then each genre), the website's
+  Discover: the sort and genre above a grid that loads as the focus nears
+  its end, the genre chosen already. Search is tvOS's own search
+  keyboard with the results below it as you type (in the library, not in
+  it, people). A described plot, best
   said with the Siri Remote's dictation, also gets the AI's best guess as
   on the iPhone: asked only once the normal results are on screen (at
   once for dictated words, after 1.2 s without a change for typed ones),
@@ -287,8 +294,9 @@ simulator and an Apple TV simulator, unsigned).
   made-up catalogue (`mobile/store-demo`), signed in by the test-only
   `MN_E2E_TOKEN`; `TV_WALK_REVIEW=1 scripts/tv-walk.sh OUT_DIR` does what
   App Review does (`test8ReviewerPlay`: the review account's password
-  sign-in on the live server, a film opened from Search, Play, the
-  position moving, the right arrow jumping ahead), with the password from
+  sign-in on the App Review demo, movienight.example.com, a film opened
+  from Search, Play, the position moving, the right arrow jumping ahead),
+  with the password from
   `/path/to/secrets/movienight-appreview-password` and the sign-in's device
   token deleted afterwards.
 - The Apple TV walkthrough (`MovieNightTVWalk`, XCUITest pressing the
@@ -298,7 +306,8 @@ simulator and an Apple TV simulator, unsigned).
   (`mobile/scripts/ios-family.sh` as `tv-walk-family`), the run's secrets
   set and removed again, the results sealed with age and opened into
   `OUT_DIR/shots`. It signs in by code (the test enters the code as a
-  phone would), tries a wrong PIN and the right one, walks every tab, a
+  phone would), tries a wrong PIN and the right one, walks every tab
+  (on Movies and Shows: their Home rows, a row's See all and Browse), a
   title, a person and a season, plays The Martian (the position moves, the
   right arrow jumps 10 s, a subtitle found online shows, the delay moves
   +0.6 s, the subtitle is removed again, Menu returns to the title), and
