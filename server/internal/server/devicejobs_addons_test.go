@@ -165,7 +165,7 @@ func TestTheJellyfinCatalogListsThePluginAndServesIt(t *testing.T) {
 		t.Fatal(r.Body)
 	}
 	p, v := packages[0], packages[0].Versions[0]
-	if p.GUID != "5bf59830-f994-4e33-8e31-0b4570f490b2" || p.Name != "Movie Night" || p.Owner != "movienight" || p.Category != "General" ||
+	if p.GUID != "5bf59830-f994-4e33-8e31-0b4570f490b2" || p.Name != "Reelwise" || p.Owner != "movienight" || p.Category != "General" ||
 		p.ImageURL != "http://mn.test/jellyfin/movie-night.png" || v.TargetAbi != "12.1.0.0" ||
 		v.SourceURL != "http://mn.test/jellyfin/movie-night_"+v.Version+".zip" {
 		t.Fatalf("%+v", p)

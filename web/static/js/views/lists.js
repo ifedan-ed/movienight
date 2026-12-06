@@ -7,8 +7,8 @@ import { go, setQuery } from "../nav.js";
 import { promptSheet, toast } from "../ui.js";
 import { h, icon, img, store, swap } from "../util.js";
 
-const FILTERS = [["all", "All"], ["starred", "Starred"], ["mine", "Yours"], ["shared", "Shared"], ["mdblist", "MDBList"]];
-const GROUP_LABEL = { mine: "Your lists", shared: "Shared lists", mdblist: "MDBList lists" };
+const FILTERS = [["all", "All"], ["starred", "Starred"], ["mine", "Yours"], ["shared", "Reelwise"], ["mdblist", "MDBList"]];
+const GROUP_LABEL = { mine: "Your lists", shared: "Reelwise lists", mdblist: "MDBList lists" };
 
 export function byLine(l) {
   const n = l.count == null ? "" : `${l.count.toLocaleString()} title${l.count === 1 ? "" : "s"}`;

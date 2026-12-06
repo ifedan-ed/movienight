@@ -31,14 +31,14 @@ def notify(message, error=False):
     if error or addon.getSettingBool("notify"):
         icon = xbmcgui.NOTIFICATION_ERROR if error else addon.getAddonInfo("icon")
         # Longer for a sentence that says why (a sign-in that ran out).
-        xbmcgui.Dialog().notification("Movie Night", message, icon, 8000 if len(message) > 60 else 4000)
+        xbmcgui.Dialog().notification("Reelwise", message, icon, 8000 if len(message) > 60 else 4000)
 
 
 def dropped(report, why):
     """A waiting report that will never go (flush): say so on the TV, and in
     Kodi's log without the title."""
     log("a waiting report was not sent: %s" % why, xbmc.LOGWARNING)
-    notify("Movie Night couldn't add %s: %s" % (report.get("title") or "a watch", why), error=True)
+    notify("Reelwise couldn't add %s: %s" % (report.get("title") or "a watch", why), error=True)
 
 
 def signed_out_message(why=None):
@@ -52,7 +52,7 @@ def signed_out_message(why=None):
         why = why[:-len("; sign in again")].rstrip()
     if why and not why.endswith((".", "!", "?")):
         why += "."
-    return ("%s Open the Movie Night add-on to connect it again." % why) if why else "Open the Movie Night add-on to connect it"
+    return ("%s Open the Reelwise add-on to connect it again." % why) if why else "Open the Reelwise add-on to connect it"
 
 
 def sign_out(why=None):
@@ -66,7 +66,7 @@ def sign_out(why=None):
     addon.setSetting("account", "")
     message = signed_out_message(why)
     addon.setSetting("signed_out", message)
-    log("signed out of Movie Night: %s" % message, xbmc.LOGWARNING)
+    log("signed out of Reelwise: %s" % message, xbmc.LOGWARNING)
     notify(message, error=True)
 
 
@@ -181,11 +181,11 @@ class Watcher(xbmc.Player):
             self.queue.add(kept)
             log("kept for later: %s" % detail)
             if not setting("token"):
-                notify("Open the Movie Night add-on to connect it", error=True)
+                notify("Open the Reelwise add-on to connect it", error=True)
         else:
             # Refused for good: say so on the TV, not only in the log (which never has the title).
-            log("Movie Night refused a report: %s" % detail, xbmc.LOGWARNING)
-            notify("Movie Night couldn't add %s: %s" % (report.get("title") or "a watch", detail), error=True)
+            log("Reelwise refused a report: %s" % detail, xbmc.LOGWARNING)
+            notify("Reelwise couldn't add %s: %s" % (report.get("title") or "a watch", detail), error=True)
 
 
 def run():

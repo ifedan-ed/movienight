@@ -458,7 +458,7 @@ export async function listsSheet(c) {
     render();
     return h("div",
       h("h2", "Add to a list"),
-      h("div.sub", data.lists.length ? c.title : "Shared and MDBList lists are fixed; make a list of your own to add titles."),
+      h("div.sub", data.lists.length ? c.title : "Reelwise and MDBList lists are fixed; make a list of your own to add titles."),
       h("button.opt", { style: { color: "var(--accent)" }, onclick: async () => {
         close();
         const name = await promptSheet("New list", { placeholder: "e.g. Rainy Sunday films", ok: "Create and add" });

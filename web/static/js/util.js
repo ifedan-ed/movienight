@@ -172,7 +172,7 @@ export function unstore(key) {
 
 // Where a watch came from, as shown to you. Trakt history is this install's own copy now.
 export const SOURCE_LABEL = {
-  manual: "Marked here", jellyfin: "Jellyfin", trakt: "Shared", api: "Other app",
+  manual: "Marked here", jellyfin: "Jellyfin", trakt: "Reelwise", api: "Other app",
   player: "Played from here", kodi: "Kodi",
 };
 

@@ -135,16 +135,16 @@ def send(server, token, report):
     longer works; keep it for later too, once reconnected) or 'drop' (Movie
     Night refused it for good), with the server's detail."""
     if not token:
-        return "retry", "Not connected to Movie Night yet"
+        return "retry", "Not connected to Reelwise yet"
     status, body = http("POST", server_url(server) + "/api/v1/scrobble", report, token)
     detail = body.get("detail") if isinstance(body, dict) else None
     if status == 200:
         return "sent", detail
     if status == 401:
-        return "signed_out", detail or "Movie Night signed this out"
+        return "signed_out", detail or "Reelwise signed this out"
     if status in (0, 408, 429) or status >= 500:
-        return "retry", detail or ("No answer from Movie Night" if status == 0 else "Movie Night answered %d" % status)
-    return "drop", detail or "Movie Night refused it (%d)" % status
+        return "retry", detail or ("No answer from Reelwise" if status == 0 else "Reelwise answered %d" % status)
+    return "drop", detail or "Reelwise refused it (%d)" % status
 
 
 def flush(server, token, queue, on_signed_out=None, account="", on_dropped=None):

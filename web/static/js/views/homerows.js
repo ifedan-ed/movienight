@@ -6,7 +6,7 @@ import { confirmSheet, toast } from "../ui.js";
 import { debounce, h, icon, swap } from "../util.js";
 
 const TABS = [["for_you", "For You", "sparkles"], ["movies", "Movies", "film"], ["shows", "Shows", "tv"]];
-const GROUP_NAME = { mine: "Your list", shared: "Shared list", mdblist: "MDBList list" };
+const GROUP_NAME = { mine: "Your list", shared: "Reelwise list", mdblist: "MDBList list" };
 
 // Which kind of list a Home row is (the server sends group; older replies
 // only say who made it).
@@ -59,7 +59,7 @@ export default async function render(root, { query }) {
     swap(box,
       h("div.section-label", "On Home, in this order"),
       ...(on.length ? on.map(item) : [h("div.empty", "Nothing on this tab yet.")]),
-      ...[["mine", "Your lists"], ["shared", "Shared lists"], ["mdblist", "MDBList lists"]].flatMap(([g, label]) =>
+      ...[["mine", "Your lists"], ["shared", "Reelwise lists"], ["mdblist", "MDBList lists"]].flatMap(([g, label]) =>
         offLists(g).length ? [h("div.section-label", label), ...offLists(g).map(item)] : []),
       offRows.length ? h("div.section-label", "More rows you can add") : null,
       ...offRows.map(item),

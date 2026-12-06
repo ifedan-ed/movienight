@@ -1,6 +1,6 @@
 {
-  "name": "Movie Night",
-  "short_name": "Movie Night",
+  "name": "Reelwise",
+  "short_name": "Reelwise",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#0d0f14",

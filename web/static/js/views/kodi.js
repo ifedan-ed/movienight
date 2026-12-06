@@ -54,10 +54,10 @@ export default async function render(root) {
   function paint(token = null) {
     const kodis = devices.filter((d) => d.kind === "scrobble");
     swap(body,
-      h("p.intro", "The Movie Night add-on for Kodi puts what you finish in Kodi into your history here, movies and episodes alike."),
+      h("p.intro", "The Reelwise add-on for Kodi puts what you finish in Kodi into your history here, movies and episodes alike."),
       h("div.panel",
         h("h2", "Connect a Kodi"),
-        h("p.soft", "Open the Movie Night add-on in Kodi (Add-ons, Program add-ons). It shows a code; type it here."),
+        h("p.soft", "Open the Reelwise add-on in Kodi (Add-ons, Program add-ons). It shows a code; type it here."),
         h("div.two", { style: { alignItems: "center", gridTemplateColumns: "1fr auto" } }, codeInput,
           h("button.btn.btn-request", { onclick: connect }, icon("plug"), "Connect"))),
       kodis.length || waiting ? h("div.panel",
@@ -77,8 +77,8 @@ export default async function render(root) {
         h("h2", "Install the add-on"),
         h("ol.steps",
           h("li", "In Kodi: Settings, System, Add-ons: turn on ", h("b", "Unknown sources"), "."),
-          h("li", "Settings, File manager, Add source: enter this address and name it Movie Night:", h("div.token", source)),
-          h("li", "Settings, Add-ons, ", h("b", "Install from zip file"), ", Movie Night, then the zip in it."),
+          h("li", "Settings, File manager, Add source: enter this address and name it Reelwise:", h("div.token", source)),
+          h("li", "Settings, Add-ons, ", h("b", "Install from zip file"), ", Reelwise, then the zip in it."),
           h("li", "Open the add-on: it shows the code for the box above.")),
         h("button.btn.btn-small.btn-quiet", { onclick: () => copy(source) }, icon("copy"), "Copy the address")),
       h("details.panel",

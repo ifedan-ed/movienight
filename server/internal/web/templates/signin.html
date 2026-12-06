@@ -5,13 +5,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0d0f14">
-  <title>Sign in to Movie Night</title>
+  <title>Sign in to Reelwise</title>
   <link rel="stylesheet" href="/static/css/app.css">
 </head>
 <body>
   <main class="page-center signin">
     <img class="fin-poster signin-logo" src="/static/icon-192.png" alt="">
-    <h1>Movie Night</h1>
+    <h1>Reelwise</h1>
     <p class="soft">Sign in to see what's on.</p>
     {{if .Error}}<div class="err-box signin-err" role="alert">{{.Error}}</div>{{end}}
     {{if .Password}}
@@ -34,7 +34,7 @@
       {{if .Password}}<p class="signin-or"><span>or</span></p>{{end}}
       <a class="btn {{if .Password}}btn-quiet{{else}}btn-request{{end}}" href="{{.OIDC}}">{{.OIDCLabel}}</a>
     {{end}}
-    {{if .Password}}<p class="soft signin-help">No account yet, or forgot your password? Ask the person who runs this Movie Night.</p>{{end}}
+    {{if .Password}}<p class="soft signin-help">No account yet, or forgot your password? Ask the person who runs this Reelwise.</p>{{end}}
   </main>
 </body>
 </html>

@@ -159,7 +159,7 @@ async function run(name, browserType, device, zone) {
     await page.waitForSelector(`button.trow:has-text('Automatic (this device) · ${shown}')`, { timeout: 5000 });
   });
 
-  await step("rate with a comment; it shows under Ratings on Movie Night", async () => {
+  await step("rate with a comment; it shows under Ratings on Reelwise", async () => {
     await go("/title/movie/603");
     await page.locator(".actions .act", { hasText: "Rate" }).click();
     // The right half of the 4th star is 8/10 (clicked once the sheet has settled).

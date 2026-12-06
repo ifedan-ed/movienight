@@ -53,7 +53,7 @@ export default async function render(root, { query }) {
   const body = h("div");
   root.append(
     // A kid's profile has no settings: no Home rows button.
-    h("header.head", h("h1", "Movie Night"),
+    h("header.head", h("h1", "Reelwise"),
       isKid() ? null : h("a.iconbtn", { href: "/settings/home", "aria-label": "Choose Home rows" }, icon("sliders"))),
     chips, body);
 

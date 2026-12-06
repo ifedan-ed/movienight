@@ -1,5 +1,5 @@
 # Kodi Media Center language file
-# Addon Name: Movie Night
+# Addon Name: Reelwise
 # Addon id: service.movienight
 msgid ""
 msgstr ""
@@ -14,23 +14,23 @@ msgid "General"
 msgstr ""
 
 msgctxt "#30010"
-msgid "Movie Night"
+msgid "Reelwise"
 msgstr ""
 
 msgctxt "#30011"
-msgid "Movie Night address"
+msgid "Reelwise address"
 msgstr ""
 
 msgctxt "#30012"
-msgid "The address you open Movie Night at, for example https://movienight.example.com"
+msgid "The address you open Reelwise at, for example https://movienight.example.com"
 msgstr ""
 
 msgctxt "#30013"
-msgid "Connect to Movie Night"
+msgid "Connect to Reelwise"
 msgstr ""
 
 msgctxt "#30014"
-msgid "Shows a code to enter in Movie Night under Profile, Kodi"
+msgid "Shows a code to enter in Reelwise under Profile, Kodi"
 msgstr ""
 
 msgctxt "#30020"

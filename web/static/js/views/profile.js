@@ -131,7 +131,7 @@ export default async function render(root) {
         who,
         h("div", { style: { flex: "1", minWidth: "0" } },
           h("h1", { style: { fontSize: "26px" } }, many ? me.profile.name : name),
-          h("div.sub", many ? (me.display_name || me.user) : me.display_name ? me.user : "Movie Night"))),
+          h("div.sub", many ? (me.display_name || me.user) : me.display_name ? me.user : "Reelwise"))),
       jf.linked || !me.features.jellyfin ? null : h("a.note.cta", { href: "/settings/jellyfin" }, icon("plug"),
         h("span", h("b", "Connect your Jellyfin account"), " so your Jellyfin plays come into your history and requests are yours.")),
       // Admins only: what Movie Night couldn't do by itself (a library sync that didn't finish, ...).
@@ -168,10 +168,10 @@ export default async function render(root) {
           h("a.trow", { href: "/account", "data-native": true }, h("span.ic", icon("key")),
             h("span.tx", h("b", "Account"), h("span", "Password and signing out")), icon("right")),
           me.is_admin && me.features.libraries ? link("/settings/libraries", "film", "Libraries", "Your film and show folders") : null,
-          me.is_admin && me.features.jellyfin ? syncButton("Rescan Jellyfin library", "library", "film", "For everyone on this Movie Night") : null,
+          me.is_admin && me.features.jellyfin ? syncButton("Rescan Jellyfin library", "library", "film", "For everyone on this Reelwise") : null,
           me.is_admin && me.features.mdblist ? syncButton("Sync MDBList lists now", "lists", "refresh", "They also sync every night") : null,
           h("a.trow", { href: "/api/v1/export", target: "_blank", rel: "noopener" }, h("span.ic", icon("download")),
-            h("span.tx", h("b", "Download my data"), h("span", "Everything Movie Night keeps for you, as one file")), icon("right")))),
+            h("span.tx", h("b", "Download my data"), h("span", "Everything Reelwise keeps for you, as one file")), icon("right")))),
       me.features.dry_run ? h("div.note", "Test mode is on: Request buttons don't send anything to Radarr or Sonarr.") : null);
     fillPosters(body);
   }

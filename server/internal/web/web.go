@@ -337,7 +337,7 @@ func (w *Web) signinPageWith(rw http.ResponseWriter, r *http.Request, status int
 func (w *Web) signinPage(rw http.ResponseWriter, r *http.Request) {
 	if !w.Config.SigninEnabled() {
 		w.render(rw, r, "signin.html", signinCSP, http.StatusNotFound,
-			signinData{Error: "Sign-in isn't set up on this Movie Night.", Next: "/", CSRF: w.formToken(rw, r)})
+			signinData{Error: "Sign-in isn't set up on this Reelwise.", Next: "/", CSRF: w.formToken(rw, r)})
 		return
 	}
 	next := r.URL.Query().Get("next")
@@ -488,7 +488,7 @@ func (w *Web) OIDCCallback(rw http.ResponseWriter, r *http.Request) {
 	u, err := w.Users.SignInOIDC(r.Context(), res.Claims)
 	if errors.Is(err, users.ErrOIDCAccountTaken) {
 		w.Log.WarnContext(r.Context(), "OIDC sign-in refused: the username is linked to another subject")
-		w.signinPageWith(rw, r, http.StatusForbidden, "/", "That username belongs to another sign-in account. Ask the person who runs this Movie Night.", "")
+		w.signinPageWith(rw, r, http.StatusForbidden, "/", "That username belongs to another sign-in account. Ask the person who runs this Reelwise.", "")
 		return
 	}
 	if err != nil {
@@ -572,7 +572,7 @@ func (w *Web) changePassword(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !w.Config.PasswordSignin {
-		fail(http.StatusNotFound, "Passwords are turned off on this Movie Night.")
+		fail(http.StatusNotFound, "Passwords are turned off on this Reelwise.")
 		return
 	}
 	if !w.formOK(r) {

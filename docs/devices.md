@@ -8,7 +8,7 @@
 | Apple TV | Native, SwiftUI, played with tvOS's own player | [`ios/MovieNightTV`](https://github.com/ifedan-ed/movienight/tree/main/ios/MovieNightTV) |
 | Kodi | An add-on that reports what you watch | [`kodi/`](https://github.com/ifedan-ed/movienight/tree/main/kodi) |
 
-The iPhone, Apple TV, Android TV and Android phone apps are called Reelwise on screen. All of them talk only to your Movie Night server. Profile → Signed-in devices lists every phone and TV of the account and signs any of them out; an app's own Sign out also signs its token out on the server. A phone or TV sign-in ends after 90 days unused, or a year after it was made. Every app shows "Who's watching?" with the PIN pad on an account with more than one profile ([Profiles](profiles.md)).
+The iPhone, Apple TV, Android TV and Android phone apps are called Reelwise on screen, as are the website, the Kodi add-on and the Jellyfin plugin. All of them talk only to your Movie Night server. Profile → Signed-in devices lists every phone and TV of the account and signs any of them out; an app's own Sign out also signs its token out on the server. A phone or TV sign-in ends after 90 days unused, or a year after it was made. Every app shows "Who's watching?" with the PIN pad on an account with more than one profile ([Profiles](profiles.md)).
 
 The apps report the device's time zone to your server when they start and when they come back to the front, so your days, "this year" and digest weeks follow where you are. To keep another zone whatever your devices are set to, pick it in Profile → Time zone; "Automatic (this device)" there follows the device again.
 
@@ -103,11 +103,11 @@ Building it yourself: on a Mac with Xcode, `ios/scripts/xcodegen.sh`, then open 
 
 ## Kodi
 
-The Movie Night add-on puts what you finish in Kodi into your history.
+The Reelwise add-on puts what you finish in Kodi into your history.
 
 1. Kodi: Settings → System → Add-ons → Unknown sources on.
-2. Settings → File manager → Add source: `https://<your movie night>/kodi/`, named Movie Night.
-3. Settings → Add-ons → Install from zip file → Movie Night → the zip.
+2. Settings → File manager → Add source: `https://<your movie night>/kodi/`, named Reelwise.
+3. Settings → Add-ons → Install from zip file → Reelwise → the zip.
 4. Open the add-on: it shows a code like `ABCD-2345` for 10 minutes. Type it on the website in Profile → Kodi and other players → Connect a Kodi.
 
 It reports a film or episode once 85% has played (adjustable), never anything under 5 minutes, and keeps reports that can't be sent until your server is back.

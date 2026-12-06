@@ -21,11 +21,11 @@ public class Plugin : BasePlugin<PluginConfiguration>, IHasWebPages
 
     public static Plugin? Instance { get; private set; }
 
-    public override string Name => "Movie Night";
+    public override string Name => "Reelwise";
 
     public override Guid Id => Guid.Parse("5bf59830-f994-4e33-8e31-0b4570f490b2");
 
-    public override string Description => "Sends plays, progress and played marks to Movie Night.";
+    public override string Description => "Sends plays, progress and played marks to Reelwise.";
 
     public IEnumerable<PluginPageInfo> GetPages() =>
     [

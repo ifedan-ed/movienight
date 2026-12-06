@@ -58,13 +58,13 @@ public sealed class PlaybackForwarder : IHostedService, IDisposable
         var size = Math.Max(1, wanted);
         if (wanted < 1)
         {
-            _logger.LogWarning("\"Events kept while Movie Night doesn't answer\" is {Wanted}; a queue keeps at least 1, so 1 is kept", wanted);
+            _logger.LogWarning("\"Events kept while Reelwise doesn't answer\" is {Wanted}; a queue keeps at least 1, so 1 is kept", wanted);
         }
 
         _queue = Channel.CreateBounded<PlayEvent>(
             new BoundedChannelOptions(size) { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true },
             dropped => _logger.LogWarning(
-                "Movie Night isn't taking events (the {Size} waiting are the most kept): the oldest, a {Event} event, was dropped; plays still reach Movie Night through its plays sync",
+                "Reelwise isn't taking events (the {Size} waiting are the most kept): the oldest, a {Event} event, was dropped; plays still reach Reelwise through its plays sync",
                 size, dropped.Event));
     }
 
@@ -156,7 +156,7 @@ public sealed class PlaybackForwarder : IHostedService, IDisposable
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Movie Night: could not read a playback event");
+            _logger.LogWarning(ex, "Reelwise: could not read a playback event");
         }
     }
 
@@ -193,7 +193,7 @@ public sealed class PlaybackForwarder : IHostedService, IDisposable
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Movie Night: could not read a played mark");
+            _logger.LogWarning(ex, "Reelwise: could not read a played mark");
         }
     }
 
@@ -246,7 +246,7 @@ public sealed class PlaybackForwarder : IHostedService, IDisposable
     {
         if (!_queue.Writer.TryWrite(ev))
         {
-            _logger.LogDebug("Movie Night: queue closed, event dropped");
+            _logger.LogDebug("Reelwise: queue closed, event dropped");
         }
     }
 
@@ -281,7 +281,7 @@ public sealed class PlaybackForwarder : IHostedService, IDisposable
 
                     if ((int)response.StatusCode is >= 400 and < 500)
                     {
-                        _logger.LogWarning("Movie Night refused a {Event} event: HTTP {Status}", ev.Event, (int)response.StatusCode);
+                        _logger.LogWarning("Reelwise refused a {Event} event: HTTP {Status}", ev.Event, (int)response.StatusCode);
                         break;
                     }
                 }
@@ -291,7 +291,7 @@ public sealed class PlaybackForwarder : IHostedService, IDisposable
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogDebug(ex, "Movie Night: send failed (attempt {Attempt})", attempt + 1);
+                    _logger.LogDebug(ex, "Reelwise: send failed (attempt {Attempt})", attempt + 1);
                 }
 
                 if (attempt < 3)
@@ -300,7 +300,7 @@ public sealed class PlaybackForwarder : IHostedService, IDisposable
                 }
                 else
                 {
-                    _logger.LogWarning("Movie Night did not answer; a {Event} event was dropped", ev.Event);
+                    _logger.LogWarning("Reelwise did not answer; a {Event} event was dropped", ev.Event);
                 }
             }
         }

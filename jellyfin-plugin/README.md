@@ -1,5 +1,10 @@
 # Movie Night for Jellyfin
 
+In Jellyfin the plugin is called Reelwise (from 1.0.3): its catalog entry,
+its name under Dashboard → Plugins, its settings page and its log lines.
+Its id, assembly and folder keep the old name, so an installed copy updates
+in place.
+
 A Jellyfin 12.1 plugin that sends every play to Movie Night as it happens:
 start, progress, pause, stop, and the played and unplayed marks. Every app
 that plays through Jellyfin raises these events. So Kodi with the Jellyfin
@@ -26,7 +31,7 @@ play is recorded once either way.
   allows up to 600. Start, pause, stop and the played and unplayed marks
   are always sent.
 - Up to 1,000 events wait to be sent, in order. The setting is "Events kept
-  while Movie Night doesn't answer". It takes any number from 1 and is read
+  while Reelwise doesn't answer". It takes any number from 1 and is read
   when Jellyfin starts. A lower number is saved as 1, and the page says so.
   Past the limit the oldest event is dropped, with a warning in Jellyfin's
   log each time. Plays still reach Movie Night through its own plays sync
@@ -54,9 +59,9 @@ Movie Night serves its own plugin catalog:
 
 1. In Jellyfin, Dashboard → Plugins → Repositories → add
    `https://movienight.example.com/jellyfin/manifest.json` and name it
-   Movie Night.
-2. Catalog → Movie Night → Install, then restart Jellyfin.
-3. Dashboard → Plugins → Movie Night: enter the Movie Night address (for
+   Reelwise.
+2. Catalog → Reelwise → Install, then restart Jellyfin.
+3. Dashboard → Plugins → Reelwise: enter the Reelwise address (for
    example `https://movienight.example.com`), the token, and how often to
    send progress.
 

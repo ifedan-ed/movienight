@@ -24,23 +24,23 @@ def run():
     why = addon.getSetting("signed_out")
     if why and not addon.getSetting("token"):
         # Why this TV was signed out, in Movie Night's words (service.sign_out).
-        dialog.ok("Movie Night", why)
+        dialog.ok("Reelwise", why)
         addon.setSetting("signed_out", "")
     if addon.getSetting("token"):
         who = addon.getSetting("user") or "your account"
-        if not dialog.yesno("Movie Night", "This Kodi is connected as %s.[CR]Connect it again (for example as someone else)?" % who):
+        if not dialog.yesno("Reelwise", "This Kodi is connected as %s.[CR]Connect it again (for example as someone else)?" % who):
             return
     status, start = movienight.http("POST", server + "/api/v1/scrobble/pair", {"device": device_name()})
     if status != 200 or not start.get("code"):
-        dialog.ok("Movie Night", "Couldn't reach Movie Night at %s.[CR]%s" % (server, start.get("detail") or "Check the address in the add-on's settings."))
+        dialog.ok("Reelwise", "Couldn't reach Reelwise at %s.[CR]%s" % (server, start.get("detail") or "Check the address in the add-on's settings."))
         return
     code, poll = start["code"], start["poll"]
     life = float(start.get("expires_in") or 600)
     interval = float(start.get("interval") or 3)
-    message = ("On your phone or computer, open Movie Night, go to Profile, then Kodi, and enter:[CR][CR]"
+    message = ("On your phone or computer, open Reelwise, go to Profile, then Kodi, and enter:[CR][CR]"
                "[B][COLOR gold]%s[/COLOR][/B]" % code)
     progress = xbmcgui.DialogProgress()
-    progress.create("Connect to Movie Night", message)
+    progress.create("Connect to Reelwise", message)
     monitor = xbmc.Monitor()
     deadline = time.time() + life
     outcome = "expired"
@@ -67,6 +67,6 @@ def run():
     finally:
         progress.close()
     if outcome == "connected":
-        dialog.notification("Movie Night", "Connected as %s" % (addon.getSetting("user") or "you"), addon.getAddonInfo("icon"), 4000)
+        dialog.notification("Reelwise", "Connected as %s" % (addon.getSetting("user") or "you"), addon.getAddonInfo("icon"), 4000)
     elif outcome == "expired":
-        dialog.ok("Movie Night", "That code ran out before it was entered. Open the add-on again for a new one.")
+        dialog.ok("Reelwise", "That code ran out before it was entered. Open the add-on again for a new one.")

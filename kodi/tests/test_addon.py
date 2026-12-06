@@ -123,7 +123,7 @@ def test_watcher_signs_out_and_keeps_the_report_on_a_401(tmp_path, monkeypatch):
     assert len(kept) == 1 and kept[0]["tmdb_id"] == 103731  # goes out once paired again
     assert kept[0]["owner"] == "alice"  # by username, not the name shown
     assert xbmcaddon.settings["token"] == "" and xbmcaddon.settings["user"] == "" and xbmcaddon.settings["account"] == ""
-    assert "invalid token. Open the Movie Night add-on to connect it again." in xbmcgui.shown  # the server's words first
+    assert "invalid token. Open the Reelwise add-on to connect it again." in xbmcgui.shown  # the server's words first
 
 
 def test_watcher_keeps_reports_it_cannot_send(tmp_path, monkeypatch):
@@ -172,7 +172,7 @@ def test_a_dropped_report_is_said_on_the_tv_and_not_logged_by_title(tmp_path, mo
     xbmcgui.shown.clear()
     assert movienight.flush("https://mn.test", "tok", q, account="bob", on_dropped=service.dropped) == 0
     assert q.load() == []
-    assert "Movie Night couldn't add A Very Private Film: watched_at is in the future" in xbmcgui.shown
+    assert "Reelwise couldn't add A Very Private Film: watched_at is in the future" in xbmcgui.shown
     assert any("Someone Else's Film" in m and "another account" in m for m in xbmcgui.shown)
     assert logged and not any("Private" in m or "Someone" in m for m in logged)
 
@@ -187,7 +187,7 @@ def test_a_sign_in_that_ran_out_is_said_in_movie_nights_words(tmp_path, monkeypa
     q.add({"ref": "r1", "owner": "alice"})
     xbmcgui.shown.clear()
     movienight.flush("https://mn.test", "mn_kodi_x", q, on_signed_out=service.sign_out, account="alice")
-    told = "This TV's sign-in ran out: it wasn't used for 90 days. Open the Movie Night add-on to connect it again."
+    told = "This TV's sign-in ran out: it wasn't used for 90 days. Open the Reelwise add-on to connect it again."
     assert xbmcgui.shown == [told] and xbmcaddon.settings["token"] == ""
     assert xbmc.logged and "it wasn't used for 90 days" in xbmc.logged[-1]
     from resources.lib import connect

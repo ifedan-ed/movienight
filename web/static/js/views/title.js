@@ -28,7 +28,7 @@ function resumeLine(r, showId) {
 function scoreChips(sc, d) {
   const out = [];
   const cm = d.community;
-  if (cm && cm.count) out.push(h("a.score", { href: "#ratings" }, h("b.shared", "Shared"), String(cm.average), h("small", `${cm.count} rating${cm.count > 1 ? "s" : ""}`)));
+  if (cm && cm.count) out.push(h("a.score", { href: "#ratings" }, h("b.shared", "Reelwise"), String(cm.average), h("small", `${cm.count} rating${cm.count > 1 ? "s" : ""}`)));
   if (d.vote) out.push(h("span.score", h("span.star", "★"), String(d.vote), h("small", "TMDB")));
   if (!sc) return out;
   const link = (href, ...kids) => (href ? h("a.score", { href, target: "_blank", rel: "noopener" }, ...kids) : h("span.score", ...kids));
@@ -172,7 +172,7 @@ export default async function render(root, { params }) {
       r.review ? h("p.rtext", r.review) : (r.mine ? h("p.rtext.soft", "No comment yet — tap Edit to add one.") : null),
       r.mine ? h("button.btn.btn-small.btn-quiet", { onclick: () => rateSheet(c, onRated, { review: r.review || "", sub: showSub }) }, icon("edit"), "Edit") : null);
     swap(ratingsBox,
-      h("h3.sec-title", "Ratings on Movie Night", cm.count ? h("small.sec-sub", ` · ${cm.average}/10 from ${cm.count}`) : null),
+      h("h3.sec-title", "Ratings on Reelwise", cm.count ? h("small.sec-sub", ` · ${cm.average}/10 from ${cm.count}`) : null),
       mine ? card(mine) : h("button.btn.btn-quiet", { onclick: () => rateSheet(c, onRated, { sub: showSub }) }, icon("star"), "Rate it and say what you thought"),
       ...(cm.others || []).map(card));
   }

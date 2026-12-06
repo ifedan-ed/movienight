@@ -27,7 +27,7 @@ Everyone links their own Jellyfin account once in Profile → Jellyfin (Quick Co
 
 Set a shared secret, `JELLYFIN_WEBHOOK_SECRET`, then either:
 
-- The Movie Night plugin for Jellyfin (plays and progress from any app that plays through Jellyfin): Dashboard → Plugins → Repositories → add `https://<your movie night>/jellyfin/manifest.json`, install Movie Night, restart Jellyfin, and enter your address and the secret in its settings.
+- The Reelwise plugin for Jellyfin (plays and progress from any app that plays through Jellyfin): Dashboard → Plugins → Repositories → add `https://<your movie night>/jellyfin/manifest.json`, install Reelwise, restart Jellyfin, and enter your address and the secret in its settings.
 - The Webhook plugin: add a Generic destination to `https://<your movie night>/api/v1/scrobble/jellyfin` with the header `X-MovieNight-Token: <secret>`, notification types *PlaybackStop* and *UserDataSaved*, and this template:
 
     ```json

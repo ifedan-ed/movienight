@@ -70,7 +70,7 @@ export default async function render(root) {
         } }, icon("refresh"), "Scan now"),
         h("button.btn.btn-small.btn-quiet", { onclick: () => edit(l) }, icon("edit"), "Edit"),
         h("button.btn.btn-small.btn-danger", { "aria-label": `Remove ${l.name}`, onclick: () => confirmSheet(`Remove ${l.name}?`,
-          "Its titles leave Movie Night. The files stay where they are.", "Remove", async () => {
+          "Its titles leave Reelwise. The files stay where they are.", "Remove", async () => {
             try { await del(`/api/v1/libraries/${l.id}`); toast("Removed"); await load(); }
             catch (e) { toast(e.message, { error: true }); }
           }) }, icon("trash"))),

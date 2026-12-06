@@ -232,7 +232,7 @@ func (s *Service) Render(d Data, w Words) (page, text string) {
 	}
 	heading := headings[d.Kind]
 	parts := []string{
-		fmt.Sprintf(`<tr><td style="padding:28px 28px 0;font:600 12px/1 %s;letter-spacing:.16em;text-transform:uppercase;color:%s">Movie Night</td></tr>`, sans, c.accent),
+		fmt.Sprintf(`<tr><td style="padding:28px 28px 0;font:600 12px/1 %s;letter-spacing:.16em;text-transform:uppercase;color:%s">Reelwise</td></tr>`, sans, c.accent),
 		fmt.Sprintf(`<tr><td style="padding:8px 28px 0;font:700 28px/1.2 Georgia,'Times New Roman',serif;color:%s">%s</td></tr>`, c.ink, heading),
 		fmt.Sprintf(`<tr><td style="padding:4px 28px 0;font:15px/1.4 %s;color:%s">%s · %s</td></tr>`, sans, c.soft, e(d.Label), strings.Join(stat, " · ")),
 		fmt.Sprintf(`<tr><td style="padding:18px 28px 0;font:16px/1.6 Georgia,'Times New Roman',serif;color:%s">%s</td></tr>`, c.ink, e(w.Intro)),
@@ -318,7 +318,7 @@ func (s *Service) Render(d Data, w Words) (page, text string) {
 	}
 	off := s.UnsubscribeURL(d.Kind)
 	parts = append(parts, fmt.Sprintf(`<tr><td style="padding:26px 28px 28px;font:12px/1.5 %s;color:%s">`+
-		`Sent by <a href="%s" style="color:%s">Movie Night</a> to everyone here who has `+
+		`Sent by <a href="%s" style="color:%s">Reelwise</a> to everyone here who has `+
 		`it on. <a href="%s" style="color:%s;font-weight:600">Turn this email off</a> `+
 		`(or switch any of them in Profile → Emails).</td></tr>`, sans, c.soft, s.cfg.PublicURL, c.soft, e(off), c.accent))
 	page = fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">`+
@@ -392,6 +392,6 @@ func (s *Service) Render(d Data, w Words) (page, text string) {
 			lines = append(lines, fmt.Sprintf("...and %d more new episodes", d.More.NewEpisodes))
 		}
 	}
-	lines = append(lines, "", "Movie Night: "+s.cfg.PublicURL, "Turn this email off: "+off)
+	lines = append(lines, "", "Reelwise: "+s.cfg.PublicURL, "Turn this email off: "+off)
 	return page, strings.Join(lines, "\n")
 }

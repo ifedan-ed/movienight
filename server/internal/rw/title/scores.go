@@ -93,7 +93,7 @@ func scoresNote(e *store.TitleExtra, why string, loc *time.Location) string {
 		tail = fmt.Sprintf("showing the ones kept from %s %d, %d", at.Format("Jan"), at.Day(), at.Year())
 	}
 	return fmt.Sprintf("Rotten Tomatoes, Metacritic, Letterboxd and Trakt scores couldn't be refreshed: %s. "+
-		"Movie Night asks again later; %s.", why, tail)
+		"Reelwise asks again later; %s.", why, tail)
 }
 
 // fromMDBList is the kept scores while fresh, else a new MDBList lookup
