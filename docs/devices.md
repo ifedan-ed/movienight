@@ -2,11 +2,11 @@
 
 | Device | App | Code |
 |---|---|---|
-| iPhone and iPad | Native, SwiftUI, played with AVPlayer | [`ios/`](https://github.com/ifedan-ed/movienight/tree/main/ios) |
-| Android phones | Expo (React Native), played with mpv | [`mobile/`](https://github.com/ifedan-ed/movienight/tree/main/mobile) |
-| Android TV | Native, Kotlin with Compose for TV, played with Media3 | [`tv-android/`](https://github.com/ifedan-ed/movienight/tree/main/tv-android) |
-| Apple TV | Native, SwiftUI, played with tvOS's own player | [`ios/MovieNightTV`](https://github.com/ifedan-ed/movienight/tree/main/ios/MovieNightTV) |
-| Kodi | An add-on that reports what you watch | [`kodi/`](https://github.com/ifedan-ed/movienight/tree/main/kodi) |
+| iPhone and iPad | Native, SwiftUI, played with AVPlayer | [`ios/`](https://github.com/ifedan-ed/reelwise/tree/main/ios) |
+| Android phones | Expo (React Native), played with mpv | [`mobile/`](https://github.com/ifedan-ed/reelwise/tree/main/mobile) |
+| Android TV | Native, Kotlin with Compose for TV, played with Media3 | [`tv-android/`](https://github.com/ifedan-ed/reelwise/tree/main/tv-android) |
+| Apple TV | Native, SwiftUI, played with tvOS's own player | [`ios/MovieNightTV`](https://github.com/ifedan-ed/reelwise/tree/main/ios/MovieNightTV) |
+| Kodi | An add-on that reports what you watch | [`kodi/`](https://github.com/ifedan-ed/reelwise/tree/main/kodi) |
 
 The iPhone, Apple TV, Android TV and Android phone apps are called Reelwise on screen, as are the website, the Kodi add-on and the Jellyfin plugin. All of them talk only to your Movie Night server. Profile → Signed-in devices lists every phone and TV of the account and signs any of them out; an app's own Sign out also signs its token out on the server. A phone or TV sign-in ends after 90 days unused, or a year after it was made. Every app shows "Who's watching?" with the PIN pad on an account with more than one profile ([Profiles](profiles.md)).
 
@@ -21,7 +21,7 @@ The apps report the device's time zone to your server when they start and when t
 - Notifications, sent by your server straight to Apple: a request ready to watch, a new episode of a show you watch, a kid asking for a title, and a TV asking to sign in. Each kind can be switched off per profile in Profile → Notifications.
 - Offline: answers are kept for a week, and changes wait on the phone until your server has them.
 
-Building it yourself needs an Apple Developer account. On a Mac, run `ios/scripts/xcodegen.sh`, open `ios/MovieNight.xcodeproj`, and set your own team, bundle ID (`PRODUCT_BUNDLE_IDENTIFIER` in `ios/project.yml`) and host (`webcredentials:movies.example.com` in `ios/MovieNight/MovieNight.entitlements`). For notifications, make an APNs key for your team and put it in the server's `APNS_*` settings, with your bundle ID as `APNS_TOPIC` ([configuration](configuration.md#notifications)). For password autofill, put your team ID and bundle ID in `APPLE_APP_ID` (`ABCDE12345.com.example.movienight`). Details: [ios/README.md](https://github.com/ifedan-ed/movienight/blob/main/ios/README.md).
+Building it yourself needs an Apple Developer account. On a Mac, run `ios/scripts/xcodegen.sh`, open `ios/MovieNight.xcodeproj`, and set your own team, bundle ID (`PRODUCT_BUNDLE_IDENTIFIER` in `ios/project.yml`) and host (`webcredentials:movies.example.com` in `ios/MovieNight/MovieNight.entitlements`). For notifications, make an APNs key for your team and put it in the server's `APNS_*` settings, with your bundle ID as `APNS_TOPIC` ([configuration](configuration.md#notifications)). For password autofill, put your team ID and bundle ID in `APPLE_APP_ID` (`ABCDE12345.com.example.movienight`). Details: [ios/README.md](https://github.com/ifedan-ed/reelwise/blob/main/ios/README.md).
 
 ## Android phones
 
@@ -43,7 +43,7 @@ cd android && ./gradlew assembleRelease   # android/app/build/outputs/apk/releas
 or a signed one with fastlane: `fastlane android phone` (repository root, `fastlane/Fastfile`) builds
 it the way the release workflow does, and `.github/workflows/release.yml` runs it on GitHub's runners
 with your keystore in the `release` environment's secrets. Set your own package (`android.package`)
-in `mobile/app.json` first. Details: [mobile/README.md](https://github.com/ifedan-ed/movienight/blob/main/mobile/README.md).
+in `mobile/app.json` first. Details: [mobile/README.md](https://github.com/ifedan-ed/reelwise/blob/main/mobile/README.md).
 
 ### Over-the-air updates from your own server
 
@@ -87,7 +87,7 @@ cd tv-android
 ./gradlew assembleRelease -PtvApplicationId=com.example.movienight.tv
 ```
 
-Without the `MN_TV_KEYSTORE`, `MN_TV_KEYSTORE_PASSWORD`, `MN_TV_KEY_ALIAS` and `MN_TV_KEY_PASSWORD` environment variables the APK is signed with the debug key. Install it on the TV with `adb install`. Details: [tv-android/README.md](https://github.com/ifedan-ed/movienight/blob/main/tv-android/README.md).
+Without the `MN_TV_KEYSTORE`, `MN_TV_KEYSTORE_PASSWORD`, `MN_TV_KEY_ALIAS` and `MN_TV_KEY_PASSWORD` environment variables the APK is signed with the debug key. Install it on the TV with `adb install`. Details: [tv-android/README.md](https://github.com/ifedan-ed/reelwise/blob/main/tv-android/README.md).
 
 ## Apple TV
 

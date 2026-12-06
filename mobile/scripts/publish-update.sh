@@ -5,7 +5,7 @@
 # since 2026-12-01. RELEASING.md, "Which builds get which updates", says
 # which builds those are.
 #
-#   scripts/publish-update.sh --stack /home/youruser/docker/movienight \
+#   scripts/publish-update.sh --stack /home/youruser/docker/reelwise \
 #     --key /path/to/secrets/movienight-updates-signing/private-key.pem \
 #     --channel production --platform android --message "what changed" [--dry-run] [--unseen-ok]
 #

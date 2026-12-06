@@ -4,7 +4,7 @@
 # MAESTRO_E2E_ACCESS. The user has one of the install's shared lists pinned
 # on Home, and sees all of the install's shared lists (more than 20):
 #
-#   T=$(mktemp); TEST_USER=tv-see-all-walk COMPOSE_DIR=/home/youruser/docker/movienight mobile/scripts/test-session.sh > "$T"
+#   T=$(mktemp); TEST_USER=tv-see-all-walk COMPOSE_DIR=/home/youruser/docker/reelwise mobile/scripts/test-session.sh > "$T"
 #   curl -H "Authorization: Bearer $(cat "$T")" -H "X-Requested-With: movienight" -H "Content-Type: application/json" -X PATCH -d '{"pinned":true}' https://movies.example.com/api/v1/lists/<a shared list>
 #   cd mobile && scripts/e2e.sh "$T" .eas/workflows/tv-walk-rerun.yml -F build_id=<id> -F flow=native-see-all
 #   TEST_USER=tv-see-all-walk ... mobile/scripts/test-session.sh --end; rm "$T"

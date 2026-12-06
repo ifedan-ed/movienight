@@ -25,15 +25,15 @@
 # same MEDIA_SECRET, and leaves docker-compose.media.yml out of COMPOSE_FILE.
 # Library folders are written as /media/... in the website.
 #
-# The image is the server image Movie Night builds (movienight-server):
-# copy it over with `docker save movienight-server:latest | ssh HOST docker
+# The image is the server image Movie Night builds (reelwise-server):
+# copy it over with `docker save reelwise-server:latest | ssh HOST docker
 # load`, or build it here from the repository (server/Dockerfile).
 
 name: movienight-media
 
 services:
   media:
-    image: movienight-server:latest
+    image: reelwise-server:latest
     entrypoint: ["/usr/local/bin/media"]
     restart: unless-stopped
     user: "1000:1000"

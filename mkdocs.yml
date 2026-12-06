@@ -1,8 +1,8 @@
 site_name: Movie Night
 site_description: A self-hosted movie and TV tracker that plays your own films and shows.
-site_url: https://ifedan-ed.github.io/movienight/
-repo_url: https://github.com/ifedan-ed/movienight
-repo_name: ifedan-ed/movienight
+site_url: https://ifedan-ed.github.io/reelwise/
+repo_url: https://github.com/ifedan-ed/reelwise
+repo_name: ifedan-ed/reelwise
 edit_uri: edit/main/docs/
 docs_dir: docs
 exclude_docs: |

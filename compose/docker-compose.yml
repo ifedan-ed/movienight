@@ -1,7 +1,7 @@
 # Movie Night from the ready-made image: no clone, no build.
 #
-#   curl -fsSLO https://raw.githubusercontent.com/ifedan-ed/movienight/main/compose/docker-compose.yml
-#   curl -fsSL -o .env https://raw.githubusercontent.com/ifedan-ed/movienight/main/compose/.env.example
+#   curl -fsSLO https://raw.githubusercontent.com/ifedan-ed/reelwise/main/compose/docker-compose.yml
+#   curl -fsSL -o .env https://raw.githubusercontent.com/ifedan-ed/reelwise/main/compose/.env.example
 #   chmod 600 .env        # then fill it in
 #   docker compose up -d
 #
@@ -17,7 +17,7 @@
 #   valkey       caches, sign-in limits and queues; nothing to keep. It asks
 #                every client for VALKEY_PASSWORD
 #
-# migrate, api, worker and media are one image (ghcr.io/ifedan-ed/movienight),
+# migrate, api, worker and media are one image (ghcr.io/ifedan-ed/reelwise),
 # each started with its own command. Settings are in .env; every one is
 # described in docs/configuration.md.
 
@@ -33,7 +33,7 @@ x-logging: &logging
 
 # What migrate, api and worker share.
 x-server: &server
-  image: ghcr.io/ifedan-ed/movienight:${MOVIENIGHT_VERSION:?set MOVIENIGHT_VERSION in .env (latest, or a version such as 1.2.3)}
+  image: ghcr.io/ifedan-ed/reelwise:${MOVIENIGHT_VERSION:?set MOVIENIGHT_VERSION in .env (latest, or a version such as 1.2.3)}
   restart: unless-stopped
   env_file:
     - .env
@@ -106,7 +106,7 @@ services:
   # empty COMPOSE_PROFILES and point MEDIA_URL at it (docs/self-hosting.md);
   # MEDIA_FOLDER must still hold a value, which is then not used.
   media:
-    image: ghcr.io/ifedan-ed/movienight:${MOVIENIGHT_VERSION:?set MOVIENIGHT_VERSION in .env}
+    image: ghcr.io/ifedan-ed/reelwise:${MOVIENIGHT_VERSION:?set MOVIENIGHT_VERSION in .env}
     profiles: ["media"]
     entrypoint: ["/usr/local/bin/media"]
     restart: unless-stopped

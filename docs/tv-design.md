@@ -105,7 +105,7 @@ Walked on the Android TV emulator by `mobile/.maestro/tv/native-see-all.yaml`
 
 the owner chose (2026-11-28): the native app replaces the TV app under the same
 package, `com.example.movienight`, and `/tv` points at it. How it is set up
-is in [tv-android/README.md](https://github.com/ifedan-ed/movienight/blob/main/tv-android/README.md#google-play). 2.1.5 is
+is in [tv-android/README.md](https://github.com/ifedan-ed/reelwise/blob/main/tv-android/README.md#google-play). 2.1.5 is
 on Google Play's Android TV track, 2.2.0 in Google Play's review, and `/tv`
 serves the newest APK (2.2.2). The
 options as they were weighed:
@@ -182,7 +182,7 @@ hardware decoder, AAC):
 
 ## The native app (tv-android/)
 
-See [tv-android/README.md](https://github.com/ifedan-ed/movienight/blob/main/tv-android/README.md) for the code's layout,
+See [tv-android/README.md](https://github.com/ifedan-ed/reelwise/blob/main/tv-android/README.md) for the code's layout,
 building and testing. The screens:
 
 Walked by remote on the Android TV emulator (1920 x 1080) by
@@ -305,7 +305,7 @@ Movies, Shows: chips on this app's Home) are the tab bar's Home, Movies
 and Shows there, each the person's own Home rows with See all; Discover
 (this app's Movies and Shows) is the Browse row at the top of its Movies
 and Shows. How it is laid out, built and walked:
-[ios/README.md](https://github.com/ifedan-ed/movienight/blob/main/ios/README.md#apple-tv).
+[ios/README.md](https://github.com/ifedan-ed/reelwise/blob/main/ios/README.md#apple-tv).
 
 ### Search's best guess on the Apple TV (2026-12-05)
 

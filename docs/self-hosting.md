@@ -6,8 +6,8 @@ This guide takes you from an empty server to Movie Night running at your own add
 
 ```sh
 mkdir movienight && cd movienight
-curl -fsSLO https://raw.githubusercontent.com/ifedan-ed/movienight/main/compose/docker-compose.yml
-curl -fsSL -o .env https://raw.githubusercontent.com/ifedan-ed/movienight/main/compose/.env.example
+curl -fsSLO https://raw.githubusercontent.com/ifedan-ed/reelwise/main/compose/docker-compose.yml
+curl -fsSL -o .env https://raw.githubusercontent.com/ifedan-ed/reelwise/main/compose/.env.example
 chmod 600 .env && nano .env    # step 1
 docker compose up -d           # step 2
 docker compose exec api admin user add yourname --name "Your Name"
@@ -33,7 +33,7 @@ The image registry, `ghcr.io`, has no IPv6 address, so the pull fails with `netw
 
 - your provider's NAT64 and DNS64, if it has them;
 - a public NAT64 service: in `/etc/hosts`, map `ghcr.io` to the NAT64 form of its IPv4 address (the service's prefix followed by that address);
-- pull on a machine with IPv4 and copy the image over: `docker save ghcr.io/ifedan-ed/movienight:latest | ssh yourserver docker load`.
+- pull on a machine with IPv4 and copy the image over: `docker save ghcr.io/ifedan-ed/reelwise:latest | ssh yourserver docker load`.
 
 Docker's own networks have only IPv4 unless asked, so the containers can't reach TMDB: the site starts and looks healthy, but titles never match and no posters come. Next to `docker-compose.yml`, write a `docker-compose.override.yml` (Compose reads it by itself):
 
@@ -51,11 +51,11 @@ Docker 27 and later send this network's IPv6 traffic out through the host on the
 
 ## 1. Get the compose file and settings
 
-Movie Night comes as one ready-made image, `ghcr.io/ifedan-ed/movienight`, for amd64 and arm64. In an empty folder:
+Movie Night comes as one ready-made image, `ghcr.io/ifedan-ed/reelwise`, for amd64 and arm64. In an empty folder:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/ifedan-ed/movienight/main/compose/docker-compose.yml
-curl -fsSL -o .env https://raw.githubusercontent.com/ifedan-ed/movienight/main/compose/.env.example
+curl -fsSLO https://raw.githubusercontent.com/ifedan-ed/reelwise/main/compose/docker-compose.yml
+curl -fsSL -o .env https://raw.githubusercontent.com/ifedan-ed/reelwise/main/compose/.env.example
 chmod 600 .env
 ```
 
@@ -153,8 +153,8 @@ The media service can run on the machine that holds the files, with the rest of 
 On the machine with the files, copy `docker-compose.media-host.yml` from the repository and get the same image under the name it uses:
 
 ```sh
-docker pull ghcr.io/ifedan-ed/movienight:latest
-docker tag ghcr.io/ifedan-ed/movienight:latest movienight-server:latest
+docker pull ghcr.io/ifedan-ed/reelwise:latest
+docker tag ghcr.io/ifedan-ed/reelwise:latest reelwise-server:latest
 ```
 
 Use the same version as the Movie Night machine. Next to the compose file, write a `.env` with three lines:
@@ -248,7 +248,7 @@ reports are filed under (`production` by default).
 Instead of the ready-made image, the repository's own `docker-compose.yml` builds it:
 
 ```sh
-git clone https://github.com/ifedan-ed/movienight.git
+git clone https://github.com/ifedan-ed/reelwise.git
 cd movienight
 cp .env.example .env && chmod 600 .env    # the same settings, plus MEILI_API_KEY = MEILI_MASTER_KEY
 docker network create movienight-ai       # once; it joins this network for an optional AI container

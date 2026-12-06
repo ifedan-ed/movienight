@@ -10,7 +10,7 @@ hide: [navigation, toc]
 A self-hosted movie and TV tracker that plays your own films and shows.
 Watch history, ratings, lists, requests and "what's next", on the web, iPhone, Android, Android TV, Apple TV, Kodi and Jellyfin.
 
-[Self-host it](self-hosting.md){ .md-button .md-button--primary } [View on GitHub](https://github.com/ifedan-ed/movienight){ .md-button }
+[Self-host it](self-hosting.md){ .md-button .md-button--primary } [View on GitHub](https://github.com/ifedan-ed/reelwise){ .md-button }
 </div>
 
 <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin:28px 0" markdown>

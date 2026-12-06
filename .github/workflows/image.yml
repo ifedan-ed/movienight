@@ -1,7 +1,7 @@
 name: Docker image
 
 # Builds the server image for linux/amd64 and linux/arm64 and pushes it to
-# GitHub's container registry as ghcr.io/<owner>/movienight. One image runs
+# GitHub's container registry as ghcr.io/<owner>/reelwise. One image runs
 # every part of Movie Night (api, worker, migrate, media and admin; api also
 # serves the website), so there is nothing else to build.
 #
@@ -50,7 +50,7 @@ jobs:
       - id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository_owner }}/movienight
+          images: ghcr.io/${{ github.repository_owner }}/reelwise
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
             type=sha,format=short,prefix=

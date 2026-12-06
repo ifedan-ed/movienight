@@ -8,8 +8,8 @@ History, ratings, lists, requests and what to watch next, on the web, iPhone, An
 </p>
 
 <p align="center">
-<a href="https://ifedan-ed.github.io/movienight/">Documentation</a> ·
-<a href="https://ifedan-ed.github.io/movienight/self-hosting/">Self-hosting guide</a> ·
+<a href="https://ifedan-ed.github.io/reelwise/">Documentation</a> ·
+<a href="https://ifedan-ed.github.io/reelwise/self-hosting/">Self-hosting guide</a> ·
 <a href="docs/configuration.md">Configuration</a>
 </p>
 
@@ -22,20 +22,20 @@ History, ratings, lists, requests and what to watch next, on the web, iPhone, An
 
 ## Get started
 
-You need a Linux server with Docker and Compose (on Debian or Ubuntu: `curl -fsSL https://get.docker.com | sh`), a free [TMDB API key](https://www.themoviedb.org/settings/api), and a domain with a reverse proxy for TLS. The image runs on amd64 and arm64. A server with only IPv6 needs [two more settings](https://ifedan-ed.github.io/movienight/self-hosting/#ipv6-only-servers) before the first start.
+You need a Linux server with Docker and Compose (on Debian or Ubuntu: `curl -fsSL https://get.docker.com | sh`), a free [TMDB API key](https://www.themoviedb.org/settings/api), and a domain with a reverse proxy for TLS. The image runs on amd64 and arm64. A server with only IPv6 needs [two more settings](https://ifedan-ed.github.io/reelwise/self-hosting/#ipv6-only-servers) before the first start.
 
 ```sh
 mkdir movienight && cd movienight
-curl -fsSLO https://raw.githubusercontent.com/ifedan-ed/movienight/main/compose/docker-compose.yml
-curl -fsSL -o .env https://raw.githubusercontent.com/ifedan-ed/movienight/main/compose/.env.example
+curl -fsSLO https://raw.githubusercontent.com/ifedan-ed/reelwise/main/compose/docker-compose.yml
+curl -fsSL -o .env https://raw.githubusercontent.com/ifedan-ed/reelwise/main/compose/.env.example
 chmod 600 .env && nano .env    # your address, username, TMDB key, media folder and five secrets (openssl rand -hex 32)
 docker compose up -d
 docker compose exec api admin user add yourname --name "Your Name"   # your OWNER_USERNAME: the admin
 ```
 
-Point your reverse proxy at `127.0.0.1:8137`, open your address and sign in. To try it without a domain first, see [step 3 of the guide](https://ifedan-ed.github.io/movienight/self-hosting/#3-put-it-behind-your-reverse-proxy). Under Profile, Libraries, add your film and show folders (`/media/...`).
+Point your reverse proxy at `127.0.0.1:8137`, open your address and sign in. To try it without a domain first, see [step 3 of the guide](https://ifedan-ed.github.io/reelwise/self-hosting/#3-put-it-behind-your-reverse-proxy). Under Profile, Libraries, add your film and show folders (`/media/...`).
 
-Optional parts, each switched on in `.env`: [Jellyfin](https://ifedan-ed.github.io/movienight/jellyfin/), [the media service on another machine](https://ifedan-ed.github.io/movienight/self-hosting/#the-media-service-on-another-machine), [OIDC sign-in](https://ifedan-ed.github.io/movienight/sign-in/), [requests to Radarr and Sonarr](https://ifedan-ed.github.io/movienight/requests/), and iPhone notifications ([configuration](docs/configuration.md#notifications)). The [self-hosting guide](https://ifedan-ed.github.io/movienight/self-hosting/) has every step.
+Optional parts, each switched on in `.env`: [Jellyfin](https://ifedan-ed.github.io/reelwise/jellyfin/), [the media service on another machine](https://ifedan-ed.github.io/reelwise/self-hosting/#the-media-service-on-another-machine), [OIDC sign-in](https://ifedan-ed.github.io/reelwise/sign-in/), [requests to Radarr and Sonarr](https://ifedan-ed.github.io/reelwise/requests/), and iPhone notifications ([configuration](docs/configuration.md#notifications)). The [self-hosting guide](https://ifedan-ed.github.io/reelwise/self-hosting/) has every step.
 
 To upgrade: `docker compose pull && docker compose up -d`.
 
@@ -66,7 +66,7 @@ Movie Night plays only files you already have: the folders you point its librari
 The same stack, built from this repository instead of pulled:
 
 ```sh
-git clone https://github.com/ifedan-ed/movienight.git
+git clone https://github.com/ifedan-ed/reelwise.git
 cd movienight
 cp .env.example .env && chmod 600 .env
 # Fill in .env. The self-hosting guide lists what to set.
@@ -75,13 +75,13 @@ docker compose up -d --build
 docker compose exec api admin user add alice --name "Alice"
 ```
 
-Coming from the Python version? Read [Upgrading from the Python version](https://ifedan-ed.github.io/movienight/operations/#upgrading-from-the-python-version) first. There is one new setting and one new container, and everyone signs in once more.
+Coming from the Python version? Read [Upgrading from the Python version](https://ifedan-ed.github.io/reelwise/operations/#upgrading-from-the-python-version) first. There is one new setting and one new container, and everyone signs in once more.
 
 ## How it fits together
 
 <p align="center"><img src="docs/images/architecture.svg" width="100%" alt="Your people's devices reach Movie Night through your reverse proxy; Movie Night's api, worker and media service use Postgres, Meilisearch and Valkey, your own folders and TMDB, and optionally Jellyfin, Radarr, Sonarr, MDBList, an AI endpoint and SMTP."></p>
 
-Requests go from Movie Night to Radarr or Sonarr, which hand the release to your download client; Movie Night reads their queue and lists back to show Downloading and Available ([Requests](https://ifedan-ed.github.io/movienight/requests/)):
+Requests go from Movie Night to Radarr or Sonarr, which hand the release to your download client; Movie Night reads their queue and lists back to show Downloading and Available ([Requests](https://ifedan-ed.github.io/reelwise/requests/)):
 
 <p align="center"><img src="docs/images/request-flow.svg" width="100%" alt="1: Movie Night adds the title to Radarr or Sonarr and asks for a search; 2: they send the release to qBittorrent or SABnzbd; 3: it finishes; 4: they import it into your folders. Movie Night reads back the queue, their lists and their history, and scans its library after an import."></p>
 
@@ -121,8 +121,8 @@ The tests are behaviour tests over real HTTP against a real database. TMDB, Jell
 After an API change, regenerate the API description that the Android app's types come from:
 
 ```sh
-docker build -f server/Dockerfile -t movienight-server .
-docker run --rm --entrypoint /usr/local/bin/api movienight-server -openapi > docs/openapi.json
+docker build -f server/Dockerfile -t reelwise-server .
+docker run --rm --entrypoint /usr/local/bin/api reelwise-server -openapi > docs/openapi.json
 cd mobile && npm run types
 ```
 
