@@ -1,7 +1,7 @@
 # How long Search takes to show its results (tv-android ui/Search.kt), on a
-# tv-native-e2e build, signed in by link as a temporary test account whose
-# device token is the EAS secret MAESTRO_TV_SEARCH_ACCESS (as search.yaml).
-# Run by .eas/workflows/tv-walk-rerun.yml with flow=search-timing.
+# the walkthrough's test build, signed in by link as a temporary test
+# account (MAESTRO_E2E_ACCESS, as search.yaml). Flow search-timing of the
+# Android TV walkthrough workflow (.github/workflows/android-tv-walk.yml).
 #
 # Two titles and two described plots, each typed three times by the
 # hardware keyboard (adb's text input), the words cleared between them with
@@ -18,7 +18,7 @@ appId: com.example.movienight
 - extendedWaitUntil:
     visible: "Reelwise address"
     timeout: 60000
-- openLink: "movienight://e2e-signin?token=${MAESTRO_TV_SEARCH_ACCESS}&server=https%3A%2F%2Fmovienight.example.com"
+- openLink: "movienight://e2e-signin?token=${MAESTRO_E2E_ACCESS}&server=${MAESTRO_SERVER}"
 - extendedWaitUntil:
     visible:
       id: "rail-home"

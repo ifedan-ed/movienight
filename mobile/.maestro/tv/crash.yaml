@@ -1,9 +1,10 @@
-# A crash report from the TV app reaches the collector (a tv-native-e2e
-# build): signed in by link (the server says it takes reports), a crash on
+# A crash report from the TV app reaches the collector (the walkthrough's
+# test build): signed in by link (the server says it takes reports), a crash on
 # purpose (movienight://e2e-crash, test builds only), then the app opened
 # again, which sends the report written at the crash. The event is then
 # looked up in GlitchTip by its message, "Test crash from the TV walk".
-# Run by .eas/workflows/tv-walk-rerun.yml with flow=crash.
+# Flow crash of the Android TV walkthrough workflow
+# (.github/workflows/android-tv-walk.yml).
 appId: com.example.movienight
 ---
 - launchApp:
@@ -11,7 +12,7 @@ appId: com.example.movienight
 - extendedWaitUntil:
     visible: "Reelwise address"
     timeout: 60000
-- openLink: "movienight://e2e-signin?token=${MAESTRO_E2E_ACCESS}&server=https%3A%2F%2Fmovienight.example.com"
+- openLink: "movienight://e2e-signin?token=${MAESTRO_E2E_ACCESS}&server=${MAESTRO_SERVER}"
 - extendedWaitUntil:
     visible: "Featured"
     timeout: 60000

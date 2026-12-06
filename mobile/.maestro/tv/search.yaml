@@ -1,9 +1,7 @@
 # Search on its own (native-search.yaml, then the best guess:
-# native-best-guess.yaml), on a tv-native-e2e build: signed
-# in by link as a temporary test account whose device token is the EAS
-# secret MAESTRO_TV_SEARCH_ACCESS (development; removed after the run), so
-# the screenshot user's sessions are left alone. Run by
-# .eas/workflows/tv-walk-rerun.yml with flow=search.
+# native-best-guess.yaml), on the walkthrough's test build: signed in by
+# link as a temporary test account (MAESTRO_E2E_ACCESS). Flow search of the
+# Android TV walkthrough workflow (.github/workflows/android-tv-walk.yml).
 appId: com.example.movienight
 ---
 - launchApp:
@@ -11,7 +9,7 @@ appId: com.example.movienight
 - extendedWaitUntil:
     visible: "Reelwise address"
     timeout: 60000
-- openLink: "movienight://e2e-signin?token=${MAESTRO_TV_SEARCH_ACCESS}&server=https%3A%2F%2Fmovienight.example.com"
+- openLink: "movienight://e2e-signin?token=${MAESTRO_E2E_ACCESS}&server=${MAESTRO_SERVER}"
 - extendedWaitUntil:
     visible:
       id: "rail-home"

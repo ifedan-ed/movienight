@@ -1,12 +1,8 @@
 # An MKV played as the file on the native Android TV app (tv-android
 # player/Caps.kt lists mkv), against the live server as a temporary test
-# user of its own (its device token in MAESTRO_E2E_ACCESS, through
-# scripts/e2e.sh), so the resume points and subtitle choices it makes go
-# with the user. Run by .eas/workflows/tv-walk-rerun.yml with flow=mkv on a
-# tv-native-e2e build:
-#   T=$(mktemp); TEST_USER=tv-mkv-walk scripts/test-session.sh > "$T"
-#   scripts/e2e.sh "$T" .eas/workflows/tv-walk-rerun.yml -F build_id=<id> -F flow=mkv
-#   TEST_USER=tv-mkv-walk scripts/test-session.sh --end; rm "$T"
+# user of its own (its device token in MAESTRO_E2E_ACCESS), so the resume
+# points and subtitle choices it makes go with the user. Flow mkv of the
+# Android TV walkthrough workflow (.github/workflows/android-tv-walk.yml).
 #
 # Rain Man: a 23 GB Blu-ray MKV whose index (cues) sits at the end of the
 # file, FLAC stereo by default (the emulator decodes it), an E-AC-3 track
@@ -33,7 +29,7 @@ appId: com.example.movienight
 - extendedWaitUntil:
     visible: "Reelwise address"
     timeout: 60000
-- openLink: "movienight://e2e-signin?token=${MAESTRO_E2E_ACCESS}&server=https%3A%2F%2Fmovienight.example.com"
+- openLink: "movienight://e2e-signin?token=${MAESTRO_E2E_ACCESS}&server=${MAESTRO_SERVER}"
 - extendedWaitUntil:
     visible: "Featured"
     timeout: 60000

@@ -1,13 +1,11 @@
-# See all on Home's rows and every list in My lists (flow=native-see-all,
-# a tv-native-e2e build), by remote on an Android TV emulator at 1920 x
-# 1080, as a temporary test user whose device token scripts/e2e.sh puts in
-# MAESTRO_E2E_ACCESS. The user has one of the install's shared lists pinned
-# on Home, and sees all of the install's shared lists (more than 20):
-#
-#   T=$(mktemp); TEST_USER=tv-see-all-walk COMPOSE_DIR=/home/youruser/docker/reelwise mobile/scripts/test-session.sh > "$T"
-#   curl -H "Authorization: Bearer $(cat "$T")" -H "X-Requested-With: movienight" -H "Content-Type: application/json" -X PATCH -d '{"pinned":true}' https://movies.example.com/api/v1/lists/<a shared list>
-#   cd mobile && scripts/e2e.sh "$T" .eas/workflows/tv-walk-rerun.yml -F build_id=<id> -F flow=native-see-all
-#   TEST_USER=tv-see-all-walk ... mobile/scripts/test-session.sh --end; rm "$T"
+# See all on Home's rows and every list in My lists (flow native-see-all
+# of the Android TV walkthrough workflow, .github/workflows/android-tv-walk.yml,
+# on its test APK), by remote on an Android TV emulator at 1920 x 1080, as
+# a temporary test user (MAESTRO_E2E_ACCESS, its device token; the server
+# in MAESTRO_SERVER, URL-encoded). The user has one of the install's
+# shared lists pinned on Home (PATCH /api/v1/lists/<id> {"pinned":true}
+# with the user's token, before the run), and sees all of the install's
+# shared lists (more than 20).
 #
 # Home: Right along the first row to the See all card at its end; OK opens
 # the row's grid; Down through it until posters past the first page of 40
@@ -21,7 +19,7 @@ appId: com.example.movienight
 - extendedWaitUntil:
     visible: "Reelwise address"
     timeout: 60000
-- openLink: "movienight://e2e-signin?token=${MAESTRO_E2E_ACCESS}&server=https%3A%2F%2Fmovies.example.com"
+- openLink: "movienight://e2e-signin?token=${MAESTRO_E2E_ACCESS}&server=${MAESTRO_SERVER}"
 - extendedWaitUntil:
     visible: "Featured"
     timeout: 60000

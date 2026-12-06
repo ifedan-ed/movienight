@@ -1,8 +1,8 @@
 # The release walk's second part, on the same throwaway test account (a
-# walk on EAS stops at about 10 minutes, so the release walk is two):
+# walk on EAS stopped at about 10 minutes, so the release walk is two):
 # Favorite, Add to list, My lists in full, Up next at the end of an
 # episode, and a kid's season and episode requests (native-lists.yaml).
-# Run by .eas/workflows/tv-walk-rerun.yml with flow=native-release-extras.
+# Not run by the GitHub walkthrough yet (as native-release.yaml).
 appId: com.example.movienight
 ---
 - runFlow: release-signin.yaml

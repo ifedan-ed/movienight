@@ -132,7 +132,7 @@ the TV: the player module now packs libmpv's own C++ runtime (below), so
 ## Before (2026-11-27)
 
 The phone app on a TV, walked by remote on the Android TV emulator
-(1920 x 1080, `.eas/workflows/tv-walk-rerun.yml`):
+(1920 x 1080, on EAS then):
 
 | | |
 |---|---|

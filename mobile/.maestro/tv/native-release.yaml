@@ -1,12 +1,13 @@
-# The native TV app's release build (tv-native-release: signed with the
-# store key, no test sign-in link), walked by remote on an Android TV
+# The native TV app's release build (signed with the store key, no test
+# sign-in link), walked by remote on an Android TV
 # emulator as a TV is set up: the server address typed once, the code shown
 # on the TV entered as a phone would (approve-code.js, as the test account
-# in the EAS secrets MAESTRO_TV_USER and MAESTRO_TV_PASSWORD), "Who's
+# in MAESTRO_TV_USER and MAESTRO_TV_PASSWORD), "Who's
 # watching?" and the PIN pad (a profile called Grown-up, PIN 1234), then the
-# same walk as the test build (native-body.yaml). Run by
-# .eas/workflows/tv-walk-rerun.yml with flow=native-release. The account and
-# the secrets exist for the run only.
+# same walk as the test build (native-body.yaml). The account exists for
+# the run only. It ran on EAS until 2026-12-06; the GitHub walkthrough
+# (.github/workflows/android-tv-walk.yml) does not run it yet, since it
+# needs a test account's password as well as a token.
 appId: com.example.movienight
 ---
 - runFlow: release-signin.yaml

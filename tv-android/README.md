@@ -182,19 +182,19 @@ earlier TV install of Movie Night and Play takes the bundle. Raise
 `versionName` in `app/build.gradle.kts` for a new version; the version code
 is the release script's input.
 
-Test builds for the walkthrough are still EAS custom builds, unsigned, from
-`mobile/` (`.eas/build/tv-native.yml`):
+The walkthrough's test APK is built by the walkthrough itself on GitHub
+(below), or here with Gradle:
 
 ```bash
-npx eas-cli@latest build -p android --profile tv-native-e2e   # test APK for the walkthrough
-npx eas-cli@latest build -p android --profile tv-native       # debug-signed APK, no test link
+./gradlew :app:assembleRelease -Pe2e=true    # test APK, debug key, with the test links
+./gradlew :app:assembleRelease               # debug key, no test links
 ```
 
-They sign with the debug key, which doesn't install over a signed install:
-uninstall that first. `tv-native-e2e` also accepts
-`movienight://e2e-signin?token=&server=`, which the walkthrough signs in
-with, and `movienight://e2e-crash`, a crash on purpose for the crash report
-check; other builds ignore both links.
+Without signing settings both sign with the debug key, which doesn't
+install over a signed install: uninstall that first. A test build
+(`-Pe2e=true`) also accepts `movienight://e2e-signin?token=&server=`, which
+the walkthrough signs in with, and `movienight://e2e-crash`, a crash on
+purpose for the crash report check; other builds ignore both links.
 
 ### Google Play
 
@@ -258,8 +258,7 @@ service from before that change the picture is the file's next keyframe
 after the segment's playlist time (32.7 s for a return to 20.9 s in The
 Martian): the emulator's log line `mn-sync ... reader from init.mp4: first
 frame at` shows which, and must not be past the saved second.
-`native-cold-return.yaml` (flow=native-cold-return, a tv-native-e2e build)
-is that return alone: signed in, The Martian played from its start for
+`native-cold-return.yaml` (flow native-cold-return) is that return alone: signed in, The Martian played from its start for
 about fifteen seconds, then `native-return.yaml`.
 
 The unit tests (`app/src/test`, run by every release and test build before it packs:
@@ -274,15 +273,14 @@ the server's `more` and `list_id` read, where each row's See all goes and
 each grid's pages (`SeeAllTest`), and My lists: every list, in order, the
 empty ones left out, which rows are asked for (`ListsTest`).
 
-`mobile/.maestro/tv/native-see-all.yaml` (flow=native-see-all, a
-tv-native-e2e build, as a temporary test user with one shared list pinned
-on Home; the commands are at the top of the flow) goes Right along Home's
+`mobile/.maestro/tv/native-see-all.yaml` (flow native-see-all; the test
+user gets one of the install's shared lists pinned on Home first) goes Right along Home's
 first row to See all, opens the grid and goes Down until posters of the
 second page are on screen, Back to See all, the pinned list's See all,
 then My lists past its 20th row and a late list's grid.
 
 `mobile/.maestro/tv/native-search.yaml` walks Search by remote (part of the
-native walk, or on its own as flow=search): "martian" typed with the D-pad
+native walk, or on its own as flow search): "martian" typed with the D-pad
 (`search-martian.yaml`), into the results and back to the key without a
 Search key, a result opened and Back to it, Back to the keys, a hardware
 keyboard's letter and delete, the TV's own keyboard opened and put away,
@@ -291,46 +289,49 @@ back), Back to the keys, the drawer, out. Then `native-best-guess.yaml`:
 a described plot, its "Best guess" row arriving on top with the reason
 under the focused guess, Right, Down and Up through it, and a second
 description arriving after the focus went into the results, below the
-title rows. flow=search-timing (`search-timing.yaml`) times Search: two
+title rows. Flow search-timing (`search-timing.yaml`) times Search: two
 titles and two described plots, three times each, the next words 2.5 s
 after the results; a test build logs each search's time from asking to the
-frame that draws the results (tag `mn-search`, in the job's logcat.txt).
-Both sign in as a
-temporary account of its own, whose device token is the EAS secret
-`MAESTRO_TV_SEARCH_ACCESS`:
+frame that draws the results (tag `mn-search`, in the walk's logcat.txt).
+
+The walk runs on GitHub, on the public copy's Linux runner: the workflow
+`.github/workflows/android-tv-walk.yml` (`public/.github/workflows/` here)
+builds the test APK (unit tests first), boots an API 34 Android TV emulator
+at 1920 x 1080 and runs the named flows one after another
+(`tv-android/scripts/walk.sh`), against the live server as a temporary test
+user. Every flow signs in by link with that user's token
+(`MAESTRO_E2E_ACCESS`) and the server's address (`MAESTRO_SERVER`). From
+this server:
 
 ```bash
-cd mobile && npx eas-cli@latest workflow:run .eas/workflows/tv-walk-rerun.yml \
-  -F build_id=<tv-native-e2e build> -F flow=search
+TV_WALK_FLOWS="native native-see-all" scripts/tv-android-walk.sh /tmp/tv-walk
 ```
-It runs on EAS against an existing build, as the screenshot user:
 
-```bash
-T=$(mktemp); mobile/scripts/test-session.sh > "$T"
-cd mobile && scripts/e2e.sh "$T" .eas/workflows/tv-walk-rerun.yml -F build_id=<id> -F flow=native
-scripts/test-session.sh --end; rm "$T"
-```
+It makes the user (and, for native-see-all, pins a shared list on its
+Home), sets the run's secrets and variables on the public repository,
+pushes this checkout's HEAD as a public snapshot to the branch
+`tv-walk/<branch>`, which starts the run, waits, and opens the sealed
+results into the folder: `result.txt` (one line per flow), each flow's
+Maestro output, `shots/` and `logcat.txt`. At the end it removes the
+secrets, the variables, the branch, the subtitles the walk found and the
+user. Nothing of it runs on EAS.
 
 `mobile/.maestro/tv/native-release.yaml` walks a release build the way a TV
 is set up: the address typed, the code entered by the flow as a phone would,
 "Who's watching?" and the PIN pad, then the same walk.
-`native-release-extras.yaml` (flow=native-release-extras; a walk on EAS stops
-at about 10 minutes, so the release walk is two) signs in the same way and
+`native-release-extras.yaml` (a walk on EAS stopped at about 10 minutes, so
+the release walk is two) signs in the same way and
 goes through Favorite, Add to list, My lists, Up next at the end of an
 episode and a kid's requests (`native-lists.yaml`); it expects The Office
 S1E1 resumable near its end on the Grown-up profile. It needs a temporary
 test account with a second profile called Grown-up (PIN 1234), a third
-one called Kid (a kid's profile whose requests wait for a grown-up, no PIN) and the EAS
-secrets `MAESTRO_TV_USER` and `MAESTRO_TV_PASSWORD`; remove all three
-afterwards:
+one called Kid (a kid's profile whose requests wait for a grown-up, no PIN)
+and its username and password in `MAESTRO_TV_USER` and
+`MAESTRO_TV_PASSWORD`. These two ran on EAS until 2026-12-06; the GitHub
+walkthrough does not run them yet, since they need a password as well as a
+token.
 
-```bash
-cd mobile && npx eas-cli@latest workflow:run .eas/workflows/tv-walk-rerun.yml \
-  -F build_id=<tv-native-release build> -F flow=native-release [-F device=tv_720p]
-```
-
-`mobile/.maestro/tv/mkv.yaml` (flow=mkv, a tv-native-e2e build, as a
-temporary test user: the commands are at the top of the flow) plays MKV files as they are: Rain Man (a 23 GB file with
+`mobile/.maestro/tv/mkv.yaml` (flow mkv) plays MKV files as they are: Rain Man (a 23 GB file with
 its index at the end, FLAC, an E-AC-3 track and SubRip subtitles) starts as
 the file (the info screen says Direct), seeks an hour in by a chapter and
 plays on, shows the file's own subtitle, goes to HLS for the E-AC-3 track
@@ -339,8 +340,9 @@ Resume at the right second on the title page; Hail, Caesar! shows the
 subtitle file beside it over the file played as it is. The log's `mn-play`
 lines name each stream's mode and file type.
 
-`mobile/.maestro/tv/crash.yaml` (flow=crash, a tv-native-e2e build) crashes
+`mobile/.maestro/tv/crash.yaml` (flow crash) crashes
 the app on purpose and opens it again, which sends the report; the event
 ("Test crash from the TV walk") then shows in the collector.
 
-The screenshots and the emulator's logcat are the job's artifacts.
+The screenshots and the emulator's logcat come back sealed (the public
+repository's artifacts are public), opened by the script.

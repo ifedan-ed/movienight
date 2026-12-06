@@ -1,8 +1,9 @@
 # The native Android TV app (tv-android/, docs/tv-design.md), walked by
 # remote only on an Android TV emulator at 1920 x 1080, against the live
-# server as the screenshot user (MAESTRO_E2E_ACCESS, through scripts/e2e.sh).
-# Run by .eas/workflows/tv-walk-rerun.yml with flow=native on a tv-native-e2e
-# build.
+# server (MAESTRO_SERVER, URL-encoded) as a temporary test user
+# (MAESTRO_E2E_ACCESS, its device token). On GitHub: the Android TV
+# walkthrough workflow (.github/workflows/android-tv-walk.yml) builds the
+# test APK (-Pe2e=true) and runs it as flow native.
 #
 # Every screen: the address step, Home and its drawer, Search, Movies,
 # Shows, My lists, Profile, a show with its episodes, a film; then the film
@@ -20,5 +21,5 @@ appId: com.example.movienight
     visible: "Reelwise address"
     timeout: 60000
 - takeScreenshot: native-01-address
-- openLink: "movienight://e2e-signin?token=${MAESTRO_E2E_ACCESS}&server=https%3A%2F%2Fmovienight.example.com"
+- openLink: "movienight://e2e-signin?token=${MAESTRO_E2E_ACCESS}&server=${MAESTRO_SERVER}"
 - runFlow: native-body.yaml

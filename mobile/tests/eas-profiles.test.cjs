@@ -23,7 +23,7 @@ function resolved(name) {
 }
 
 test('only test profiles are left, and nothing is submitted from EAS', () => {
-  assert.deepEqual(Object.keys(eas.build).sort(), ['android-tv-e2e', 'e2e', 'ios-native-sim', 'tv-native', 'tv-native-e2e']);
+  assert.deepEqual(Object.keys(eas.build).sort(), ['android-tv-e2e', 'e2e', 'ios-native-sim']);
   assert.equal(eas.submit, undefined, 'store uploads go through fastlane');
 });
 

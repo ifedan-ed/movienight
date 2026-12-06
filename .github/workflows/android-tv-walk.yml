@@ -1,0 +1,107 @@
+# The Android TV app (tv-android/) walked with the remote on an Android TV
+# emulator (1920 x 1080) against a real Movie Night server, by the Maestro
+# flows in mobile/.maestro/tv: its test APK (-Pe2e=true, which takes the
+# movienight://e2e-signin link the flows sign in with) built here, then each
+# flow in turn (tv-android/scripts/walk.sh).
+#
+# Only while a walkthrough is set up: the variable MN_TV_WALK_RECIPIENT
+# (the age key the results are sealed to), the secrets MN_TV_WALK_SERVER
+# (the server's address) and MN_TV_WALK_TOKEN (a temporary account's device
+# token), and the variable MN_TV_WALK_FLOWS (the flows' names, spaces
+# between; native when empty). The maintainer's scripts/tv-android-walk.sh
+# (not in this public copy) sets them, pushes a snapshot to a branch
+# tv-walk/<name>, which starts the run, and removes them all again. The
+# screenshots and the log show that server's catalogue, so they leave the
+# runner only sealed.
+name: Android TV walkthrough
+on:
+  push:
+    branches: ["tv-walk/**"]
+  workflow_dispatch:
+env:
+  GRADLE_OPTS: -Dorg.gradle.daemon=false
+jobs:
+  walk:
+    if: vars.MN_TV_WALK_RECIPIENT != ''
+    timeout-minutes: 120
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Keep the server's name out of the log
+        env:
+          MN_TV_WALK_SERVER: ${{ secrets.MN_TV_WALK_SERVER }}
+        run: |
+          host="${MN_TV_WALK_SERVER#https://}"
+          echo "::add-mask::$host"
+      - uses: actions/checkout@v4
+      # The sealed folder exists even when a step fails early, so the seal
+      # step still sends what there is.
+      - run: mkdir -p out/walk
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+          cache-dependency-path: |
+            tv-android/*.gradle*
+            tv-android/gradle/**
+      - name: The test APK (unit tests first)
+        # A release build with no signing settings is signed with the debug
+        # key, made here as Android Studio would; it signs nothing published.
+        # ANDROID_USER_HOME pins where Gradle looks for it (the runner's
+        # XDG_CONFIG_HOME would move it to ~/.config/.android).
+        env:
+          ANDROID_USER_HOME: /home/runner/.android
+        run: |
+          set -euo pipefail
+          if [ ! -f "$ANDROID_USER_HOME/debug.keystore" ]; then
+            mkdir -p "$ANDROID_USER_HOME"
+            keytool -genkeypair -keystore "$ANDROID_USER_HOME/debug.keystore" -storepass android -alias androiddebugkey \
+              -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          cd tv-android
+          ./gradlew --console=plain :app:testReleaseUnitTest :app:assembleRelease -Pe2e=true
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/tv-walk.apk"
+      - name: KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Maestro
+        run: |
+          curl -fsSL "https://get.maestro.mobile.dev" | MAESTRO_VERSION=2.13.0 bash
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+      - name: The server, URL-encoded for the sign-in link
+        env:
+          MN_TV_WALK_SERVER: ${{ secrets.MN_TV_WALK_SERVER }}
+        run: |
+          enc=$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$MN_TV_WALK_SERVER")
+          echo "::add-mask::$enc"
+          echo "MAESTRO_SERVER=$enc" >> "$GITHUB_ENV"
+      - name: Walkthrough on an Android TV emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          MAESTRO_E2E_ACCESS: ${{ secrets.MN_TV_WALK_TOKEN }}
+          FLOWS: ${{ vars.MN_TV_WALK_FLOWS || 'native' }}
+        with:
+          # API 34's Android TV image is x86, the one the release smoke test
+          # (release.yml) uses; tv_1080p is a 1920 x 1080 TV.
+          api-level: 34
+          arch: x86
+          target: android-tv
+          profile: tv_1080p
+          # The runner's four cores and more memory than the default: with
+          # two, a film playing at 1080p left the remote's keys unanswered
+          # for seconds (2026-12-06).
+          cores: 4
+          ram-size: 4096M
+          disable-animations: true
+          script: tv-android/scripts/walk.sh "$RUNNER_TEMP/tv-walk.apk" out/walk $FLOWS
+      - if: always()
+        uses: ifedan-ed/app-release/actions/seal@c0d6c1b0c9fb50b68ddaea68d2c4d3ed257bb06f
+        with:
+          path: out/walk
+          name: movienight-tv-android-walk
+          recipient: ${{ vars.MN_TV_WALK_RECIPIENT }}
+      - name: The walkthrough's result
+        run: |
+          cat out/walk/result.txt
+          [ -s out/walk/result.txt ] && ! grep -qv ' exit=0$' out/walk/result.txt
