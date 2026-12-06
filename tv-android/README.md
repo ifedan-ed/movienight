@@ -17,7 +17,14 @@ leaves to the phone, is in [docs/tv-design.md](../docs/tv-design.md).
   devices. The sign-in is never in a backup or a transfer to a new device.
 - "Who's watching?" with PINs.
 - Home: a spotlight on the focused title over rows of posters, the same rows
-  as the website's Home rows setting. Continue watching plays at once.
+  as the website's Home rows setting. Continue watching plays at once. A
+  row the server says has more than it shows (`more`) ends with a See all
+  card, as on the website and the Apple TV app: one of the person's lists
+  opens that list, every other row (Because you watched, TMDB's rows, the
+  library's, the watchlist) a grid of the row's key on that tab
+  (`GET /api/v1/browse`), both loading 40 more as the focus nears the end.
+  AI rows and Continue watching have none. Row names stay plain, so Up and
+  Down go from row to row.
 - Search the way TV apps do it: an on-screen keyboard on the left (a to z,
   0 to 9, space, delete, clear), the words above it and the results on the
   right ("In your library", "Not in your library"), updating as you type.
@@ -42,8 +49,11 @@ leaves to the phone, is in [docs/tv-design.md](../docs/tv-design.md).
   posters. A kid's profile gets only guesses within its age limit, as on
   the phone (the server leaves the others out).
 - Movies and Shows (sort and genre, a grid that loads as you go),
-  My lists (Watchlist, Favorites, Your ratings and the person's lists as
-  rows; a row's name or See all opens the whole collection as a grid),
+  My lists (Watchlist, Favorites, Your ratings and every list the person
+  can see as rows, theirs first; a row's name or See all opens the whole
+  collection as a grid; a row's first page is asked for as it comes into
+  view, with the next two, and a list the server counts as empty is left
+  out),
   Profile (switch profile, sign out, recently watched, your requests).
 - A title page with Resume or Play focused, Start over, Watchlist,
   Favorite, Add to list (the person's own lists with a check on those that
@@ -259,7 +269,17 @@ and which audio tracks play in the player (`CapsTest`), and which saved
 screens come back (`SavedNavTest`), Search's keyboard: its layout, what
 each key types and where the D-pad goes from each key (`SearchKeysTest`),
 and the best guess's rules: when it is asked, where its row goes, its
-dispatcher, the server's answers (`BestGuessTest`).
+dispatcher, the server's answers (`BestGuessTest`), Home rows' See all:
+the server's `more` and `list_id` read, where each row's See all goes and
+each grid's pages (`SeeAllTest`), and My lists: every list, in order, the
+empty ones left out, which rows are asked for (`ListsTest`).
+
+`mobile/.maestro/tv/native-see-all.yaml` (flow=native-see-all, a
+tv-native-e2e build, as a temporary test user with one shared list pinned
+on Home; the commands are at the top of the flow) goes Right along Home's
+first row to See all, opens the grid and goes Down until posters of the
+second page are on screen, Back to See all, the pinned list's See all,
+then My lists past its 20th row and a late list's grid.
 
 `mobile/.maestro/tv/native-search.yaml` walks Search by remote (part of the
 native walk, or on its own as flow=search): "martian" typed with the D-pad

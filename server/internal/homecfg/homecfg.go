@@ -98,7 +98,10 @@ func ListGroup(l *store.List) string {
 	return "shared"
 }
 
-// ListByLine is the small line under a list's name.
+// ListByLine is the small line under a list's name: "Your list", "Smart
+// list" or "MDBList · <user>". The install's shared copies of curated lists
+// have none (empty): the name says enough, and the old "Shared list" named
+// a site that is gone. Callers leave an empty line out (OptionalByLine).
 func ListByLine(l *store.List) string {
 	switch ListGroup(l) {
 	case "mine":
@@ -112,7 +115,16 @@ func ListByLine(l *store.List) string {
 		}
 		return "MDBList"
 	}
-	return "Shared list"
+	return ""
+}
+
+// OptionalByLine is ListByLine for an optional field (a Home row's
+// subtitle): nil when the list has no by-line, so no empty line is sent.
+func OptionalByLine(l *store.List) *string {
+	if by := ListByLine(l); by != "" {
+		return &by
+	}
+	return nil
 }
 
 // ---------------------------------------------------------------------------

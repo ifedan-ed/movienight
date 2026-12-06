@@ -189,6 +189,10 @@ fun <T> CardRow(
     id: String? = null,
     /** The row's name as a button (and a See all card at its end): the whole collection. */
     seeAll: (() -> Unit)? = null,
+    /** With [seeAll]: whether the row's name is a button too. Home keeps
+     * its names plain, so Up and Down go card row to card row, and See all
+     * is the card at the row's end. */
+    titleAction: Boolean = true,
     card: @Composable (item: T, modifier: Modifier) -> Unit,
 ) {
     if (items.isEmpty()) return
@@ -201,7 +205,7 @@ fun <T> CardRow(
     val startAt = if (!back) 0 else items.indexOfFirst { "$id|${key(it)}" == place.focus }.takeIf { it >= 0 } ?: place.col.coerceIn(0, items.lastIndex)
     val rowState = state ?: rememberLazyListState(initialFirstVisibleItemIndex = startAt)
     Column(modifier) {
-        if (title != null && seeAll != null) {
+        if (title != null && seeAll != null && titleAction) {
             RowTitleButton(title, seeAll, Modifier.padding(start = start - 10.dp, top = 2.dp).then(if (id != null) keepFocus("$id|title") else Modifier))
         } else if (title != null) {
             Text(title, color = Palette.text, fontSize = Tv.row, fontWeight = FontWeight.Bold,

@@ -21,8 +21,10 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.movienight.tv.api.Api
 import com.example.movienight.tv.api.Card
 import com.example.movienight.tv.api.History
 import com.example.movienight.tv.api.Page
@@ -106,31 +108,43 @@ fun PosterGrid(resetKey: Any, load: suspend (page: Int) -> Page, modifier: Modif
             modifier = Modifier.fillMaxSize(),
         ) {
             itemsIndexed(cards, key = { _, c -> c.key }) { i, c ->
-                val m = keepFocus("grid|${c.key}", i).then(if (i == 0) Modifier.focusRequester(firstFocus) else Modifier)
+                // The tag ("grid-<index>") lets the walk see that pages after the first came in.
+                val m = keepFocus("grid|${c.key}", i).then(if (i == 0) Modifier.focusRequester(firstFocus) else Modifier).testTag("grid-$i")
                 PosterCard(nav.api.image(c.poster), c.title, GRID_POSTER, { nav.title(c.mediaType, c.tmdbId) }, m, mark = if (c.inLibrary) Palette.ok else null)
             }
         }
     }
 }
 
-/** What a whole-collection page shows: the person's watchlist, favorites,
- * ratings, a list, what they watched, or what they asked for. */
-fun gridSource(kind: String, id: Int?): suspend (api: com.example.movienight.tv.api.Api, page: Int) -> Page = when (kind) {
-    "list" -> { api, page -> api.get<Page>("/api/v1/lists/$id?page=$page") }
-    "history" -> { api, page ->
-        // Watched: each title once (an episode is its show), newest first.
-        val h = api.get<History>("/api/v1/history?page=$page")
-        Page(h.items.mapNotNull { it.card }.distinctBy { it.key }, h.more)
-    }
-    "requests" -> { api, page -> api.get<Page>("/api/v1/requests?mine=true&page=$page") }
-    else -> { api, page -> api.get<Page>("/api/v1/collection/$kind?page=$page") }
+/**
+ * The address of a grid's [page]: the person's watchlist, favorites or
+ * ratings, a list, what they watched, what they asked for, or a Home row's
+ * See all (browse: the row's key on its Home tab, the endless grid the
+ * website and the Apple TV app page through too). 40 titles a page.
+ */
+fun gridPath(s: Screen.Grid, page: Int): String = when (s.kind) {
+    "list" -> "/api/v1/lists/${s.id}?page=$page"
+    "history" -> "/api/v1/history?page=$page"
+    "requests" -> "/api/v1/requests?mine=true&page=$page"
+    "browse" -> "/api/v1/browse?key=${Api.enc(s.key.orEmpty())}&tab=${Api.enc(s.tab ?: "for_you")}&page=$page"
+    else -> "/api/v1/collection/${s.kind}?page=$page"
 }
 
-/** A whole collection or list as a grid, page by page (My lists → See all). */
+/** What a grid shows, one page at a time ([gridPath]). */
+fun gridSource(s: Screen.Grid): suspend (api: Api, page: Int) -> Page = when (s.kind) {
+    "history" -> { api, page ->
+        // Watched: each title once (an episode is its show), newest first.
+        val h = api.get<History>(gridPath(s, page))
+        Page(h.items.mapNotNull { it.card }.distinctBy { it.key }, h.more)
+    }
+    else -> { api, page -> api.get<Page>(gridPath(s, page)) }
+}
+
+/** A whole collection or list as a grid, page by page (My lists or a Home row → See all). */
 @Composable
 fun GridScreen(s: Screen.Grid) {
     val nav = LocalNav.current
-    val source = remember(s) { gridSource(s.kind, s.id) }
+    val source = remember(s) { gridSource(s) }
     Column(Modifier.fillMaxSize()) {
         Heading(s.name, RailInset)
         PosterGrid(s, { page -> source(nav.api, page) }, Modifier.fillMaxSize(), top = 4.dp)

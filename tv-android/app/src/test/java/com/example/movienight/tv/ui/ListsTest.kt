@@ -1,6 +1,9 @@
 package com.example.movienight.tv.ui
 
+import com.example.movienight.tv.api.CollectionTile
 import com.example.movienight.tv.api.ListMembership
+import com.example.movienight.tv.api.ListSummary
+import com.example.movienight.tv.api.Lists
 import com.example.movienight.tv.api.ListsForTitle
 import com.example.movienight.tv.api.Page
 import com.example.movienight.tv.api.readJson
@@ -46,5 +49,33 @@ class ListsTest {
         val back = SavedNav.decode(s.encode())!!.usable(1L, "s", "u", "t", null)!!
         assertEquals(Screen.Grid("list", "Rainy Sunday", 4), back[1].screen)
         assertEquals(37, back[1].place.col)
+    }
+
+    /** My lists: every list, not the first 20; known-empty ones left out without a call. */
+    @Test fun everyListGetsARow() {
+        val many = (1..57).map { ListSummary(it, "List $it", group = if (it % 3 == 0) "mine" else "shared", count = 4) }
+        val rows = listRows(Lists(many, CollectionTile(3), CollectionTile(0), CollectionTile(1)))
+        assertEquals(listOf("watchlist", "ratings"), rows.take(2).map { it.id })
+        assertEquals(2 + 57, rows.size)
+        // Theirs first.
+        assertEquals((1..57).filter { it % 3 == 0 }.map { "list-$it" }, rows.drop(2).take(19).map { it.id })
+        assertEquals(Screen.Grid("list", "List 3", 3), rows[2].open)
+    }
+
+    @Test fun listOrderIsMineStarredPinnedRest() {
+        val l = listOf(ListSummary(1, "rest", "shared"), ListSummary(2, "pinned", "mdblist", pinned = true),
+            ListSummary(3, "starred", "shared", starred = true), ListSummary(4, "mine", "mine"),
+            ListSummary(5, "empty", "mine", count = 0), ListSummary(6, "smart", "mine", count = null))
+        assertEquals(listOf("mine", "smart", "starred", "pinned", "rest"), listRows(Lists(l)).drop(3).map { it.title })
+    }
+
+    @Test fun anOlderServerWithoutCountsShowsAllThree() {
+        assertEquals(listOf("watchlist", "favorites", "ratings"), listRows(readJson<Lists>("""{"lists":[]}""")).map { it.id })
+    }
+
+    @Test fun theRowsComingIntoViewAreAskedForWithTheNextTwo() {
+        assertEquals(0..2, prefetchRange(0, 59))
+        assertEquals(57..58, prefetchRange(57, 59))
+        assertEquals(0..0, prefetchRange(0, 1))
     }
 }

@@ -222,8 +222,8 @@ func (r *routes) configOut(ctx context.Context, userID int32, tab string) (schem
 			var lid int32
 			fmt.Sscan(rest, &lid)
 			if l := byID[lid]; l != nil {
-				by, group := homecfg.ListByLine(l), homecfg.ListGroup(l)
-				e.Subtitle, e.Group = &by, &group
+				group := homecfg.ListGroup(l)
+				e.Subtitle, e.Group = homecfg.OptionalByLine(l), &group
 			}
 		}
 		out.Rows = append(out.Rows, e)

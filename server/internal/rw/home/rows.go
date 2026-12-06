@@ -48,8 +48,8 @@ func (r *routes) buildRows(ctx context.Context, u *store.User, tab, key string) 
 		if err != nil {
 			return nil, nil, err
 		}
-		by, group := homecfg.ListByLine(l), homecfg.ListGroup(l)
-		row.Title, row.Subtitle, row.ListID, row.Group = l.Name, &by, &l.ID, &group
+		group := homecfg.ListGroup(l)
+		row.Title, row.Subtitle, row.ListID, row.Group = l.Name, homecfg.OptionalByLine(l), &l.ID, &group
 	} else {
 		row.Title = homecfg.RowTitle(tab, key, nil)
 	}

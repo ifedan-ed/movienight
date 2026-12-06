@@ -82,12 +82,32 @@ Walked on the Android TV emulator by `mobile/.maestro/tv/mkv.yaml`
 | ![HLS](tv/mkv-05-eac3-hls.jpg) | ![Beside](tv/mkv-10-external-info.jpg) |
 | The E-AC-3 track the emulator can't play: HLS, converted to AAC | Hail, Caesar!: the subtitle file beside it, the stream Direct |
 
+2.2.2 (2026-12-06) gives Home's rows See all, as the website and the
+Apple TV app have it: a row the server says has more ends with a See all
+card (a list's row opens the list, any other row an endless grid of the
+row's key on that tab; AI rows and Continue watching have none). The card
+is the last stop of the row rather than the row's name being a button, so
+Up and Down still go from row to row under the spotlight. My lists shows
+every list the person can see, not the first 20; each row's first page is
+asked for as it comes into view.
+
+Walked on the Android TV emulator by `mobile/.maestro/tv/native-see-all.yaml`
+(2026-12-06, a temporary test user with one shared list pinned on Home):
+
+| | |
+|---|---|
+| ![See all](tv/see-all-01-home-row.jpg) | ![Paged](tv/see-all-03-grid-paged.jpg) |
+| Recently added: See all at the row's end | Its grid, Down past the first page of 40 |
+| ![A list](tv/see-all-05-second-row.jpg) | ![My lists](tv/see-all-08-my-lists-past-20.jpg) |
+| A pinned list's row: See all opens the list | My lists past the 20th row, which had been the last |
+
 ### Google Play and the package name
 
 the owner chose (2026-11-28): the native app replaces the TV app under the same
 package, `com.example.movienight`, and `/tv` points at it. How it is set up
 is in [tv-android/README.md](https://github.com/ifedan-ed/movienight/blob/main/tv-android/README.md#google-play). 2.1.5 is
-the APK at `/tv` and on Google Play's Android TV track; 2.2.0 is next. The
+on Google Play's Android TV track, 2.2.0 in Google Play's review, and `/tv`
+serves the newest APK (2.2.2). The
 options as they were weighed:
 
 The Play listing `com.example.movienight` has a TV form factor with the

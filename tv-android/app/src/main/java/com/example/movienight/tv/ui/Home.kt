@@ -135,13 +135,19 @@ fun HomeScreen() {
             // that had it (its row scrolled to the top first, then the card
             // takes it itself, keepFocus), or Featured when that card is gone.
             var focused by remember { mutableStateOf(false) }
+            // Whether Home was shown again with a focus to put back. A card
+            // (or a row's See all) in a row that loads before Featured can
+            // take its focus back first (keepFocus clears restoring): then
+            // Featured must not take it from it.
+            val restore = remember { place.restoring && place.focus != null }
             LaunchedEffect(hero.isNotEmpty(), allLoaded) {
                 if (focused || hero.isEmpty()) return@LaunchedEffect
-                if (!place.restoring || place.focus == null) {
+                if (!restore) {
                     focused = true; place.restoring = false
                     attempt { first.requestFocus() }
                     return@LaunchedEffect
                 }
+                if (!place.restoring) { focused = true; return@LaunchedEffect }
                 if (!allLoaded) return@LaunchedEffect
                 focused = true
                 val row = place.focus?.substringBefore('|')
@@ -162,7 +168,7 @@ fun HomeScreen() {
                     }
                     itemsIndexed(rows, key = { _, (g, r) -> "$tab:$g:${r.id}" }) { i, (g, r) ->
                         CompositionLocalProvider(LocalBringIntoViewSpec provides rowSpec) {
-                            RowOf(r, rowId(g, r), toTop(i + heroCount)) { spot = it }
+                            RowOf(r, rowId(g, r), tab, toTop(i + heroCount)) { spot = it }
                         }
                     }
                     spec?.exceptionOrNull()?.let { e -> item("error") { Message(e.message ?: "Something went wrong") } }
@@ -179,9 +185,24 @@ const val RESTORE_WAIT_MS = 1200L
 /** A Home row's name in a saved focus ("row group:row"). */
 private fun rowId(group: String, r: HomeRow) = "$group:${r.id}"
 
-/** One of Home's rows: Continue watching cards, or posters. */
+/**
+ * Where a Home row's See all goes, as the website and the Apple TV app
+ * decide it: only when the server says the row has more than it shows
+ * (`more`; AI rows and Continue watching never do). One of the person's
+ * lists opens that list, all of it page by page; any other row (Because
+ * you watched, TMDB's rows, the library's, the watchlist...) the endless
+ * browse grid of its key on this [tab].
+ */
+fun PosterRow.seeAll(tab: String): Screen.Grid? {
+    val m = more ?: return null
+    val name = m.title.ifEmpty { title }
+    return if (listId != null) Screen.Grid("list", name, listId) else Screen.Grid("browse", name, key = m.key, tab = tab)
+}
+
+/** One of Home's rows: Continue watching cards, or posters (with See all at
+ * the end when the server has more). */
 @Composable
-private fun RowOf(r: HomeRow, id: String, modifier: Modifier, onSpot: (Spot) -> Unit) {
+private fun RowOf(r: HomeRow, id: String, tab: String, modifier: Modifier, onSpot: (Spot) -> Unit) {
     val nav = LocalNav.current
     val api = nav.api
     when (r) {
@@ -189,7 +210,8 @@ private fun RowOf(r: HomeRow, id: String, modifier: Modifier, onSpot: (Spot) -> 
             WideCard(e.picture(api), e.title, e.subtitle ?: e.runtimeMin?.let { "$it min" }, 250.dp, { nav.openUpNext(e) }, m,
                 progress = e.progress, onFocus = { onSpot(Spot(e.title, e.backdrop, e.subtitle ?: "", null, r.title)) })
         }
-        is PosterRow -> CardRow(r.title, r.items, { it.key }, RailInset, modifier, id = id) { c, m ->
+        is PosterRow -> CardRow(r.title, r.items, { it.key }, RailInset, modifier, id = id,
+            seeAll = r.seeAll(tab)?.let { grid -> { nav.push(grid) } }, titleAction = false) { c, m ->
             PosterCard(api.image(c.poster), c.title, 112.dp, { nav.title(c.mediaType, c.tmdbId) }, m,
                 onFocus = { onSpot(c.spot(r.title)) }, mark = if (c.inLibrary) Palette.ok else null)
         }

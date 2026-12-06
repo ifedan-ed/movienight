@@ -10,6 +10,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.serializer
@@ -124,22 +126,6 @@ class Api(private val session: Session) {
         return try { parseRows(text) } catch (e: IllegalArgumentException) { throw ApiError(0, UNREADABLE) }
     }
 
-    private fun parseRows(text: String): List<Row> {
-        val obj = json.parseToJsonElement(text) as? JsonObject ?: return emptyList()
-        val rows = obj["rows"] as? JsonArray ?: return emptyList()
-        return rows.mapNotNull { el ->
-            val o = el as? JsonObject ?: return@mapNotNull null
-            val id = o["id"]?.jsonPrimitive?.content ?: return@mapNotNull null
-            val title = o["title"]?.jsonPrimitive?.content ?: ""
-            val items = o["items"] as? JsonArray ?: return@mapNotNull null
-            if (o["style"]?.jsonPrimitive?.content == "landscape") {
-                WideRow(id, title, items.map { json.decodeFromJsonElement<UpNext>(it) })
-            } else {
-                PosterRow(id, title, items.map { json.decodeFromJsonElement<Card>(it) })
-            }
-        }
-    }
-
     suspend fun call(method: String, path: String, body: String?, slow: Boolean = false): String {
         val token = session.token ?: throw ApiError(401, "Signed out")
         return send(method, server + path, body, token, if (slow) slowHttp else http)
@@ -218,6 +204,30 @@ class Api(private val session: Session) {
         /** The name this TV shows under the account's signed-in devices. */
         fun deviceName(context: Context): String =
             (android.provider.Settings.Global.getString(context.contentResolver, "device_name") ?: Build.MODEL).let { "Reelwise on $it" }
+    }
+}
+
+/**
+ * GET /api/v1/rows/{key}'s answer: poster rows and Continue watching
+ * ("landscape") rows in one list. A poster row keeps the server's `more`
+ * (it has more than it shows: its See all) and `list_id` (one of the
+ * person's lists). Throws IllegalArgumentException on an unreadable answer.
+ */
+fun parseRows(text: String): List<Row> {
+    val obj = json.parseToJsonElement(text) as? JsonObject ?: return emptyList()
+    val rows = obj["rows"] as? JsonArray ?: return emptyList()
+    return rows.mapNotNull { el ->
+        val o = el as? JsonObject ?: return@mapNotNull null
+        val id = o["id"]?.jsonPrimitive?.content ?: return@mapNotNull null
+        val title = o["title"]?.jsonPrimitive?.content ?: ""
+        val items = o["items"] as? JsonArray ?: return@mapNotNull null
+        if (o["style"]?.jsonPrimitive?.content == "landscape") {
+            WideRow(id, title, items.map { json.decodeFromJsonElement<UpNext>(it) })
+        } else {
+            val more = (o["more"] as? JsonObject)?.let { json.decodeFromJsonElement<RowMore>(it) }
+            val listId = (o["list_id"] as? JsonPrimitive)?.intOrNull
+            PosterRow(id, title, items.map { json.decodeFromJsonElement<Card>(it) }, more, listId)
+        }
     }
 }
 

@@ -10,18 +10,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
@@ -30,9 +34,6 @@ import com.example.movienight.tv.api.History
 import com.example.movienight.tv.api.Lists
 import com.example.movienight.tv.api.Me
 import com.example.movienight.tv.api.Page
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 
@@ -84,49 +85,103 @@ fun DiscoverScreen(media: String) {
 
 // ---------------------------------------------------------------- My lists
 
-/** How many of the person's lists get a row (each loads its first page). */
-private const val LIST_ROWS = 20
-
-/** A list's row: its name and first page; See all opens the whole list. */
-private data class ListRow(val id: String, val title: String, val cards: List<Card>, val open: Screen.Grid)
+/** A My lists row before its cards are in: its name and its whole
+ * collection (whose first page is the row). */
+data class ListRowSpec(val id: String, val title: String, val open: Screen.Grid)
 
 /**
- * Watchlist, Favorites and Ratings, then the person's lists (theirs first,
- * then starred, pinned and the rest), each a row of its first page. The
- * row's name, or See all at its end, opens the whole collection as a grid.
- * Back from a title or a grid, the same row and card.
+ * My lists' rows, in order: Watchlist, Favorites and Your ratings, then
+ * every list the person can see (theirs first, then starred, pinned and
+ * the rest; the server's order within each). the owner picks which lists go
+ * on Home on the phone or the website; here they are all. One the server
+ * counts as empty is left out without asking for its page (a smart list's
+ * count is unknown: it is asked for, and left out if empty).
+ */
+fun listRows(out: Lists): List<ListRowSpec> {
+    val fixed = listOf(Triple("watchlist", "Watchlist", out.watchlist), Triple("favorites", "Favorites", out.favorites),
+        Triple("ratings", "Your ratings", out.ratings))
+        .filter { (_, _, tile) -> tile == null || tile.count > 0 }
+        .map { (kind, name, _) -> ListRowSpec(kind, name, Screen.Grid(kind, name)) }
+    val lists = out.lists.filter { it.count != 0 }
+        .sortedBy { l -> when { l.group == "mine" -> 0; l.starred -> 1; l.pinned -> 2; else -> 3 } }
+        .map { l -> ListRowSpec("list-${l.id}", l.name, Screen.Grid("list", l.name, l.id)) }
+    return fixed + lists
+}
+
+/** How many rows past the one coming into view have their first page asked
+ * for too, so the row under the focus is in before Down reaches it. */
+const val LIST_PREFETCH = 2
+
+/** The row indexes to load when row [at] of [size] comes into view: it and
+ * the [LIST_PREFETCH] after it. */
+fun prefetchRange(at: Int, size: Int): IntRange = at..minOf(at + LIST_PREFETCH, size - 1)
+
+/**
+ * Watchlist, Favorites and Ratings, then every list the person can see
+ * ([listRows]), each a row of its first page. Rows are lazy: a row's first
+ * page is asked for as it comes into view (with the next two), so a person
+ * with a hundred lists waits for none but the first few. The row's name,
+ * or See all at its end, opens the whole collection as a grid. Back from a
+ * title or a grid, the same row and card.
  */
 @Composable
 fun ListsScreen() {
     val nav = LocalNav.current
     val api = nav.api
     val place = LocalPlace.current
-    val rows by produceState<List<ListRow>?>(null) {
-        value = coroutineScope {
-            val fixed = listOf("watchlist" to "Watchlist", "favorites" to "Favorites", "ratings" to "Your ratings").map { (kind, name) ->
-                async { attempt { ListRow(kind, name, api.get<Page>("/api/v1/collection/$kind?page=1").items, Screen.Grid(kind, name)) }.getOrNull() }
+    val specs by produceState<List<ListRowSpec>?>(null) {
+        value = attempt { listRows(api.get<Lists>("/api/v1/lists")) }.getOrDefault(emptyList())
+    }
+    // Each row's first page once it is in (empty: nothing, or it failed).
+    val pages = remember { mutableStateMapOf<String, List<Card>>() }
+    val asked = remember { HashSet<String>() }
+    val scope = rememberCoroutineScope()
+    val ensure: (Int) -> Unit = { at ->
+        val all = specs.orEmpty()
+        if (at in all.indices) for (i in prefetchRange(at, all.size)) {
+            val r = all[i]
+            if (asked.add(r.id)) scope.launch {
+                pages[r.id] = attempt { gridSource(r.open)(api, 1).items }.getOrDefault(emptyList())
             }
-            val all = attempt { api.get<Lists>("/api/v1/lists").lists }.getOrDefault(emptyList())
-            val ordered = all.sortedBy { l -> when { l.group == "mine" -> 0; l.starred -> 1; l.pinned -> 2; else -> 3 } }.take(LIST_ROWS)
-            val lists = ordered.map { l ->
-                async { attempt { ListRow("list-${l.id}", l.name, api.get<Page>("/api/v1/lists/${l.id}?page=1").items, Screen.Grid("list", l.name, l.id)) }.getOrNull() }
-            }
-            (fixed + lists).awaitAll().filterNotNull().filter { it.cards.isNotEmpty() }
         }
     }
+    // Shown again: the row that had the focus is asked for first, and the
+    // page counts as ready once it is in (its card then takes the focus).
+    val restoreRow = if (place.restoring) place.focus?.substringBefore('|') else null
+    val restoreAt = specs?.indexOfFirst { it.id == restoreRow } ?: -1
+    LaunchedEffect(restoreAt) { if (restoreAt >= 0) ensure(restoreAt) }
+    val ready = specs != null && (restoreAt < 0 || pages.containsKey(restoreRow))
+
     val list = rememberLazyListState()
     val firstRow = remember { FocusRequester() }
-    val all = rows
-    LaunchedEffect(all != null) { if (all != null && all.isNotEmpty() && !place.restoring) attempt { firstRow.requestFocus() } }
-    RestoreRows(list, ready = all != null, indexOf = { row -> all?.indexOfFirst { it.id == row }?.let { if (it >= 0) it + 1 else -1 } ?: -1 },
+    // The first row with cards: rows before it are still loading, or empty.
+    val firstShown = specs?.firstOrNull { pages[it.id]?.isEmpty() != true }?.takeIf { !pages[it.id].isNullOrEmpty() }?.id
+    var focused by remember { mutableStateOf(false) }
+    LaunchedEffect(firstShown) {
+        if (firstShown != null && !focused && !place.restoring) { focused = true; attempt { firstRow.requestFocus() } }
+    }
+    RestoreRows(list, ready = ready, indexOf = { row -> specs?.indexOfFirst { it.id == row }?.let { if (it >= 0) it + 1 else -1 } ?: -1 },
         fallback = { firstRow.requestFocus() })
+    val all = specs
+    val allEmpty = all != null && (all.isEmpty() || all.all { pages[it.id]?.isEmpty() == true })
     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 60.dp)) {
         item { Heading("My lists", RailInset) }
-        items(all.orEmpty(), key = { it.id }) { r ->
-            CardRow(r.title, r.cards, { it.key }, RailInset, id = r.id, first = if (r === all?.firstOrNull()) firstRow else null,
-                seeAll = { nav.push(r.open) }) { c, m -> Poster(c, m) }
+        itemsIndexed(all.orEmpty(), key = { _, r -> r.id }) { i, r ->
+            LaunchedEffect(r.id) { ensure(i) }
+            val cards = pages[r.id]
+            when {
+                // Not in yet: the name and a poster-high space, so the rows
+                // below stay out of view (and unasked) until they scroll in.
+                cards == null -> Column(Modifier.testTag("list-row-loading")) {
+                    Text(r.title, color = Palette.text3, fontSize = Tv.row, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = RailInset, top = 6.dp))
+                    androidx.compose.foundation.layout.Spacer(Modifier.height(POSTER * 1.5f + 60.dp))
+                }
+                cards.isEmpty() -> {}
+                else -> CardRow(r.title, cards, { it.key }, RailInset, Modifier.testTag("list-row-$i"), id = r.id, first = if (r.id == firstShown) firstRow else null,
+                    seeAll = { nav.push(r.open) }) { c, m -> Poster(c, m) }
+            }
         }
-        if (all != null && all.isEmpty()) item { Message("Nothing here yet.") }
+        if (allEmpty) item { Message("Nothing here yet.") }
     }
 }
 

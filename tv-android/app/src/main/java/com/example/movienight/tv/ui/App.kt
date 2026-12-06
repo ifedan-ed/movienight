@@ -46,9 +46,10 @@ sealed interface Screen {
     @Serializable @SerialName("player")
     data class Player(val media: String, val id: Int, val season: Int?, val episode: Int?, val fromStart: Boolean) : Screen
     /** A whole collection as a grid: kind is watchlist, favorites, ratings,
-     * list (with its id), history or requests (Grid.kt). */
+     * list (with its id), history, requests, or browse: a Home row's See
+     * all, the row's [key] on Home's [tab] (Grid.kt). */
     @Serializable @SerialName("grid")
-    data class Grid(val kind: String, val name: String, val id: Int? = null) : Screen
+    data class Grid(val kind: String, val name: String, val id: Int? = null, val key: String? = null, val tab: String? = null) : Screen
 }
 
 @Serializable
@@ -141,7 +142,7 @@ class Nav(val api: Api, val session: Session, private val store: NavStore?) {
 fun Screen.sameAs(o: Screen): Boolean = when (this) {
     is Screen.Title -> o is Screen.Title && o.media == media && o.id == id
     is Screen.Player -> o is Screen.Player && o.media == media && o.id == id && o.season == season && o.episode == episode
-    is Screen.Grid -> o is Screen.Grid && o.kind == kind && o.id == id
+    is Screen.Grid -> o is Screen.Grid && o.kind == kind && o.id == id && o.key == key && o.tab == tab
     is Screen.Main -> o is Screen.Main && o.tab == tab
 }
 

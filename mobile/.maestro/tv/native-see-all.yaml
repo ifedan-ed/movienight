@@ -1,0 +1,178 @@
+# See all on Home's rows and every list in My lists (flow=native-see-all,
+# a tv-native-e2e build), by remote on an Android TV emulator at 1920 x
+# 1080, as a temporary test user whose device token scripts/e2e.sh puts in
+# MAESTRO_E2E_ACCESS. The user has one of the install's shared lists pinned
+# on Home, and sees all of the install's shared lists (more than 20):
+#
+#   T=$(mktemp); TEST_USER=tv-see-all-walk COMPOSE_DIR=/home/youruser/docker/movienight mobile/scripts/test-session.sh > "$T"
+#   curl -H "Authorization: Bearer $(cat "$T")" -H "X-Requested-With: movienight" -H "Content-Type: application/json" -X PATCH -d '{"pinned":true}' https://movies.example.com/api/v1/lists/<a shared list>
+#   cd mobile && scripts/e2e.sh "$T" .eas/workflows/tv-walk-rerun.yml -F build_id=<id> -F flow=native-see-all
+#   TEST_USER=tv-see-all-walk ... mobile/scripts/test-session.sh --end; rm "$T"
+#
+# Home: Right along the first row to the See all card at its end; OK opens
+# the row's grid; Down through it until posters past the first page of 40
+# are on screen; Back lands on See all again. Down to the next rows (the
+# pinned list among them): the list's See all opens the whole list. My
+# lists: Down past the 20th row, which had been the last.
+appId: com.example.movienight
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "Reelwise address"
+    timeout: 60000
+- openLink: "movienight://e2e-signin?token=${MAESTRO_E2E_ACCESS}&server=https%3A%2F%2Fmovies.example.com"
+- extendedWaitUntil:
+    visible: "Featured"
+    timeout: 60000
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 6000
+    optional: true
+# The first row under Featured, then Right to its end: See all.
+- pressKey: Remote Dpad Down
+- repeat:
+    while:
+      notVisible:
+        id: "see-all"
+        focused: true
+    times: 40
+    commands:
+      - pressKey: Remote Dpad Right
+- assertVisible:
+    id: "see-all"
+    focused: true
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 2000
+    optional: true
+- takeScreenshot: see-all-01-home-row
+- pressKey: Remote Dpad Center
+- extendedWaitUntil:
+    visible:
+      id: "grid-0"
+    timeout: 20000
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 3000
+    optional: true
+- takeScreenshot: see-all-02-grid
+# Down the grid until a poster of the second page (index 40 to 79) shows.
+- repeat:
+    while:
+      notVisible:
+        id: "grid-(4\\d|5\\d|6\\d|7\\d)"
+    times: 15
+    commands:
+      - pressKey: Remote Dpad Down
+      - extendedWaitUntil:
+          visible: "never-on-screen"
+          timeout: 800
+          optional: true
+- pressKey: Remote Dpad Down
+- pressKey: Remote Dpad Down
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 3000
+    optional: true
+- assertVisible:
+    id: "grid-(4\\d|5\\d|6\\d|7\\d|8\\d|9\\d)"
+- takeScreenshot: see-all-03-grid-paged
+# Back: Home, the See all card focused again.
+- pressKey: Back
+- extendedWaitUntil:
+    visible:
+      id: "see-all"
+      focused: true
+    timeout: 10000
+- takeScreenshot: see-all-04-back-on-home
+# The next row down (the pinned shared list on a new account: it sits
+# right after the watchlist), Right to its See all, OK: its grid.
+- pressKey: Remote Dpad Down
+- repeat:
+    while:
+      notVisible:
+        id: "see-all"
+        focused: true
+    times: 40
+    commands:
+      - pressKey: Remote Dpad Right
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 1500
+    optional: true
+- takeScreenshot: see-all-05-second-row
+- pressKey: Remote Dpad Center
+- extendedWaitUntil:
+    visible:
+      id: "grid-0"
+    timeout: 20000
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 3000
+    optional: true
+- takeScreenshot: see-all-06-second-grid
+- pressKey: Back
+- extendedWaitUntil:
+    visible:
+      id: "see-all"
+      focused: true
+    timeout: 10000
+# My lists: every list, Down past the 20th row (two stops a row: its name,
+# then its posters).
+- openLink: "movienight://lists"
+- extendedWaitUntil:
+    visible:
+      id: "list-row-0"
+    timeout: 20000
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 3000
+    optional: true
+- takeScreenshot: see-all-07-my-lists
+- repeat:
+    while:
+      notVisible:
+        id: "list-row-2[4-9]"
+    times: 90
+    commands:
+      - pressKey: Remote Dpad Down
+      - extendedWaitUntil:
+          visible: "never-on-screen"
+          timeout: 600
+          optional: true
+- pressKey: Remote Dpad Down
+- extendedWaitUntil:
+    visible: "never-on-screen"
+    timeout: 3000
+    optional: true
+- assertVisible:
+    id: "list-row-2[4-9]"
+- takeScreenshot: see-all-08-my-lists-past-20
+- repeat:
+    while:
+      notVisible:
+        id: "list-row-3[4-9]"
+    times: 40
+    commands:
+      - pressKey: Remote Dpad Down
+      - extendedWaitUntil:
+          visible: "never-on-screen"
+          timeout: 600
+          optional: true
+- takeScreenshot: see-all-09-my-lists-further
+# A late list's See all: Right to its end, OK, its grid.
+- repeat:
+    while:
+      notVisible:
+        id: "see-all"
+        focused: true
+    times: 40
+    commands:
+      - pressKey: Remote Dpad Right
+- pressKey: Remote Dpad Center
+- extendedWaitUntil:
+    visible:
+      id: "grid-0"
+    timeout: 20000
+- takeScreenshot: see-all-10-late-list-grid

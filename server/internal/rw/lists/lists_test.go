@@ -125,6 +125,10 @@ func TestACuratedListIsFixedButCanBeStarredPinnedAndCopied(t *testing.T) {
 	if len(pinned) != 1 || pinned[0]["key"] != fmt.Sprintf("list:%d", lid) || pinned[0]["group"] != "shared" {
 		t.Fatal(pinned)
 	}
+	// A shared copy has no by-line on Home rows: no subtitle (null).
+	if pinned[0]["subtitle"] != nil {
+		t.Fatal(pinned[0])
+	}
 	// The pinned list sits right after "Plan to watch", near the top.
 	cfg := get(t, alice, "/api/v1/home/config?tab=for_you")["rows"].([]any)
 	if cfg[2].(map[string]any)["key"] != "watchlist" || cfg[3].(map[string]any)["key"] != fmt.Sprintf("list:%d", lid) {
@@ -248,7 +252,7 @@ func TestTheListsTab(t *testing.T) {
 		SELECT id, 'movie', 603, now(), 'app' FROM users WHERE username = 'alice'`)
 	data := get(t, alice, "/api/v1/lists")
 	first := data["lists"].([]any)[0].(map[string]any)
-	if first["group"] != "shared" || first["by"] != "Shared list" || len(first["posters"].([]any)) != 2 {
+	if first["group"] != "shared" || first["by"] != "" || len(first["posters"].([]any)) != 2 {
 		t.Fatal(first)
 	}
 	wl := data["watchlist"].(map[string]any)

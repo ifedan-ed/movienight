@@ -92,7 +92,20 @@ sealed interface Row {
     val title: String
 }
 
-data class PosterRow(override val id: String, override val title: String, val items: List<Card>) : Row
+/** A row of posters. [more]: the server has more than the row shows (its
+ * See all); [listId]: the row is one of the person's lists. */
+data class PosterRow(
+    override val id: String,
+    override val title: String,
+    val items: List<Card>,
+    val more: RowMore? = null,
+    val listId: Int? = null,
+) : Row
+
+/** Where a row's See all goes: the row key the browse grid pages through
+ * (GET /api/v1/browse?key=), and the grid's name. */
+@Serializable
+data class RowMore(val key: String, val title: String = "")
 data class WideRow(override val id: String, override val title: String, val items: List<UpNext>) : Row
 
 @Serializable
@@ -216,11 +229,25 @@ data class AiGuess(val card: Card, val why: String = "")
 @Serializable
 data class AiGuessOut(val enabled: Boolean = false, val matches: List<AiGuess> = emptyList(), val note: String? = null)
 
+/** One of the lists the person can see. [count]: its titles, unknown
+ * (null) for a smart list, whose titles come from its filters. */
 @Serializable
-data class ListSummary(val id: Int, val name: String, val group: String = "", val starred: Boolean = false, val pinned: Boolean = false)
+data class ListSummary(val id: Int, val name: String, val group: String = "", val starred: Boolean = false, val pinned: Boolean = false,
+    val count: Int? = null)
 
+/** The watchlist's, favourites' or ratings' tile on the Lists tab: how many titles. */
 @Serializable
-data class Lists(val lists: List<ListSummary> = emptyList())
+data class CollectionTile(val count: Int = 0)
+
+/** GET /api/v1/lists: every list the person can see, and their three
+ * collections' counts (null from a server that doesn't send them). */
+@Serializable
+data class Lists(
+    val lists: List<ListSummary> = emptyList(),
+    val watchlist: CollectionTile? = null,
+    val favorites: CollectionTile? = null,
+    val ratings: CollectionTile? = null,
+)
 
 @Serializable
 data class HistoryItem(
